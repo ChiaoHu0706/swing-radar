@@ -1,0 +1,58 @@
+/* 外殼：Claude 儀表板原本提供的色票，加上登入畫面與帳號視窗。頁面本身的樣式在 site/style.css */
+:root{color-scheme:light dark;
+  --color-fg:light-dark(#191919,#efefef);--color-fg-muted:light-dark(#5f6368,#a0a4a9);--color-bg:light-dark(#fff,#0b0d10);--color-panel:light-dark(#f4f5f6,#181b1f);--color-border-line:light-dark(#dfe2e6,#2b3036);
+  --font-anthropic-sans:system-ui;--cds-radius:8px;--cds-chart-grid:light-dark(#e7e7e7,#303030);--cds-chart-axis:light-dark(#c2c2c2,#474747);--cds-chart-reference:#888;--cds-text-secondary:light-dark(#5f6368,#a0a4a9);
+  --cds-surface-popover:light-dark(#fff,#1d2126);--cds-border:light-dark(#ddd,#444);--cds-shadow-popover:0 4px 16px #0003;
+  --s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s3:light-dark(#00b894,#00a888);--s4:light-dark(#f2a600,#d28e05);--s5:light-dark(#ee7fac,#e24d8b);--s6:light-dark(#008a17,#0aac23)}
+body{margin:0;background:var(--color-bg);color:var(--color-fg);-webkit-text-size-adjust:100%}
+[hidden]{display:none!important}
+.dash-select{border:1px solid var(--color-border-line);border-radius:8px;background-color:var(--color-panel);padding:0 10px}
+.no-script{padding:40px 20px;font:16px/1.6 system-ui}
+
+/* 登入與載入畫面 */
+.gate{position:relative;overflow:hidden;display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;background:var(--ink);color:#fff;--acc:#ffb020}
+.gate-top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px clamp(18px,5vw,64px)}
+.gate-main{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;justify-content:center;max-width:620px;margin-inline:clamp(18px,9vw,140px) 18px;padding-bottom:clamp(120px,24vh,260px)}
+.sw.gate h1{font-size:clamp(28px,4.4vw,44px);line-height:1.25;font-weight:700;text-wrap:balance}
+.gate-main p{margin-top:16px!important;font-size:17px;line-height:1.7;color:#d3dde8;max-width:34em}
+.gate-main b{color:#fff;font-weight:650;overflow-wrap:anywhere}
+.gate button{min-height:46px;border-radius:8px;padding:0 20px;font-weight:600}
+.gate .sw-lang button{min-height:36px;border-radius:6px;padding:8px 10px;font-weight:400}
+.gate .sw-lang button[aria-pressed=true]{font-weight:650}
+.gate-google{display:inline-flex;align-items:center;gap:12px;align-self:flex-start;margin-top:28px;border:0;background:#fff;color:#1f1f1f!important}
+.gate-google:hover{background:#eef3f9}
+.gate-google:disabled{opacity:.6;cursor:default}
+.gate-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px!important}
+.gate-main-button{border:0;background:#ffb020;color:#14202e!important}
+.gate-main-button:hover{background:#ffc04d}
+.gate-plain{border:1px solid currentColor;background:none}
+.gate .gate-plain{border-color:#ffffff59}
+.gate .gate-plain:hover{background:#ffffff14}
+.gate-warn{border-left:3px solid #ffb020;padding-left:14px!important}
+.gate-problem:empty,.gate-detail:empty{display:none}
+.gate-main .gate-problem{color:#ffc9c9}
+.gate-main .gate-detail{font-size:13px;color:#9fb0c2;overflow-wrap:anywhere}
+.gate-wave{position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(110px,24vh,240px);opacity:.85}
+
+/* 少了某個市場時的說明 */
+.sw .shell-lost{margin-bottom:20px;padding:12px 16px;border-radius:8px;background:color-mix(in oklab,#ffb020 18%,transparent)}
+
+/* 帳號視窗 */
+.sw-account{border:1px solid #ffffff40;background:none;color:#fff!important;border-radius:6px;padding:6px 12px;min-height:36px;white-space:nowrap}
+.sw-account:hover{background:#ffffff1f}
+.account{width:min(560px,calc(100vw - 24px));max-height:min(86vh,760px);overflow:auto;border:1px solid var(--color-border-line);border-radius:12px;padding:22px 24px 26px;background:var(--color-bg);color:var(--color-fg)}
+.account::backdrop{background:#0009}
+.account-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:12px}
+.account p{margin:10px 0}
+.account b{overflow-wrap:anywhere}
+.account .gate-plain{min-height:36px;padding:0 14px;border-radius:8px;border-color:var(--color-border-line)}
+.account section{margin-top:22px;padding-top:20px;border-top:1px solid var(--color-border-line)}
+.account-add{display:flex;gap:10px;margin-top:4px}
+.account-add input{flex:1;min-height:42px;font-size:16px;padding:0 12px;border-radius:8px;border:1px solid var(--color-border-line);background:var(--color-bg)}
+.account .gate-problem{color:light-dark(#b3261e,#ff9d98)}
+.sw .account-list{list-style:none;margin-top:12px}
+.account-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--color-border-line)}
+.account-list span{overflow-wrap:anywhere}
+.account-list button{flex:none;border:0;background:none;color:var(--acc);padding:8px 0;font-weight:600}
+@container sw (max-width:980px){.sw-account{order:0}}
+@media print{.gate,.account,.sw-account{display:none!important}}

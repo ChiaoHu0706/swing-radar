@@ -1,0 +1,35 @@
+rules_version = '2';
+// 誰看得到什麼。預設全部拒絕，下面沒寫到的都不行（包括每日更新自己用的 updater/）。
+//   market/   行情資料，名單上的人可以讀；只有每日更新能寫（它用專案的服務帳戶，不經過這份規則）
+//   members/  名單，文件名稱是小寫的 Google 信箱，role 是 owner 或 viewer；第一位擁有者由 google/setup.sh 建立
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function google() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function mail() { return request.auth.token.email.lower(); }
+    function listed(who) { return exists(/databases/$(database)/documents/members/$(who)); }
+    function role(who) { return get(/databases/$(database)/documents/members/$(who)).data.role; }
+    function member() { return google() && listed(mail()); }
+    function owner() { return google() && listed(mail()) && role(mail()) == 'owner'; }
+
+    match /market/{part} {
+      allow read: if member();
+    }
+
+    match /members/{id} {
+      // 每個人可以查自己在不在名單上，看不到別人
+      allow get: if google() && id == mail();
+      allow list: if owner();
+      // 擁有者可以加入和移除受邀的人，但不能增減擁有者，所以不會把自己鎖在外面
+      allow create: if owner()
+        && id == id.lower() && id.size() <= 200 && id.matches('[^@/ ]+@[^@/ ]+[.][^@/ ]+')
+        && request.resource.data.keys().hasOnly(['role', 'added'])
+        && request.resource.data.role == 'viewer'
+        && request.resource.data.added == request.time;
+      allow delete: if owner() && resource.data.get('role', '') != 'owner';
+    }
+  }
+}

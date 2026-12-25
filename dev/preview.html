@@ -6,43 +6,21 @@
 body{margin:0;background:var(--color-bg)}.dash-select{border:1px solid var(--color-border-line);border-radius:8px;background-color:var(--color-panel);padding:0 10px}
 </style></head><body><div id="dash-root"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script src="/google/web/runtime.js"></script>
 <script>
-// Stand-in for the dashboard runtime, for local preview only. ?data=<folder> picks the data folder, ?site=<folder> the page files, ?broken=ratings makes one source fail.
+// Local preview of the page as Claude shows it. ?data=<folder> picks the data folder, ?site=<folder> the page files, ?broken=ratings makes one source fail.
 (async () => {
-  const src = {}, calcs = {}, memo = {}, draws = {}, subs = [], q = new URLSearchParams(location.search), folder = q.get('data') || 'data', site = '/' + (q.get('site') || 'site') + '/';
-  let params = await (await fetch(site + 'params.json')).json();
-  window.errors = [];
+  const q = new URLSearchParams(location.search), folder = q.get('data') || 'data', site = '/' + (q.get('site') || 'site') + '/', root = document.getElementById('dash-root');
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = site + 'style.css';
+  await new Promise((ok) => { css.onload = css.onerror = ok; document.head.append(css); });
+  window.dash = createDash(root, await (await fetch(site + 'params.json')).json());
+  window.errors = dash.errors; dash.setLink = (tab) => { window.linked = tab; };
   for (const m of ['tw', 'us', 'crypto', 'ratings']) {
     const r = await fetch(`/${folder}/${m}.json`);
-    if (!r.ok || q.get('broken') === m) { src[m] = {status: 'error', data: []}; continue; }
-    src[m] = {status: 'ok', data: (await r.json()).rows.map((o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v) : v])))};
+    dash.feed(m, r.ok && q.get('broken') !== m ? (await r.json()).rows : null);
   }
-  const run = () => { subs.forEach((f) => f()); Object.keys(draws).forEach((n) => dash.draw(n)); };
-  window.dash = {
-    colors: ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)'],
-    params: () => ({...params}), setParams: (p) => { params = {...params, ...p}; for (const k in memo) if (!['all', 'regime', 'test', 'consensus', 'best0'].includes(k)) delete memo[k]; run(); },
-    calc: (id, c) => { calcs[id] = c; }, onData: (f) => { subs.push(f); f(); }, setLink: (t) => { window.linked = t; },
-    data(id) {
-      if (src[id]) return src[id];
-      if (!calcs[id]) throw Error('no source ' + id);
-      if (!(id in memo)) {
-        const t = performance.now(), ins = calcs[id].inputs.map((i) => dash.data(i));
-        if (ins.some((i) => i.status !== 'ok')) memo[id] = {status: 'error', data: null};
-        else try { memo[id] = {status: 'ok', data: calcs[id].fn(...ins.map((i) => i.data))}; } catch (e) { errors.push(id + ': ' + e.stack); memo[id] = {status: 'error', data: null}; }
-        (window.timing ||= {})[id] = Math.round(performance.now() - t);
-      }
-      return memo[id];
-    },
-    draw(name, fn) { if (fn) draws[name] = fn; if (!window.ready && !fn) return; if (fn && !window.ready) return; document.querySelectorAll(`[data-draw="${name}"]`).forEach((n) => { if (n.closest('[hidden]')) return; try { draws[name](n); } catch (e) { errors.push(name + ': ' + e.stack); } }); },
-  };
-  const html = await (await fetch(site + 'index.html')).text(), root = document.getElementById('dash-root'), files = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  root.innerHTML = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/href="style.css"/, `href="${site}style.css"`);
-  await new Promise((ok) => { const l = root.querySelector('link'); if (!l || l.sheet) ok(); else l.onload = l.onerror = ok; });
-  for (const f of files) await new Promise((ok) => { const s = document.createElement('script'); s.src = site + f; s.onload = ok; s.onerror = () => { errors.push('missing ' + f); ok(); }; document.body.append(s); });
-  window.ready = true; run();
-  // a drawing runs when the hidden attribute above it comes off
-  new MutationObserver((list) => { if (list.some((m) => m.oldValue !== null && !m.target.hidden)) run(); }).observe(root, {attributes: true, attributeFilter: ['hidden'], attributeOldValue: true, subtree: true});
-  let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; run(); } });
+  await mountPage(root, await (await fetch(site + 'index.html')).text(), site);
+  dash.start(); window.ready = true;
 })();
 addEventListener('error', (e) => window.errors?.push('uncaught: ' + e.message));
 </script></body></html>

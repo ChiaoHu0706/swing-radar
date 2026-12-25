@@ -1,0 +1,7 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "market", "fieldPath": "gz", "indexes": [] },
+    { "collectionGroup": "updater", "fieldPath": "gz", "indexes": [] }
+  ]
+}

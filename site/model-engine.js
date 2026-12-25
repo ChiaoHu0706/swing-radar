@@ -162,8 +162,11 @@
       covered: mine.filter((r) => r.board !== 'tpex').reduce((s, r) => s + (r.weight || 0), 0),
     };
   }
-  // 各市場大盤位置與廣度
-  const regime = (sets, all) => Object.entries(sets).map(([market, raw]) => ({market, ...stand(benchOf(open(raw)), all.filter((r) => r.market === market))}));
+  // 各市場大盤位置與廣度。沒有基準指數的市場（資料沒載入）略過，不影響其他市場
+  const regime = (sets, all) => Object.entries(sets).flatMap(([market, raw]) => {
+    const b = benchOf(open(raw));
+    return b ? [{market, ...stand(b, all.filter((r) => r.market === market))}] : [];
+  });
 
   // 美股四大指數。weight 是資料列裡存放該指數權值的欄位，不是成分股的就沒有值
   const INDEXES = {

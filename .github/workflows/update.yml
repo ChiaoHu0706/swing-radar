@@ -1,0 +1,77 @@
+# 每天更新 Firebase 版的資料。沒有設定 FIREBASE_PROJECT 時不會執行。
+# 這個儲存庫是公開的，紀錄任何人都看得到：這裡只印筆數與日期，不印資料內容。
+name: daily update
+on:
+  schedule:
+    - cron: '47 17 * * *'
+      timezone: Asia/Taipei
+  workflow_dispatch:
+    inputs:
+      check:
+        description: 只測試抓資料，不寫入
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: daily-update
+
+jobs:
+  update:
+    if: ${{ !inputs.check && vars.FIREBASE_PROJECT != '' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 用 GitHub 的身分換一張一小時的通行證，不存任何金鑰；條件由 google/setup.sh 設定
+      - id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/${{ vars.FIREBASE_NUMBER }}/locations/global/workloadIdentityPools/github/providers/radar
+          service_account: radar-updater@${{ vars.FIREBASE_PROJECT }}.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/datastore
+          create_credentials_file: false
+          export_environment_variables: false
+      - run: python3 google/publish.py
+        env:
+          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
+          GOOGLE_TOKEN: ${{ steps.google.outputs.access_token }}
+
+  check:
+    if: ${{ inputs.check }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 google/publish.py --check
+
+  # GitHub 會停掉 60 天沒有動靜的公開儲存庫的排程，所以每 40 天留一筆紀錄
+  keep:
+    if: ${{ github.event_name == 'schedule' && vars.FIREBASE_PROJECT != '' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FILE: repos/${{ github.repository }}/contents/google/still-running.txt
+    steps:
+      - run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .commit.committer.date)
+          days=$(( ($(date +%s) - $(date -d "$last" +%s)) / 86400 ))
+          echo "last commit $days days ago"
+          if [ "$days" -ge 40 ]; then
+            sha=$(gh api "$FILE" --jq .sha 2>/dev/null || true)
+            gh api -X PUT "$FILE" -f message='每日更新仍在執行' -f branch=main -f content="$(date -u +%F | base64)" ${sha:+-f sha="$sha"} --silent
+          fi
