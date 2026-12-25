@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 把波段雷達架到你自己的 Firebase 專案。在 Firebase 主控台右上角開 Cloud Shell，貼上 README 的那一行就會執行。
 # 可以重複執行：已經有的會沿用；程式更新後要重新發布，也是再執行一次。
-# 不會開啟付費功能，也不會連結信用卡。做的事：
-#   1 啟用需要的服務  2 建立資料庫（台灣）  3 建立網站位置與登入設定  4 把你登記為擁有者
-#   5 讓 GitHub 上的每日更新可以寫入資料（不用密碼或金鑰）  6 發布網頁與存取規則
+# 不會開啟付費功能，也不會連結信用卡。網站不需要登入，任何人打開網址都能看。做的事：
+#   1 啟用需要的服務  2 建立資料庫（台灣）  3 建立網站位置與網頁應用程式
+#   4 讓 GitHub 上的每日更新可以寫入資料（不用密碼或金鑰）  5 發布網頁與存取規則
 # E：函式裡面出錯也要說明停在哪裡
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
@@ -21,8 +21,6 @@ trap 'stop "第 $LINENO 行沒有成功。前面做好的都保留著，可以�
 
 PROJECT="${1:-${GOOGLE_CLOUD_PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}}"
 [ -n "$PROJECT" ] && [ "$PROJECT" != '(unset)' ] || stop '不知道是哪個專案。請從 Firebase 主控台裡面打開 Cloud Shell，或在指令最後加上專案 ID。'
-OWNER="$(gcloud config get-value account 2>/dev/null | tr '[:upper:]' '[:lower:]')"
-[[ "$OWNER" == *@* ]] || stop '讀不到你的 Google 帳號。請在跳出的視窗按「授權」後再執行一次。'
 NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 say "專案 $PROJECT"
 
@@ -37,18 +35,18 @@ pick() { python3 -c 'import json,sys; d=json.load(sys.stdin); v=eval(sys.argv[1]
 # 剛建立的東西要等一下才找得到
 again() { local i; for i in 1 2 3 4 5 6; do if "$@" >/dev/null 2>/tmp/radar-error; then return 0; fi; sleep 10; done; cat /tmp/radar-error >&2; return 1; }
 
-say '1/6 啟用服務'
+say '1/5 啟用服務'
 gcloud services enable firebase.googleapis.com firestore.googleapis.com firebaserules.googleapis.com firebasehosting.googleapis.com identitytoolkit.googleapis.com \
   iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com serviceusage.googleapis.com --project="$PROJECT" --quiet
 
-say '2/6 資料庫'
+say '2/5 資料庫'
 if ! gcloud firestore databases describe --database='(default)' --project="$PROJECT" >/dev/null 2>&1; then
   again gcloud firestore databases create --database='(default)' --location="$LOCATION" --edition=standard --type=firestore-native --project="$PROJECT" --quiet \
     || stop "Google 不讓指令建立資料庫。請到 Firebase 主控台的 Firestore 按「建立資料庫」，選 Standard、(default)、$LOCATION、正式版模式，再執行一次。"
 fi
 gcloud firestore databases describe --database='(default)' --project="$PROJECT" --format='value(locationId)'
 
-say '3/6 網站位置與登入設定'
+say '3/5 網站位置與網頁應用程式'
 HOSTING=https://firebasehosting.googleapis.com/v1beta1/projects/$PROJECT/sites
 find_site() {
   api GET "$HOSTING"
@@ -70,16 +68,10 @@ if [ -z "$APP" ]; then
   APP="$(pick 'd["result"]["appId"]' <<<"$OUT")" || stop "沒有建立網頁應用程式：$OUT"
 fi
 api PATCH "$HOSTING/$SITE?updateMask=appId" "{\"appId\":\"$APP\"}"
-[ "$REPLY_CODE" = 200 ] || stop "網站和登入設定沒有連起來（$REPLY_CODE）：$REPLY_BODY"
+[ "$REPLY_CODE" = 200 ] || stop "網站和網頁應用程式沒有連起來（$REPLY_CODE）：$REPLY_BODY"
 echo "$SITE.firebaseapp.com"
 
-say '4/6 擁有者'
-DOCS=projects/$PROJECT/databases/'(default)'/documents
-api POST "https://firestore.googleapis.com/v1/$DOCS:commit" "$(python3 -c 'import json,sys; print(json.dumps({"writes": [{"update": {"name": sys.argv[1] + "/members/" + sys.argv[2], "fields": {"role": {"stringValue": "owner"}}}, "updateTransforms": [{"fieldPath": "added", "setToServerValue": "REQUEST_TIME"}]}]}))' "$DOCS" "$OWNER")"
-[ "$REPLY_CODE" = 200 ] || stop "沒有登記成功（$REPLY_CODE）：$REPLY_BODY"
-echo "$OWNER"
-
-say '5/6 每日更新的寫入權限'
+say '4/5 每日更新的寫入權限'
 WRITER=radar-updater@$PROJECT.iam.gserviceaccount.com
 POOL=(--project="$PROJECT" --location=global)
 gcloud iam service-accounts describe "$WRITER" --project="$PROJECT" >/dev/null 2>&1 || gcloud iam service-accounts create radar-updater --project="$PROJECT" --display-name='swing-radar daily update'
@@ -98,7 +90,7 @@ again gcloud iam service-accounts add-iam-policy-binding "$WRITER" --project="$P
 again gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$WRITER" --role=roles/datastore.user --condition=None
 echo "GitHub $REPO"
 
-say '6/6 發布網頁與存取規則'
+say '5/5 發布網頁與存取規則'
 firebase deploy --only firestore,hosting
 SEEN=''
 for i in 1 2 3 4 5 6; do
@@ -106,12 +98,7 @@ for i in 1 2 3 4 5 6; do
   [ -n "$SEEN" ] && break
   sleep 10
 done
-[ "$SEEN" = "$PROJECT" ] || stop '網頁發布了，但登入設定還讀不到。請過幾分鐘再執行一次。'
-
-api GET "https://identitytoolkit.googleapis.com/admin/v2/projects/$PROJECT/defaultSupportedIdpConfigs/google.com"
-if [ "$REPLY_CODE" != 200 ] || [ "$(pick 'd.get("enabled")' <<<"$REPLY_BODY")" != True ]; then
-  say '還差一步：到 Firebase 主控台的 Authentication →「登入方式」，把 Google 打開並儲存。'
-fi
+[ "$SEEN" = "$PROJECT" ] || stop '網頁發布了，但設定還讀不到。請過幾分鐘再執行一次。'
 say '完成'
 echo "網址：https://$SITE.firebaseapp.com"
 echo "每日更新要用的兩個值（不是密碼），請貼給 Claude："

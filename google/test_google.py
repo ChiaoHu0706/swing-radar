@@ -44,46 +44,24 @@ def ask(who, method, path, body=None):
         return e.code
 
 
-def add(who, mail, role='viewer', extra=None, stamp=True):
-    """The same request as setDoc(doc(db, 'members', mail), {role, added: serverTimestamp()})."""
-    fields = {'role': {'stringValue': role}, **(extra or {})}
-    write = {'update': {'name': ROOT.split('/v1/')[1] + '/members/' + mail, 'fields': fields}, 'currentDocument': {'exists': False}}
-    if stamp:
-        write['updateTransforms'] = [{'fieldPath': 'added', 'setToServerValue': 'REQUEST_TIME'}]
-    return ask(who, 'POST', ':commit', {'writes': [write]})
-
-
 def rules():
     admin = 'owner'  # skips the rules in the emulator, as the service account does in the real project
-    for mail, role in (('boss@example.com', 'owner'), ('friend@example.com', 'viewer')):
-        ask(admin, 'PATCH', '/members/' + mail, {'fields': {'role': {'stringValue': role}}})
+    ask(admin, 'PATCH', '/members/friend@example.com', {'fields': {'role': {'stringValue': 'viewer'}}})  # an entry left over from 1.3
     ask(admin, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'tw'}}})
     ask(admin, 'PATCH', '/updater/state', {'fields': {'at': {'stringValue': 'x'}}})
-    boss, friend, capital = token('boss@example.com'), token('friend@example.com'), token('Friend@Example.com')
-    stranger, unverified, password = token('stranger@example.com'), token('friend@example.com', verified=False), token('friend@example.com', provider='password')
+    stranger, friend, unverified = token('stranger@example.com'), token('friend@example.com'), token('friend@example.com', verified=False)
     yes, no = (lambda s: s == 200), (lambda s: s == 403)
-    for name, who, allowed in (('nobody', None, no), ('a stranger', stranger, no), ('an unverified address', unverified, no), ('a password account', password, no),
-                               ('a member', friend, yes), ('a member written in capitals', capital, yes), ('the owner', boss, yes)):
+    for name, who in (('nobody', None), ('a signed-in stranger', stranger), ('a signed-in address from the old list', friend), ('an unverified address', unverified)):
         got = ask(who, 'GET', '/market'), ask(who, 'GET', '/market/tw-0')
-        check('%s %s the market data' % (name, 'reads' if allowed is yes else 'does not read'), all(map(allowed, got)), got)
-    for name, who in (('nobody', None), ('a stranger', stranger), ('a member', friend), ('the owner', boss)):
+        check('%s reads the market data without sign-in rules' % name, all(map(yes, got)), got)
+    for name, who in (('nobody', None), ('a signed-in stranger', stranger)):
         got = [ask(who, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/market/tw-0'), ask(who, 'GET', '/updater/state'), ask(who, 'GET', '/updater'), ask(who, 'PATCH', '/updater/state', {'fields': {}}), ask(who, 'PATCH', '/other/x', {'fields': {}}), ask(who, 'GET', '/other/x')]
         check(name + ' cannot change data or read the updater', all(map(no, got)), got)
-    check('a member sees the own entry', yes(ask(friend, 'GET', '/members/friend@example.com')))
-    check('a stranger learns that the own entry is absent', ask(stranger, 'GET', '/members/stranger@example.com') == 404)
-    check('a stranger cannot ask about others', no(ask(stranger, 'GET', '/members/friend@example.com')))
-    check('a member cannot ask about others or list them', no(ask(friend, 'GET', '/members/boss@example.com')) and no(ask(friend, 'GET', '/members')))
-    check('the owner lists the members', yes(ask(boss, 'GET', '/members')))
-    check('nobody else adds members', no(add(friend, 'x@example.com')) and no(add(stranger, 'stranger@example.com')) and no(add(None, 'x@example.com')) and no(add(unverified, 'x@example.com')))
-    check('the owner adds a member', yes(add(boss, 'new.person+tag@mail.example.com')))
-    bad = [add(boss, 'Upper@example.com'), add(boss, 'noaddress'), add(boss, 'a@b@example.com'), add(boss, 'two words@example.com'), add(boss, 'x@example.com', role='owner'), add(boss, 'x@example.com', extra={'more': {'stringValue': '1'}}), add(boss, 'x@example.com', stamp=False)]
-    check('the owner cannot add anything else', all(map(no, bad)), bad)
-    check('the owner cannot change a role', no(ask(boss, 'PATCH', '/members/friend@example.com', {'fields': {'role': {'stringValue': 'owner'}}})))
-    check('the owner cannot be removed', no(ask(boss, 'DELETE', '/members/boss@example.com')))
-    check('a member cannot remove anyone', no(ask(friend, 'DELETE', '/members/new.person+tag@mail.example.com')))
-    check('the owner removes a member', yes(ask(boss, 'DELETE', '/members/friend@example.com')))
-    check('a removed member reads nothing', no(ask(friend, 'GET', '/market')))
-    for path in ('/members/boss@example.com', '/members/new.person+tag@mail.example.com', '/market/tw-0', '/updater/state'):
+    got = [ask(who, 'GET', '/members/friend@example.com') for who in (None, stranger, friend)] + [ask(who, 'GET', '/members') for who in (None, friend)]
+    check('the old list is closed to everyone', all(map(no, got)), got)
+    got = [ask(who, 'PATCH', '/members/x@example.com', {'fields': {'role': {'stringValue': 'viewer'}}}) for who in (None, stranger, friend)] + [ask(who, 'DELETE', '/members/friend@example.com') for who in (None, friend)]
+    check('nobody can change the old list', all(map(no, got)), got)
+    for path in ('/members/friend@example.com', '/market/tw-0', '/updater/state'):
         ask(admin, 'DELETE', path)
 
 

@@ -1,6 +1,6 @@
 # Local static server for previewing the page: serves this project folder on http://localhost:18473/
 #   /dev/preview.html   the page as Claude shows it
-#   /app/?as=owner      the Firebase version with a stand-in for Google (dev/google-backend.js lists the other choices)
+#   /app/               the Firebase version with a stand-in for Google (dev/google-backend.js lists the &fail= choices)
 param([int]$Port = 18473)
 $root = Split-Path $PSScriptRoot -Parent
 $types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.json' = 'application/json; charset=utf-8'; '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml' }

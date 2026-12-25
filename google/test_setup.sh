@@ -65,14 +65,12 @@ called() { grep -qF -- "$1" "$T/calls"; }
 fresh; run
 check '全新的專案可以走完' '[ $code = 0 ] && said 完成 && said "https://demo-radar.firebaseapp.com" && said FIREBASE_NUMBER=123456'
 check '資料庫建在台灣' 'called "databases create --database=(default) --location=asia-east1 --edition=standard"'
-check '擁有者是小寫的信箱' 'called "documents/members/some.one@example.com" && called "\"stringValue\": \"owner\""'
+check '不再寫入名單，也不要求 Google 登入' '! called "documents/members" && ! said "還差一步" && ! called "defaultSupportedIdpConfigs"'
 check '只認一個儲存庫的 main 分支' 'called "assertion.repository_id == '"'1511089487'"' && assertion.repository_owner_id == '"'110645993'"' && assertion.ref == '"'refs/heads/main'"' && assertion.event_name in"'
 check '寫入帳號只有資料庫的權限' '[ "$(grep -c "projects add-iam-policy-binding" "$T/calls")" = 1 ] && called "--role=roles/datastore.user"'
 check '最後才發布' 'grep npx "$T/calls" | tail -n 1 | grep -qF "deploy --only firestore,hosting --project demo-radar --non-interactive"'
-check '沒打開 Google 登入會提醒' 'said "還差一步"'
-touch "$T/have/login"; run
+run
 check '再執行一次不會重複建立' '[ $code = 0 ] && ! grep -Eq "databases create|service-accounts create|pools create|create-oidc|apps:create|siteId=" "$T/calls" && called "providers update-oidc radar"'
-check '已打開 Google 登入就不提醒' '! said "還差一步"'
 fresh; touch "$T/taken"; run
 check '名稱被用走時換一個網址，並說出真正的網址' '[ $code = 0 ] && grep -Eq "網址：https://demo-radar-[0-9a-f]{4}\.firebaseapp\.com" "$T/out"'
 fresh; touch "$T/no-db"; run
