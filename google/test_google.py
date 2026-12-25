@@ -136,7 +136,7 @@ def update():
     store.commit({'market/us-0': dict(docs['us-0'], gz=b'broken')})
     check('a damaged copy is noticed', publish.join(store.read('market'), 'us') is None)
     code, text = day(one)
-    check('and replaced by the next good file', code == 0 and 'us: the stored copy is damaged' in text and publish.join(store.read('market'), 'us') == one['us'], (code, text))
+    check('and replaced by the next good file', code == 0 and 'us: the stored copy is damaged' in text and 'us' in seen['first'] and publish.join(store.read('market'), 'us') == one['us'], (code, text))
     state = publish.json.loads(publish.gzip.decompress(store.read('updater')['state']['gz']))
     check('the classification is kept for the next run', state['classes'] == '{"fine":{}}', state)
     publish.cloud.classes = lambda: cloud.STATE['classes'].write_text('{"fine":{"new":[]}}', encoding='utf-8')

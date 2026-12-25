@@ -148,7 +148,7 @@ def main(pause=540):
             json.loads(before[k])
             p.write_text(before[k], encoding='utf-8', newline='')
     present = {d.get('market') for d in docs.values()}
-    first = [m for m in cloud.MARKETS if m not in present]
+    first = [m for m in cloud.MARKETS if not join(docs, m)]
     for m in cloud.MARKETS:
         body = join(docs, m)
         if body:
@@ -161,7 +161,9 @@ def main(pause=540):
         print('second try in %d s for %s' % (pause, ', '.join('%s (%s)' % x for x in bad.items())), flush=True)
         time.sleep(pause)
         for m in bad:
-            (cloud.DATA / (m + '.json')).unlink(missing_ok=True)
+            # 只有已經移到 last-good 的檔案才能刪；否則那是唯一的好資料
+            if (cloud.DATA / 'last-good' / (m + '.json')).exists():
+                (cloud.DATA / (m + '.json')).unlink(missing_ok=True)
         more, bad, _ = fetch(list(bad), first)
         good.update(more)
 

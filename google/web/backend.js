@@ -1,7 +1,7 @@
 // 和 Google 有關的全部呼叫：登入、名單、行情資料。能不能讀由 google/firestore.rules 決定，這裡不做把關。
 // 本機預覽時由 dev/google-backend.js 代替。三個模組的版號要一致
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
-import {initializeAuth, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAuthStateChanged, signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import {initializeAuth, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import {getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore-lite.js';
 
 let auth, db;
@@ -10,7 +10,7 @@ const provider = () => { const p = new GoogleAuthProvider(); p.setCustomParamete
 
 export const backend = {
   // onUser 在一開始、登入和登出時各叫一次，值是 {mail} 或 null
-  async start(onUser) {
+  async start(onUser, onProblem) {
     const r = await fetch('/__/firebase/init.json');
     if (!r.ok) throw Error('init.json ' + r.status);
     const config = await r.json();
@@ -21,6 +21,8 @@ export const backend = {
     auth = initializeAuth(app, {persistence: [browserLocalPersistence, browserSessionPersistence], popupRedirectResolver: browserPopupRedirectResolver});
     db = getFirestore(app);
     onAuthStateChanged(auth, (u) => onUser(u ? {mail: (u.email || '').toLowerCase()} : null));
+    // 用跳轉方式登入失敗時，錯誤只能從這裡取回（SDK 會先吞掉）
+    getRedirectResult(auth).catch(onProblem);
   },
   signIn: () => signInWithPopup(auth, provider()).catch((e) => { if (e?.code === 'auth/popup-blocked') return signInWithRedirect(auth, provider()); throw e; }),
   signOut: () => signOut(auth),

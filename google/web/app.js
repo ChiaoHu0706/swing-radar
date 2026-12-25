@@ -1,10 +1,11 @@
 // 外殼的控制：登入、檢查名單、載入資料、帳號視窗。和 Google 有關的呼叫都在 backend.js
-import {backend} from './backend.js';
+// backend.js 在啟動時才載入，這樣 Google 的檔案載不到時仍能顯示錯誤畫面
+let backend;
 
 const $ = (id) => document.getElementById(id), all = (s) => document.querySelectorAll(s);
 const root = $('dash-root'), L = (zh, en) => App.i18n.L(zh, en);
 const MARKETS = ['tw', 'us', 'crypto', 'ratings'], STALE = 3 * 60 * 60 * 1000;
-let user = null, role = '', loadedAt = 0, turn = 0;
+let user = null, role = '', loadedAt = 0, turn = 0, started = false;
 
 const show = (state) => {
   $('gate').dataset.state = state;
@@ -72,7 +73,13 @@ $('member-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $('member-mail'), mail = input.value.trim().toLowerCase(), button = e.target.querySelector('button');
   $('member-problem').textContent = ''; button.disabled = true;
-  try { await backend.addMember(mail); input.value = ''; await listMembers(); } catch (x) { memberProblem(x); } finally { button.disabled = false; }
+  try {
+    if ((await backend.members()).some((p) => p.mail === mail)) {
+      $('member-problem').textContent = L('這個信箱已經在名單上。', 'This address is already on the list.');
+      return;
+    }
+    await backend.addMember(mail); input.value = ''; await listMembers();
+  } catch (x) { memberProblem(x); } finally { button.disabled = false; }
 });
 
 // ---------- 按鈕 ----------
@@ -83,19 +90,26 @@ const WHY = {
   'auth/operation-not-allowed': () => L('Firebase 專案還沒有開啟 Google 登入。', 'Google sign-in is not turned on in the Firebase project.'),
   'auth/configuration-not-found': () => L('Firebase 專案還沒有開啟 Google 登入。', 'Google sign-in is not turned on in the Firebase project.'),
 };
+const signInProblem = (e) => {
+  // 自己關掉視窗不算錯誤
+  if (['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled'].includes(e?.code)) return;
+  console.error(e);
+  $('sign-in-problem').textContent = WHY[e?.code]?.() || `${L('登入沒有成功，請再試一次。', 'Sign-in did not work. Please try again.')} ${e?.code || ''}`;
+};
 $('sign-in').addEventListener('click', async () => {
-  const b = $('sign-in'), says = $('sign-in-problem');
-  says.textContent = ''; b.disabled = true;
-  try { await backend.signIn(); } catch (e) {
-    // 自己關掉視窗不算錯誤
-    if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled'].includes(e?.code)) { console.error(e); says.textContent = WHY[e?.code]?.() || `${L('登入沒有成功，請再試一次。', 'Sign-in did not work. Please try again.')} ${e?.code || ''}`; }
-  } finally { b.disabled = false; }
+  const b = $('sign-in');
+  $('sign-in-problem').textContent = ''; b.disabled = true;
+  try { await backend.signIn(); } catch (e) { signInProblem(e); } finally { b.disabled = false; }
 });
-all('[data-act=retry]').forEach((b) => b.addEventListener('click', enter));
+// 啟動還沒完成就按「再試一次」，只能重新載入整個頁面
+all('[data-act=retry]').forEach((b) => b.addEventListener('click', () => (started ? enter() : location.reload())));
 all('[data-act=sign-out]').forEach((b) => b.addEventListener('click', () => { $('account').close(); backend.signOut().catch(broken); }));
 
 // ---------- 啟動 ----------
 try {
+  // 先確認 d3 已載入；沒有它，頁面的數字與圖表都無法畫
+  if (!window.d3) throw Error('d3 did not load');
+  ({backend} = await import('./backend.js'));
   const [html, params] = await Promise.all([fetch('page.html').then((r) => { if (!r.ok) throw Error('page.html ' + r.status); return r.text(); }), fetch('params.json').then((r) => r.json())]);
   window.dash = createDash(root, params);
   await mountPage(root, html);
@@ -109,7 +123,8 @@ try {
     all('[data-mail]').forEach((n) => { n.textContent = user?.mail || ''; });
     if (!user) MARKETS.forEach((m) => dash.feed(m, null)); // 登出後不留資料在畫面上
     enter();
-  });
-  // 分頁開著好幾天時，回到這一頁就換成新的資料
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && user && !root.hidden && Date.now() - loadedAt > STALE) { loadedAt = Date.now(); load().catch(console.error); } });
+  }, signInProblem);
+  started = true;
+  // 分頁開著好幾天時，回到這一頁就換成新的資料；失敗時清掉時間，下次回來會再試
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && user && !root.hidden && Date.now() - loadedAt > STALE) { loadedAt = Date.now(); load().catch((e) => { console.error(e); loadedAt = 0; if (e?.code === 'permission-denied') enter(); }); } });
 } catch (e) { broken(e); }

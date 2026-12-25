@@ -63,8 +63,12 @@ if [ -z "$SITE" ]; then
   find_site
 fi
 firebase() { npx --yes "$TOOLS" "$@" --project "$PROJECT" --non-interactive; }
-APP="$(firebase apps:list WEB --json | pick 'next((a["appId"] for a in d["result"]), "")')"
-[ -n "$APP" ] || APP="$(firebase apps:create WEB swing-radar --json | pick 'd["result"]["appId"]')"
+OUT="$(firebase apps:list WEB --json)" || stop "讀不到網頁應用程式：$OUT"
+APP="$(pick 'next((a["appId"] for a in d["result"]), "")' <<<"$OUT")" || stop "讀不到網頁應用程式：$OUT"
+if [ -z "$APP" ]; then
+  OUT="$(firebase apps:create WEB swing-radar --json)" || stop "沒有建立網頁應用程式：$OUT"
+  APP="$(pick 'd["result"]["appId"]' <<<"$OUT")" || stop "沒有建立網頁應用程式：$OUT"
+fi
 api PATCH "$HOSTING/$SITE?updateMask=appId" "{\"appId\":\"$APP\"}"
 [ "$REPLY_CODE" = 200 ] || stop "網站和登入設定沒有連起來（$REPLY_CODE）：$REPLY_BODY"
 echo "$SITE.firebaseapp.com"
