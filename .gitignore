@@ -1,0 +1,9 @@
+# 抓下來的行情資料與打包結果，執行腳本就會重新產生
+/data/
+/build/
+
+# 測試用的錄製資料，內含第三方網站的原始回應：用 daily/test-engine.ps1 -Record 產生
+/daily/fixtures.json
+
+# 本機工具設定
+/.claude/

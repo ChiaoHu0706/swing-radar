@@ -1,0 +1,324 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<link rel="stylesheet" href="style.css">
+
+<div class="sw" id="top">
+  <header class="sw-band">
+    <div class="sw-wrap sw-bar1">
+      <h1 class="sw-brand" id="title">
+        <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M3 23c4.500 0 5-9 9-9s4 5 8 5 4.500-12 9-12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="29" cy="7" r="2.600" fill="#ffb020"/></svg>
+        <span lang="zh-Hant">波段雷達</span><span lang="en">Swing Radar</span>
+      </h1>
+      <nav class="sw-nav" id="nav" data-aria="nav">
+        <button type="button" data-tab="overview" aria-current="page"><span lang="zh-Hant">總覽</span><span lang="en">Overview</span></button>
+        <button type="button" data-tab="screener"><span lang="zh-Hant">波段選股</span><span lang="en">Screener</span></button>
+        <button type="button" data-tab="stock"><span lang="zh-Hant">個股分析</span><span lang="en">Stock</span></button>
+        <button type="button" data-tab="sectors"><span lang="zh-Hant">族群與權值</span><span lang="en">Sectors &amp; weights</span></button>
+        <button type="button" data-tab="method"><span lang="zh-Hant">回測與說明</span><span lang="en">Backtest &amp; method</span></button>
+      </nav>
+      <div class="sw-lang" id="language" role="group" data-aria="lang">
+        <button type="button" data-lang="zh" aria-pressed="true" lang="zh">中文</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+    <div class="sw-wrap sw-markets" id="market" role="group" data-aria="market">
+      <button type="button" data-market="tw" aria-pressed="true">
+        <span class="k"><b><span lang="zh-Hant">台股</span><span lang="en">Taiwan</span></b> <span lang="zh-Hant">加權指數</span><span lang="en">TAIEX</span></span><span class="d" data-draw="tw-date">—</span>
+        <span class="v" data-draw="tw-close" data-source="regime" data-field="close" data-where="market=tw">—</span><span class="c" data-draw="tw-chg" data-source="regime" data-field="chg" data-where="market=tw">—</span>
+      </button>
+      <button type="button" data-market="us" aria-pressed="false">
+        <span class="k"><b><span lang="zh-Hant">美股</span><span lang="en">US</span></b> S&amp;P 500</span><span class="d" data-draw="us-date">—</span>
+        <span class="v" data-draw="us-close" data-source="regime" data-field="close" data-where="market=us">—</span><span class="c" data-draw="us-chg" data-source="regime" data-field="chg" data-where="market=us">—</span>
+      </button>
+      <button type="button" data-market="crypto" aria-pressed="false">
+        <span class="k"><b><span lang="zh-Hant">加密貨幣</span><span lang="en">Crypto</span></b> <span lang="zh-Hant">比特幣</span><span lang="en">Bitcoin</span></span><span class="d" data-draw="crypto-date">—</span>
+        <span class="v" data-draw="crypto-close" data-source="regime" data-field="close" data-where="market=crypto">—</span><span class="c" data-draw="crypto-chg" data-source="regime" data-field="chg" data-where="market=crypto">—</span>
+      </button>
+    </div>
+    <div class="sw-wrap sw-index" id="us-index" role="group" data-aria="index" data-only="us" hidden>
+      <button type="button" data-index="all" aria-pressed="true"><b><span lang="zh-Hant">全部美股</span><span lang="en">All US</span></b></button>
+      <button type="button" data-index="dow" aria-pressed="false"><b><span lang="zh-Hant">道瓊工業</span><span lang="en">Dow Jones</span></b> <span class="v" data-draw="dow-close" data-source="indexes" data-field="close" data-where="index=dow">—</span> <span class="c" data-draw="dow-chg" data-source="indexes" data-field="chg" data-where="index=dow">—</span></button>
+      <button type="button" data-index="sp500" aria-pressed="false"><b>S&amp;P 500</b> <span class="v" data-draw="sp500-close" data-source="indexes" data-field="close" data-where="index=sp500">—</span> <span class="c" data-draw="sp500-chg" data-source="indexes" data-field="chg" data-where="index=sp500">—</span></button>
+      <button type="button" data-index="ndx" aria-pressed="false"><b><span lang="zh-Hant">那斯達克</span><span lang="en">Nasdaq</span></b> <span class="v" data-draw="ndx-close" data-source="indexes" data-field="close" data-where="index=ndx">—</span> <span class="c" data-draw="ndx-chg" data-source="indexes" data-field="chg" data-where="index=ndx">—</span></button>
+      <button type="button" data-index="sox" aria-pressed="false"><b><span lang="zh-Hant">費城半導體</span><span lang="en">PHLX Semi</span></b> <span class="v" data-draw="sox-close" data-source="indexes" data-field="close" data-where="index=sox">—</span> <span class="c" data-draw="sox-chg" data-source="indexes" data-field="chg" data-where="index=sox">—</span></button>
+    </div>
+  </header>
+
+  <main class="sw-wrap sw-body">
+    <section class="sw-tab" id="overview">
+      <p class="sw-lead" id="lead">
+        <span data-draw="mood"></span>
+        <span data-regime="up" hidden><span lang="zh-Hant"><span data-for="all">大盤</span><span data-for="dow sp500 ndx sox" hidden>這個指數</span>站在月線與季線之上，環境對順勢波段有利。</span><span lang="en"><span data-for="all">The market</span><span data-for="dow sp500 ndx sox" hidden>This index</span> is above its 20- and 60-day averages, a helpful backdrop for trend trades. </span></span>
+        <span data-regime="mix" hidden><span lang="zh-Hant"><span data-for="all">大盤</span><span data-for="dow sp500 ndx sox" hidden>這個指數</span>只守住月線、季線其中一條，趨勢還沒表態。</span><span lang="en"><span data-for="all">The market</span><span data-for="dow sp500 ndx sox" hidden>This index</span> holds only one of its 20- and 60-day averages, so the trend is undecided. </span></span>
+        <span data-regime="down" hidden><span lang="zh-Hant"><span data-for="all">大盤</span><span data-for="dow sp500 ndx sox" hidden>這個指數</span>在月線與季線之下，多頭型態在這種環境通常較容易失敗。</span><span lang="en"><span data-for="all">The market</span><span data-for="dow sp500 ndx sox" hidden>This index</span> is below its 20- and 60-day averages, where bullish setups tend to fail more often. </span></span>
+        <b data-draw="picksN" data-source="now" data-field="picks" data-row="0">—</b> <span lang="zh-Hant">檔符合波段條件，股票池共</span><span lang="en">of</span> <span data-draw="total" data-source="now" data-field="total" data-row="0">—</span> <span lang="zh-Hant">檔。</span><span lang="en">names meet the swing rules.</span>
+      </p>
+      <dl class="sw-kpis" id="figures">
+        <div><dt><span lang="zh-Hant">波段候選</span><span lang="en">Swing candidates</span></dt><dd><span class="dash-skeleton" data-draw="picksN" data-source="now" data-field="picks" data-row="0">—</span></dd></div>
+        <div><dt><span lang="zh-Hant">站上月線（20 日）的比例</span><span lang="en">Above the 20-day average</span></dt><dd><span class="dash-skeleton" data-draw="above20" data-source="now" data-field="above20" data-row="0">—</span></dd></div>
+        <div><dt><span lang="zh-Hant">站上季線（60 日）的比例</span><span lang="en">Above the 60-day average</span></dt><dd><span class="dash-skeleton" data-draw="above60" data-source="now" data-field="above60" data-row="0">—</span></dd></div>
+      </dl>
+
+      <div class="sw-over">
+        <div class="sw-stack">
+          <section id="top-picks" data-embeddable>
+            <div class="sw-title"><h2><span lang="zh-Hant">分數最高的波段候選</span><span lang="en">Top swing candidates</span></h2><button type="button" class="sw-link" data-tab="screener"><span lang="zh-Hant">看完整名單</span><span lang="en">See the full list</span></button></div>
+            <p class="sw-small sw-muted"><span lang="zh-Hant">規則篩出的名單，不是投資建議。點一列看線圖與法人評級。</span><span lang="en">A rules-based list, not investment advice. Select a row for its chart and ratings.</span></p>
+            <div class="sw-scroll" tabindex="0" role="region" data-aria="list">
+              <table class="sw-list" data-source="best" data-row-key="symbol">
+                <thead><tr><th class="t" data-field="name"><span lang="zh-Hant">名稱</span><span lang="en">Name</span></th><th class="t" data-field="setup"><span lang="zh-Hant">型態</span><span lang="en">Setup</span></th><th data-field="score"><span lang="zh-Hant">分數</span><span lang="en">Score</span></th><th data-field="close"><span lang="zh-Hant">收盤</span><span lang="en">Close</span></th><th data-field="chg"><span lang="zh-Hant">漲跌</span><span lang="en">Change</span></th><th data-source="consensus" data-field="key"><span lang="zh-Hant">分析師共識</span><span lang="en">Consensus</span></th><th data-source="consensus" data-field="up"><span lang="zh-Hant">距平均目標價</span><span lang="en">To avg. target</span></th></tr></thead>
+                <tbody data-draw="best"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="extremes" data-embeddable>
+            <div class="sw-title"><h2><span lang="zh-Hant">最強與最弱的類股</span><span lang="en">Strongest and weakest groups</span></h2><button type="button" class="sw-link" data-tab="sectors"><span lang="zh-Hant">看全部類股</span><span lang="en">See all groups</span></button></div>
+            <p class="sw-small sw-muted"><span lang="zh-Hant">各類股近 20 日漲跌幅的中位數，只比較有兩檔以上的類股。</span><span lang="en">Median 20-day change of each group’s stocks. Only groups with two or more stocks are compared.</span></p>
+            <table class="sw-list" data-source="groups" data-row-key="name">
+              <thead><tr><th class="t" data-field="name"><span lang="zh-Hant">分類</span><span lang="en">Group</span></th><th class="t" style="width:45%"><span lang="zh-Hant">強弱</span><span lang="en">Strength</span></th><th data-field="ret20"><span lang="zh-Hant">20 日</span><span lang="en">20 days</span></th></tr></thead>
+              <tbody data-draw="ends"></tbody>
+            </table>
+          </section>
+        </div>
+        <section id="bank-calls" data-embeddable>
+          <div class="sw-title"><h2><span lang="zh-Hant">銀行最新評級</span><span lang="en">Latest bank calls</span></h2></div>
+          <p class="sw-small sw-muted">
+            <span data-only="us" hidden><span lang="zh-Hant">主流銀行近 60 天的評級與目標價，調升、調降與新納入排在前面。</span><span lang="en">Large banks’ ratings and targets in the past 60 days; upgrades, downgrades and new coverage first.</span></span>
+            <span data-only="tw"><span lang="zh-Hant">台股只有同時在美國掛牌的公司查得到個別銀行的評級，這裡列出一年內的紀錄。目標價是美國存託憑證（ADR）的美元價。</span><span lang="en">Named bank ratings are public only for Taiwan companies also listed in the US; calls within the past year are listed. Targets are US dollar prices of the ADR.</span></span>
+          </p>
+          <ul class="sw-moves" data-draw="moves" data-source="moves"></ul>
+        </section>
+      </div>
+    </section>
+
+    <section class="sw-tab" id="screener" hidden>
+      <div class="sw-title"><h2><span lang="zh-Hant">波段選股</span><span lang="en">Swing screener</span></h2></div>
+      <p class="sw-small sw-muted"><span lang="zh-Hant">分數達 70，而且型態是帶量突破、拉回月線或多頭續強，才列為波段候選。</span><span lang="en">A candidate scores 70 or more and shows a volume breakout, a pullback to the 20-day, or an intact uptrend.</span></p>
+      <div class="sw-filters" id="filters">
+        <div class="sw-seg" role="group" data-aria="pool"><button type="button" data-pool="picks" aria-pressed="true"><span lang="zh-Hant">波段候選</span><span lang="en">Candidates</span></button><button type="button" data-pool="all" aria-pressed="false"><span lang="zh-Hant">全部個股</span><span lang="en">All stocks</span></button></div>
+        <label><span lang="zh-Hant">搜尋代號或名稱</span><span lang="en">Search symbol or name</span><input id="f-q" type="search" autocomplete="off"></label>
+        <label><span lang="zh-Hant">族群</span><span lang="en">Sector</span><select class="dash-select" data-draw="fSector" data-aria="sector"></select></label>
+        <label><span lang="zh-Hant">題材</span><span lang="en">Theme</span><select class="dash-select" data-draw="fTheme" data-aria="theme"></select></label>
+        <label data-only="tw"><span lang="zh-Hant">集團</span><span lang="en">Corporate group</span><select class="dash-select" data-draw="fGroup" data-aria="group"></select></label>
+        <label><span lang="zh-Hant">型態</span><span lang="en">Setup</span><select class="dash-select" data-draw="fSetup" data-aria="setup"></select></label>
+        <button type="button" class="sw-plain" id="clear"><span lang="zh-Hant">清除篩選</span><span lang="en">Clear</span></button>
+      </div>
+      <p class="sw-small sw-muted sw-count"><span lang="zh-Hant">共</span> <b data-draw="viewN">—</b> <span lang="zh-Hant">檔。點欄名排序，點一列看線圖。目標價常落後股價，急跌股的差距會偏大。</span><span lang="en">stocks. Select a column to sort, a row to open its chart. Targets often lag the price, so gaps look large after a sharp fall.</span></p>
+      <div class="sw-scroll sw-tall" id="list" tabindex="0" role="region" data-aria="list">
+        <table class="sw-list" data-source="view" data-row-key="symbol">
+          <thead><tr>
+            <th class="t" data-field="name"><button type="button" data-sort="symbol"><span lang="zh-Hant">名稱</span><span lang="en">Name</span></button></th>
+            <th data-field="score"><button type="button" data-sort="score"><span lang="zh-Hant">分數</span><span lang="en">Score</span></button></th>
+            <th class="t" data-field="setup"><button type="button" data-sort="setup"><span lang="zh-Hant">型態</span><span lang="en">Setup</span></button></th>
+            <th data-field="close"><button type="button" data-sort="close"><span lang="zh-Hant">收盤</span><span lang="en">Close</span></button></th>
+            <th data-field="chg"><button type="button" data-sort="chg"><span lang="zh-Hant">漲跌</span><span lang="en">Change</span></button></th>
+            <th data-field="weight"><button type="button" data-sort="weight"><span lang="zh-Hant">權值占比</span><span lang="en">Weight</span></button></th>
+            <th class="t" data-field="sector"><button type="button" data-sort="sector"><span lang="zh-Hant">族群</span><span lang="en">Sector</span></button></th>
+            <th class="t" data-field="group" data-only="tw"><button type="button" data-sort="group"><span lang="zh-Hant">集團</span><span lang="en">Corporate group</span></button></th>
+            <th data-source="consensus" data-field="mean" data-only="tw us"><button type="button" data-sort="mean"><span lang="zh-Hant">分析師共識</span><span lang="en">Consensus</span></button></th>
+            <th data-source="consensus" data-field="up" data-only="tw us"><button type="button" data-sort="up"><span lang="zh-Hant">距平均目標價</span><span lang="en">To avg. target</span></button></th>
+            <th data-field="bias"><button type="button" data-sort="bias"><span lang="zh-Hant">月線乖離</span><span lang="en">Vs 20-day</span></button></th>
+            <th data-field="rsi"><button type="button" data-sort="rsi">RSI</button></th>
+            <th data-field="volr"><button type="button" data-sort="volr"><span lang="zh-Hant">5/20 日均量比</span><span lang="en">5d/20d volume</span></button></th>
+            <th data-field="ret20"><button type="button" data-sort="ret20"><span lang="zh-Hant">20 日</span><span lang="en">20 days</span></button></th>
+            <th data-field="rs60"><button type="button" data-sort="rs60"><span lang="zh-Hant">60 日贏基準</span><span lang="en">60-day excess</span></button></th>
+            <th data-field="stop"><button type="button" data-sort="stop"><span lang="zh-Hant">停損參考</span><span lang="en">Stop ref.</span></button></th>
+            <th data-field="target"><button type="button" data-sort="target"><span lang="zh-Hant">目標參考</span><span lang="en">Target ref.</span></button></th>
+          </tr></thead>
+          <tbody data-draw="rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="sw-tab" id="stock" hidden>
+      <div class="sw-stock">
+        <aside id="picks" data-embeddable>
+          <label class="sw-pick"><span lang="zh-Hant">選擇個股</span><span lang="en">Choose a stock</span><select class="dash-select" data-draw="stockPick" data-aria="stock"></select></label>
+          <h3><span lang="zh-Hant">波段候選</span><span lang="en">Swing candidates</span></h3>
+          <ol class="sw-picks" data-draw="picks" data-source="best"></ol>
+        </aside>
+        <div>
+          <div class="sw-head">
+            <h2><span data-draw="pName">—</span> <span class="sw-code" data-draw="pCode">—</span></h2>
+            <span class="p"><span data-draw="pClose" data-source="pick" data-field="close" data-row="0">—</span> <small data-draw="pChg" data-source="pick" data-field="chg" data-row="0">—</small></span>
+            <span class="sw-small sw-muted"><span data-draw="pDate">—</span> <span lang="zh-Hant">收盤</span><span lang="en">close</span></span>
+          </div>
+          <dl class="sw-facts">
+            <div><dt><span lang="zh-Hant">分數</span><span lang="en">Score</span></dt><dd data-draw="pScore" data-source="pick" data-field="score" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">型態</span><span lang="en">Setup</span></dt><dd data-draw="pSetup" data-source="pick" data-field="setup" data-row="0">—</dd></div>
+            <div><dt data-draw="wLabel">—</dt><dd data-draw="pWeight" data-source="pick" data-field="weight" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">族群</span><span lang="en">Sector</span></dt><dd data-draw="pSector" data-source="pick" data-field="sector" data-row="0">—</dd></div>
+            <div data-only="us" hidden><dt><span lang="zh-Hant">所屬指數</span><span lang="en">Indexes</span></dt><dd data-draw="pIndexes" data-source="pick" data-field="indexes" data-row="0">—</dd></div>
+            <div data-only="tw"><dt><span lang="zh-Hant">集團</span><span lang="en">Corporate group</span></dt><dd data-draw="pGroup" data-source="pick" data-field="group" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">題材</span><span lang="en">Theme</span></dt><dd data-draw="pThemes" data-source="pick" data-field="themes" data-row="0">—</dd></div>
+          </dl>
+          <div class="sw-tools">
+            <div class="sw-seg" role="group" data-aria="range">
+              <button type="button" data-range="60" aria-pressed="false"><span lang="zh-Hant">3 個月</span><span lang="en">3 months</span></button><button type="button" data-range="120" aria-pressed="true"><span lang="zh-Hant">6 個月</span><span lang="en">6 months</span></button><button type="button" data-range="240" aria-pressed="false"><span lang="zh-Hant">1 年</span><span lang="en">1 year</span></button>
+            </div>
+            <div class="sw-seg" role="group" data-aria="sub">
+              <button type="button" data-sub="kd" aria-pressed="true">KD</button><button type="button" data-sub="rsi" aria-pressed="false">RSI</button><button type="button" data-sub="macd" aria-pressed="false">MACD</button>
+            </div>
+          </div>
+          <div class="sw-tools sw-mas" role="group" data-aria="ma">
+            <button type="button" class="sw-ma" data-ma="5" aria-pressed="true" style="--c:var(--ma5)"><i></i><span lang="zh-Hant">5 日</span><span lang="en">5-day</span> <span data-draw="ma5" data-source="pick" data-field="ma5" data-row="0">—</span></button>
+            <button type="button" class="sw-ma" data-ma="10" aria-pressed="true" style="--c:var(--ma10)"><i></i><span lang="zh-Hant">10 日</span><span lang="en">10-day</span> <span data-draw="ma10" data-source="pick" data-field="ma10" data-row="0">—</span></button>
+            <button type="button" class="sw-ma" data-ma="20" aria-pressed="true" style="--c:var(--ma20)"><i></i><span lang="zh-Hant">20 日</span><span lang="en">20-day</span> <span data-draw="ma20" data-source="pick" data-field="ma20" data-row="0">—</span></button>
+            <button type="button" class="sw-ma" data-ma="60" aria-pressed="true" style="--c:var(--ma60)"><i></i><span lang="zh-Hant">60 日</span><span lang="en">60-day</span> <span data-draw="ma60" data-source="pick" data-field="ma60" data-row="0">—</span></button>
+            <button type="button" class="sw-ma" data-ma="120" aria-pressed="false" style="--c:var(--ma120)"><i></i><span lang="zh-Hant">120 日</span><span lang="en">120-day</span> <span data-draw="ma120" data-source="pick" data-field="ma120" data-row="0">—</span></button>
+            <button type="button" class="sw-ma" data-ma="240" aria-pressed="false" style="--c:var(--ma240)"><i></i><span lang="zh-Hant">240 日</span><span lang="en">240-day</span> <span data-draw="ma240" data-source="pick" data-field="ma240" data-row="0">—</span></button>
+          </div>
+          <div class="sw-chart" id="chart" data-draw="chart" data-source="tw us crypto"></div>
+        </div>
+      </div>
+
+      <section class="sw-sec" id="ratings" data-embeddable>
+        <span data-draw="streetState"></span>
+        <h2><span lang="zh-Hant">法人評級</span><span lang="en">Analyst ratings</span></h2>
+        <p class="sw-muted" data-street="none" hidden><span lang="zh-Hant">加密貨幣沒有銀行或法人評級。</span><span lang="en">Banks and brokers do not rate cryptocurrencies.</span></p>
+        <p class="sw-muted" data-street="empty" hidden><span lang="zh-Hant">查不到這檔股票的分析師評級。</span><span lang="en">No analyst ratings were found for this stock.</span></p>
+        <p class="sw-muted" data-street="error" hidden><span lang="zh-Hant">評級資料沒有載入成功。</span><span lang="en">The ratings data did not load.</span></p>
+        <p class="sw-muted" data-street="price" hidden><span lang="zh-Hant">行情資料沒有載入成功，無法對照評級。</span><span lang="en">The price data did not load, so ratings cannot be shown.</span></p>
+        <div data-street="rated wait">
+          <p class="sw-small sw-muted"><span lang="zh-Hant">銀行與券商的看法，沒有納入上面的技術面分數。目標價更新常落後股價，急跌後的差距會偏大，不代表上漲空間。</span><span lang="en">Views of banks and brokers, not part of the technical score above. Targets often lag the price, so after a sharp fall the gap looks large without promising a rebound.</span></p>
+          <div class="sw-two sw-rate">
+            <div id="consensus">
+              <h3><span lang="zh-Hant">分析師共識</span><span lang="en">Analyst consensus</span></h3>
+              <p class="sw-verdict"><b data-draw="cKey" data-source="street" data-field="key" data-row="0">—</b> <span class="sw-muted"><span lang="zh-Hant">平均</span><span lang="en">average</span> <span data-draw="cMean" data-source="street" data-field="mean" data-row="0">—</span><span lang="zh-Hant">（1 最看好，5 最看壞）</span><span lang="en"> (1 most positive, 5 most negative)</span></span></p>
+              <div data-draw="votes" data-source="street"></div>
+              <h3 style="margin-top:20px"><span lang="zh-Hant">目標價</span><span lang="en">Target price</span></h3>
+              <p><span lang="zh-Hant">平均</span><span lang="en">Average</span> <b data-draw="cTarget" data-source="street" data-field="target" data-row="0">—</b><span lang="zh-Hant">，距收盤</span><span lang="en">, </span> <b data-draw="cUp" data-source="street" data-field="up" data-row="0">—</b> <span lang="zh-Hant">，共</span><span lang="en">from the close, from</span> <span data-draw="cN" data-source="street" data-field="n" data-row="0">—</span> <span lang="zh-Hant">位分析師。</span><span lang="en">analysts.</span></p>
+              <div data-draw="range" data-source="street"></div>
+            </div>
+            <div id="firms">
+              <div data-calls="yes">
+                <div class="sw-title"><h3><span lang="zh-Hant">各機構最新評級</span><span lang="en">Latest rating by firm</span></h3>
+                  <div class="sw-seg sw-mini" role="group" data-aria="firms"><button type="button" data-firms="big" aria-pressed="true"><span lang="zh-Hant">主流銀行</span><span lang="en">Large banks</span></button><button type="button" data-firms="all" aria-pressed="false"><span lang="zh-Hant">全部機構</span><span lang="en">All firms</span></button></div></div>
+                <p class="sw-small sw-muted" data-adr hidden><span lang="zh-Hant">以下評的是美國存託憑證</span><span lang="en">These rate the US depositary receipt</span> <span data-draw="cAdr">—</span><span lang="zh-Hant">，目標價是美元，不能直接和台股股價比較。</span><span lang="en">, with targets in US dollars that cannot be compared with the Taiwan share price.</span></p>
+                <div class="sw-scroll sw-tall sw-calls" tabindex="0" role="region" data-aria="calls">
+                  <table class="sw-list" data-source="calls" data-row-key="firm">
+                    <thead><tr><th class="t" data-field="firm"><span lang="zh-Hant">機構</span><span lang="en">Firm</span></th><th class="t" data-field="grade"><span lang="zh-Hant">評級</span><span lang="en">Rating</span></th><th class="t" data-field="action"><span lang="zh-Hant">動作</span><span lang="en">Action</span></th><th data-field="target"><span lang="zh-Hant">目標價</span><span lang="en">Target</span></th><th data-field="prior"><span lang="zh-Hant">原目標價</span><span lang="en">Previous</span></th><th data-field="date"><span lang="zh-Hant">日期</span><span lang="en">Date</span></th></tr></thead>
+                    <tbody data-draw="calls"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div data-calls="no" hidden>
+                <h3><span lang="zh-Hant">各機構最新評級</span><span lang="en">Latest rating by firm</span></h3>
+                <p class="sw-muted"><span lang="zh-Hant">公開來源沒有台股個別銀行或券商的評級明細，這裡只能列出分析師共識。只有同時在美國掛牌，而且一年內有機構評級的公司（例如台積電）才查得到。</span><span lang="en">Public sources do not name the banks behind Taiwan stock ratings, so only the consensus is shown. Named ratings appear only for companies also listed in the US that a firm has rated within a year, such as TSMC.</span></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="sw-two sw-sec">
+        <section id="levels">
+          <h2><span lang="zh-Hant">技術面參考價位</span><span lang="en">Technical reference prices</span></h2>
+          <p class="sw-small sw-muted"><span lang="zh-Hant">用 ATR（平均每日波幅）換算，停損 2 倍、目標 4 倍，賺賠比 2 比 1。</span><span lang="en">Based on ATR, the average daily range: stop at 2 times, target at 4 times, a 2-to-1 reward to risk.</span></p>
+          <dl class="sw-levels">
+            <div><dt><span lang="zh-Hant">目標參考</span><span lang="en">Target reference</span></dt><dd data-draw="target" data-source="pick" data-field="target" data-row="0">—</dd><dd data-draw="targetp" data-source="pick" data-field="targetp" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">近 20 日高點</span><span lang="en">20-day high</span></dt><dd data-draw="hi20" data-source="pick" data-field="hi20" data-row="0">—</dd><dd data-draw="hi20p" data-source="pick" data-field="hi20p" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">最新收盤</span><span lang="en">Last close</span></dt><dd data-draw="pClose" data-source="pick" data-field="close" data-row="0">—</dd><dd></dd></div>
+            <div><dt><span lang="zh-Hant">月線（20 日）</span><span lang="en">20-day average</span></dt><dd data-draw="ma20" data-source="pick" data-field="ma20" data-row="0">—</dd><dd data-draw="ma20p" data-source="pick" data-field="ma20p" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">近 20 日低點</span><span lang="en">20-day low</span></dt><dd data-draw="lo20" data-source="pick" data-field="lo20" data-row="0">—</dd><dd data-draw="lo20p" data-source="pick" data-field="lo20p" data-row="0">—</dd></div>
+            <div><dt><span lang="zh-Hant">停損參考</span><span lang="en">Stop reference</span></dt><dd data-draw="stop" data-source="pick" data-field="stop" data-row="0">—</dd><dd data-draw="stopp" data-source="pick" data-field="stopp" data-row="0">—</dd></div>
+          </dl>
+        </section>
+        <section id="why">
+          <h2><span lang="zh-Hant">分數怎麼來的</span><span lang="en">How the score adds up</span></h2>
+          <table class="sw-rules" data-source="rules" data-row-key="label">
+            <thead><tr><th class="t" data-field="label"><span lang="zh-Hant">條件</span><span lang="en">Rule</span></th><th data-field="got"><span lang="zh-Hant">得分</span><span lang="en">Points</span></th></tr></thead>
+            <tbody data-draw="rules"></tbody>
+          </table>
+        </section>
+      </div>
+    </section>
+
+    <section class="sw-tab" id="sectors" hidden>
+      <section id="weights" data-embeddable>
+        <h2><span lang="zh-Hant">權值占比</span><span lang="en">Index weights</span></h2>
+        <p class="sw-small sw-muted">
+          <span data-only="tw"><span lang="zh-Hant">面積是占加權指數的比重，顏色是當日漲跌。上櫃股不屬於加權指數，沒有列入。</span><span lang="en">Area is the share of the TAIEX, color is the day’s change. OTC stocks are not in the TAIEX and are left out.</span></span>
+          <span data-only="us" hidden><span data-for="all sp500"><span lang="zh-Hant">面積是占 S&amp;P 500 的比重（以 SPY 持股代表），顏色是當日漲跌。</span><span lang="en">Area is the share of the S&amp;P 500 (SPY holdings), color is the day’s change.</span></span>
+            <span data-for="dow" hidden><span lang="zh-Hant">面積是占道瓊工業指數的比重（以 DIA 持股代表），顏色是當日漲跌。道瓊用股價加權，股價越高比重越大。</span><span lang="en">Area is the share of the Dow (DIA holdings), color is the day’s change. The Dow is price-weighted, so higher-priced stocks count for more.</span></span>
+            <span data-for="ndx" hidden><span lang="zh-Hant">面積是占那斯達克 100 的比重（以 QQQ 持股代表），顏色是當日漲跌。上方點位是那斯達克綜合指數，它有數千檔成分股，所以個股清單採用那斯達克 100。</span><span lang="en">Area is the share of the Nasdaq-100 (QQQ holdings), color is the day’s change. The level above is the Nasdaq Composite, which has thousands of members, so the stock list uses the Nasdaq-100.</span></span>
+            <span data-for="sox" hidden><span lang="zh-Hant">面積是占費城半導體指數的比重（以 SOXQ 持股代表），顏色是當日漲跌。</span><span lang="en">Area is the share of the PHLX Semiconductor index (SOXQ holdings), color is the day’s change.</span></span></span>
+          <span data-only="crypto" hidden><span lang="zh-Hant">面積是占加密貨幣總市值的比重，顏色是當日漲跌。</span><span lang="en">Area is the share of total crypto market cap, color is the day’s change.</span></span>
+        </p>
+        <div class="sw-map" data-draw="map" data-source="mine"></div>
+      </section>
+      <section class="sw-sec" id="strength" data-embeddable>
+        <div class="sw-title"><h2><span lang="zh-Hant">類股強弱</span><span lang="en">Group strength</span></h2>
+          <div class="sw-seg" role="group" data-aria="dim"><button type="button" data-dim="sector" aria-pressed="true"><span lang="zh-Hant">族群</span><span lang="en">Sector</span></button><button type="button" data-dim="themes" aria-pressed="false"><span lang="zh-Hant">題材</span><span lang="en">Theme</span></button><button type="button" data-dim="group" data-only="tw" aria-pressed="false"><span lang="zh-Hant">集團</span><span lang="en">Corporate group</span></button></div></div>
+        <p class="sw-small sw-muted"><span lang="zh-Hant">各類股近 20 日漲跌幅的中位數，點一列看這一類的個股。</span><span lang="en">Median 20-day change of each group’s stocks. Select a row to list them.</span></p>
+        <div class="sw-scroll sw-tall" tabindex="0" role="region" data-aria="strength">
+          <table class="sw-list" data-source="groups" data-row-key="name">
+            <thead><tr><th class="t" data-field="name"><span lang="zh-Hant">分類</span><span lang="en">Group</span></th><th class="t" style="width:38%"><span lang="zh-Hant">強弱</span><span lang="en">Strength</span></th><th data-field="ret20"><span lang="zh-Hant">20 日</span><span lang="en">20 days</span></th><th data-field="weight"><span lang="zh-Hant">占比合計</span><span lang="en">Total weight</span></th><th data-field="picks"><span lang="zh-Hant">候選</span><span lang="en">Candidates</span></th><th data-field="n"><span lang="zh-Hant">檔數</span><span lang="en">Stocks</span></th></tr></thead>
+            <tbody data-draw="groups"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <section class="sw-tab" id="method" hidden>
+      <section id="proof" data-embeddable>
+        <h2><span lang="zh-Hant">這套規則過去有沒有用</span><span lang="en">Did these rules work in the past?</span></h2>
+        <p class="sw-lead">
+          <span data-draw="verdict"></span>
+          <span data-edge="good" hidden><span lang="zh-Hant">回頭檢驗，候選股持有 20 日平均比同期股票池多</span><span lang="en">Held for 20 days, candidates beat the pool by</span> <b data-draw="edge" data-source="edge20" data-field="size" data-row="0">—</b> <span lang="zh-Hant">個百分點，超過誤差範圍</span><span lang="en">percentage points on average, more than the margin of error of</span> ±<b data-draw="err" data-source="edge20" data-field="err" data-row="0">—</b><span lang="zh-Hant">。不過股票池是用今天的資料挑的，差距可能偏高。</span><span lang="en">. The pool was picked with today’s data, though, so the gap may be overstated.</span></span>
+          <span data-edge="bad" hidden><span lang="zh-Hant">回頭檢驗，候選股持有 20 日平均比同期股票池少</span><span lang="en">Held for 20 days, candidates trailed the pool by</span> <b data-draw="edge" data-source="edge20" data-field="size" data-row="0">—</b> <span lang="zh-Hant">個百分點，這套規則在這段期間沒有帶來優勢。</span><span lang="en">percentage points on average. The rules gave no edge in this period.</span></span>
+          <span data-edge="flat" hidden><span lang="zh-Hant">回頭檢驗，候選股持有 20 日平均和同期股票池相差</span><span lang="en">Held for 20 days, candidates and the pool differed by</span> <b data-draw="edge" data-source="edge20" data-field="size" data-row="0">—</b> <span lang="zh-Hant">個百分點，小於誤差範圍</span><span lang="en">percentage points on average, less than the margin of error of</span> ±<b data-draw="err" data-source="edge20" data-field="err" data-row="0">—</b><span lang="zh-Hant">，還不能證明這套規則有效。</span><span lang="en">, so the rules are not shown to work.</span></span>
+        </p>
+        <div class="sw-scroll">
+          <table class="sw-list" data-source="tested" data-row-key="hold">
+            <thead><tr><th class="t" data-field="hold"><span lang="zh-Hant">持有天數</span><span lang="en">Holding period</span></th><th data-field="avg"><span lang="zh-Hant">候選股平均</span><span lang="en">Candidates</span></th><th data-field="pool"><span lang="zh-Hant">股票池平均</span><span lang="en">Pool</span></th><th data-field="edge"><span lang="zh-Hant">差距（百分點）</span><span lang="en">Gap (points)</span></th><th data-field="err"><span lang="zh-Hant">誤差範圍</span><span lang="en">Margin of error</span></th><th data-field="win"><span lang="zh-Hant">上漲比例</span><span lang="en">Share that rose</span></th><th data-field="better"><span lang="zh-Hant">贏過股票池的日子</span><span lang="en">Days ahead of pool</span></th><th data-field="n"><span lang="zh-Hant">樣本</span><span lang="en">Samples</span></th></tr></thead>
+            <tbody data-draw="tested"></tbody>
+          </table>
+        </div>
+        <p class="sw-small sw-muted sw-read"><span lang="zh-Hant">每 5 個交易日取樣一次，未計手續費、稅與滑價。誤差範圍是 95% 信賴區間，已把重疊的持有期折算掉。股票池是用今天的市值、指數權重與成交熱度挑的，後來大跌或乏人問津的股票不在裡面，所以平均報酬和差距都可能偏高，誤差範圍沒有涵蓋這一點。</span><span lang="en">Sampled every 5 sessions, before fees, taxes and slippage. The margin of error is a 95% interval, adjusted for overlapping holding periods. The pool was chosen by today’s size, index weight and trading activity, so stocks that later collapsed are missing. Both the averages and the gap may be too high, and the margin of error does not cover that.</span> <span data-only="us" hidden><span lang="zh-Hant">美股一律用全部股票池回測，切換指數不會改變結果。</span><span lang="en">The US test always uses the whole US pool, whichever index is selected.</span></span></p>
+      </section>
+
+      <div class="sw-two sw-sec">
+        <section id="scoring">
+          <h2><span lang="zh-Hant">評分與型態</span><span lang="en">Score and setups</span></h2>
+          <dl class="sw-def">
+            <div><dt><span lang="zh-Hant">滿分 100</span><span lang="en">100 points</span></dt><dd><span lang="zh-Hant">趨勢 40、動能 25、量能 15、相對強弱 20，過熱時扣 15 分。</span><span lang="en">Trend 40, momentum 25, volume 15, relative strength 20; minus 15 when overheated.</span></dd></div>
+            <div><dt><span lang="zh-Hant">帶量突破</span><span lang="en">Volume breakout</span></dt><dd><span lang="zh-Hant">近 3 日收盤越過前 20 日高點，當日量達 20 日均量 1.3 倍，而且最新收盤仍高於該高點。</span><span lang="en">A close above the prior 20-day high within 3 days, on 1.3 times the 20-day average volume, and the latest close is still above that high.</span></dd></div>
+            <div><dt><span lang="zh-Hant">拉回月線</span><span lang="en">Pullback to 20-day</span></dt><dd><span lang="zh-Hant">價格在季線之上、月線高於季線、季線上揚，近 3 日低點曾拉回到月線上方半個 ATR 以內或跌破月線，收盤仍在月線之上。</span><span lang="en">Price above a rising 60-day average with the 20-day on top, and a 3-day low that came down to within half an ATR above the 20-day, or below it, with the close still above it.</span></dd></div>
+            <div><dt><span lang="zh-Hant">多頭續強</span><span lang="en">Uptrend intact</span></dt><dd><span lang="zh-Hant">同樣的多頭結構，且 5 日、10 日、20 日線由上往下排列。</span><span lang="en">The same structure, with the 5-, 10- and 20-day averages stacked in order.</span></dd></div>
+            <div><dt><span lang="zh-Hant">低檔轉強</span><span lang="en">Early turn</span></dt><dd><span lang="zh-Hant">5 日線在近 5 日內穿越月線，股價在月線之上，但還不符合上面任何一種型態，不列入候選。</span><span lang="en">The 5-day crossed above the 20-day within 5 days and price is above the 20-day, but none of the setups above applies. Not a candidate.</span></dd></div>
+            <div><dt><span lang="zh-Hant">過熱</span><span lang="en">Overheated</span></dt><dd><span lang="zh-Hant">高於月線超過 3 倍 ATR，或 RSI 超過 80。</span><span lang="en">More than 3 ATR above the 20-day average, or RSI above 80.</span></dd></div>
+            <div><dt><span lang="zh-Hant">空頭走勢</span><span lang="en">Downtrend</span></dt><dd><span lang="zh-Hant">股價在月線之下，月線又在季線之下。</span><span lang="en">Price below the 20-day average, and the 20-day below the 60-day.</span></dd></div>
+            <div><dt><span lang="zh-Hant">無明確型態</span><span lang="en">No clear setup</span></dt><dd><span lang="zh-Hant">不符合以上任何一種，不代表股價沒有波動。</span><span lang="en">None of the above applies. It does not mean the price is quiet.</span></dd></div>
+          </dl>
+        </section>
+        <section id="limits">
+          <h2><span lang="zh-Hant">資料來源與限制</span><span lang="en">Data and limits</span></h2>
+          <ul class="sw-notes">
+            <li><span lang="zh-Hant">只用已收盤的日線計算，不是即時報價。價格未還原股利，除息日前後的均線會有落差。</span><span lang="en">Only finished daily bars are used, not live quotes. Prices are not adjusted for dividends, so averages jump around ex-dividend dates.</span></li>
+            <li><span lang="zh-Hant">行情：證交所、櫃買中心、Yahoo Finance、Binance。權值占比：台股用發行股數乘收盤價推算，美股用追蹤各指數的 ETF 持股（SPY、DIA、QQQ、SOXQ），加密貨幣用 CoinGecko 市值。</span><span lang="en">Prices: TWSE, TPEx, Yahoo Finance and Binance. Weights: shares outstanding times price for Taiwan, holdings of the ETFs that track each US index (SPY, DIA, QQQ, SOXQ), CoinGecko market cap for crypto.</span></li>
+            <li><span lang="zh-Hant">法人評級來自 Yahoo Finance 的彙整。每家機構只列一年內最新一筆，機構自己的報告可能更新；股票分割前的目標價已依比例換算。平均評級由評級人數加權算出：強力買進 1、買進 2、持有 3、減碼 4、賣出 5。</span><span lang="en">Ratings are compiled by Yahoo Finance. Each firm shows its newest call within a year; the firm’s own report may be more recent, and targets issued before a stock split are converted. The average is weighted by the number of ratings: strong buy 1, buy 2, hold 3, underperform 4, sell 5.</span></li>
+            <li><span lang="zh-Hant">相對強弱的基準：台股用加權指數（上櫃股也是），美股不論選哪個指數都用 S&amp;P 500，加密貨幣用比特幣，所以比特幣本身拿不到這 20 分。</span><span lang="en">Relative strength is measured against the TAIEX (OTC stocks too), the S&amp;P 500 (whichever US index is selected) and Bitcoin, so Bitcoin itself cannot earn those 20 points.</span></li>
+            <li><span data-only="tw"><span lang="zh-Hant">台股股票池：上市成交值前 100、上市市值前 50、上櫃成交值前 25，加上當日成交值 1 億元以上的集團股。</span><span lang="en">Taiwan pool: the top 100 listed stocks by turnover, the top 50 by market cap, the top 25 OTC stocks by turnover, and group companies trading over NT$100 million that day. </span></span><span data-only="us" hidden><span lang="zh-Hant">美股股票池：S&amp;P 500 權值前 110 檔，道瓊工業、那斯達克 100、費城半導體的全部成分股，加上成交最熱的大型股最多 30 檔。</span><span lang="en">US pool: the 110 largest S&amp;P 500 weights, every member of the Dow, the Nasdaq-100 and the PHLX Semiconductor index, and up to 30 of the most active large stocks. </span></span><span data-only="crypto" hidden><span lang="zh-Hant">幣種池：市值最大、在 Binance 成交夠熱絡的 40 種以內，排除穩定幣與包裝代幣。</span><span lang="en">Crypto pool: up to 40 of the largest coins with active trading on Binance, without stablecoins and wrapped tokens. </span></span><span lang="zh-Hant">日線不到 71 天的新上市標的無法評分，不會出現在清單裡。</span><span lang="en">New listings with fewer than 71 daily bars cannot be scored and are left out.</span></li>
+            <li><span lang="zh-Hant">沒有納入財報、籌碼（法人買賣超、融資券）、處置股與新聞，進場前請自行確認。</span><span lang="en">Earnings, institutional flows, margin balances, trading restrictions and news are not included. Check them before you trade.</span></li>
+            <li><span lang="zh-Hant">台股的電子細產業、題材與集團採用 Yahoo 奇摩股市的分類，美股題材是 Yahoo Finance 的產業別，加密貨幣用 CoinGecko 類別。部分名單可能較舊。</span><span lang="en">Taiwan’s electronics sub-industries, themes and groups follow Yahoo Taiwan, US themes are Yahoo Finance industries, and crypto uses CoinGecko categories. Some lists may be dated.</span></li>
+          </ul>
+          <h3 style="margin-top:20px"><span lang="zh-Hant">顯示設定</span><span lang="en">Display</span></h3>
+          <p><label class="sw-check"><input type="checkbox" id="flip"> <span lang="zh-Hant">改用綠漲紅跌</span><span lang="en">Green for up, red for down</span></label></p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="sw-wrap sw-foot">
+    <p><span lang="zh-Hant">本站是依規則整理的行情與評級資料，供個人參考，不構成投資建議。</span><span lang="en">This site arranges market data and ratings by fixed rules for personal reference. It is not investment advice.</span> v1.2.0</p>
+  </footer>
+</div>
+
+<script src="i18n.js"></script>
+<script src="model-engine.js"></script>
+<script src="model-data.js"></script>
+<script src="view-base.js"></script>
+<script src="view-lists.js"></script>
+<script src="view-charts.js"></script>
+<script src="controller.js"></script>
