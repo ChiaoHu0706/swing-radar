@@ -9,7 +9,7 @@ import { Alert, Button, Card, ConfigProvider, Descriptions, Drawer, Empty, Flex,
 import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const QUERY_URL = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents:runQuery`;
 const LIVE_URL = 'https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI&symbols=';
@@ -17,6 +17,7 @@ const LIVE_EVERY = 15000;
 const LIVE_FRESH = 90000; // 超過這個時間沒有更新就不當成現價
 const WATCH_KEY = 'sw-watch'; // 名稱與格式和 2.0.0 以前的介面相同，已經加入的自選股可以沿用
 const WATCH_MAX = 100;
+const BRIEF_KEY = 'sw-review';
 const HOUR = 36e5;
 const DAY = 24 * HOUR;
 const STALE = 3 * HOUR;
@@ -55,6 +56,23 @@ const RULES = [
   ['過熱扣分', '高於月線超過 3 倍 ATR 或 RSI 超過 80', -15],
 ];
 
+/* ========== 格式 ========== */
+const num = (v, digits = 2) => (v == null ? '—' : v.toLocaleString('zh-TW', { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+const price = (v) => (v == null ? '—' : v.toLocaleString('zh-TW', Math.abs(v) >= 1 ? { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 2 } : { maximumSignificantDigits: 4 }));
+const signed = (v, digits = 2, unit = '%') => {
+  if (v == null) return '—';
+  const r = Number(v.toFixed(digits));
+  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${num(Math.abs(r), digits)}${unit}`;
+};
+const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+const day = (d) => (d ? `${String(Math.floor(d / 100) % 100).padStart(2, '0')}/${String(d % 100).padStart(2, '0')}` : '—');
+const fullDay = (d) => `${Math.floor(d / 1e4)}/${day(d)}`;
+// 台北時間，例如 2027/01/01 04:24
+const stamp = (t) => (Number.isFinite(t) ? new Date(t + 8 * HOUR).toISOString().slice(0, 16).replace('T', ' ').replaceAll('-', '/') : '');
+const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const timeOnly = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const fearText = (v) => (v == null ? '' : v <= 25 ? '極度恐懼' : v <= 46 ? '恐懼' : v <= 54 ? '中立' : v <= 75 ? '貪婪' : '極度貪婪');
+
 /* ========== 模型：指標與評分 ========== */
 const last = (a, back = 0) => a[a.length - 1 - back];
 const median = (a) => {
@@ -62,6 +80,8 @@ const median = (a) => {
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
+const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+const meanOf = (a, n) => (a.length >= n ? mean(a.slice(-n)) : null);
 const parse = (v) => (typeof v === 'string' ? JSON.parse(v) : v || []);
 const change = (c, n) => (c.length > n ? 100 * (last(c) / last(c, n) - 1) : null);
 
@@ -271,6 +291,54 @@ const EVENTS = {
   'Monetary Policy Statement': '貨幣政策聲明', 'Main Refinancing Rate': '歐洲央行利率決策', 'ECB Press Conference': '歐洲央行記者會', 'President Trump Speaks': '川普總統談話',
 };
 
+// 最強與最弱的族群，最多各三個
+const endsOf = (list) => {
+  const sorted = [...list].sort((a, b) => b.chg - a.chg);
+  const n = Math.min(3, sorted.length >> 1);
+  return { up: sorted.slice(0, n), down: sorted.slice(sorted.length - n) };
+};
+const sectorMoves = (stocks) => {
+  const date = stocks.length ? Math.max(...stocks.map((s) => s.date)) : null;
+  const map = new Map();
+  for (const s of stocks) if (s.date === date && s.chg != null) map.set(s.sector, [...(map.get(s.sector) || []), s.chg]);
+  return { date, list: [...map].filter(([name, list]) => list.length >= 3 && name !== '其他' && name !== '未分類').map(([name, list]) => ({ name, chg: median(list) })) };
+};
+
+const correlation = (x, y) => {
+  const a = mean(x);
+  const b = mean(y);
+  const sum = (f) => x.reduce((s, _, i) => s + f(x[i] - a, y[i] - b), 0);
+  const spread = sum((p) => p * p) * sum((_, q) => q * q);
+  return spread ? sum((p, q) => p * q) / Math.sqrt(spread) : null;
+};
+// 近 30 個交易日漲跌的相關係數。台股收盤早於美股與比特幣，所以台股當天對照的是它們前一天為止的漲跌
+function buildLinks(sets) {
+  const [tw, ndx, btc] = [['tw', '^TWII'], ['us', '^IXIC'], ['crypto', 'BTC']].map(([market, symbol]) => sets[market].find((r) => r.symbol === symbol));
+  if (!tw || !ndx || !btc) return {};
+  const moves = (bars, days) => {
+    const c = days.map((d) => closeAt(bars, d));
+    return c.slice(1).map((v, i) => v / c[i] - 1);
+  };
+  const us = ndx.d.slice(-31).filter((d) => d <= last(btc.d));
+  const local = tw.d.slice(-31);
+  const eve = local.map((d) => d - 1);
+  return { usTo: last(us), twTo: last(local), btcNdx: correlation(moves(btc, us), moves(ndx, us)), ndxTw: correlation(moves(ndx, eve), moves(tw, local)), btcTw: correlation(moves(btc, eve), moves(tw, local)) };
+}
+
+// 只知道日期的事件：on 是畫面上的日期，at 是那天結束的時間（美股收盤或台北午夜），過了才算過去。
+// 美股盤後公布時台北已是隔天，所以美國的事件用美東日期。夏令時間差一小時，不影響日期
+const allDay = (t, us) => {
+  const on = Math.floor((t + (us ? -5 : 8) * HOUR) / DAY) * DAY;
+  return { on, us, at: on + (us ? 21 : 16) * HOUR };
+};
+// 經濟數據的行事曆一次只有一週（美東的星期日到星期六），抓不到時會沿用舊的。用最後一個事件推算它涵蓋到什麼時候，完全沒有就是 null
+const knownUntil = (macro) => {
+  const times = macro.filter((r) => r.part === 'calendar').map((r) => Date.parse(r.at));
+  if (!times.length) return null;
+  const { on } = allDay(Math.max(...times), true);
+  return on + (7 - new Date(on).getUTCDay()) * DAY + 5 * HOUR;
+};
+
 function buildReview(macro, sets, stocks) {
   const find = (symbol) => macro.find((r) => r.symbol === symbol);
   const series = (r, keys) => (r ? parse(r.d).map((date, i) => ({ date, ...Object.fromEntries(keys.map((k) => [k, parse(r[k])[i]])) })) : []);
@@ -284,43 +352,263 @@ function buildReview(macro, sets, stocks) {
     return [{
       key, name, date: last(parse(r.d)), close: last(c), digits: rates || key === 'TWD=X' ? 3 : 2, unit: rates ? '%' : '', moveUnit: rates ? ' 基點' : '%',
       chg: move(1), chg5: move(5), chg20: move(20), live: live?.price ?? null, live24: live?.chg ?? null, liveAt: live?.at ?? null,
+      ma20: meanOf(c, 20), ma60: meanOf(c, 60), hi20: Math.max(...parse(r.h).slice(-20)), lo20: Math.min(...parse(r.l).slice(-20)),
     }];
   });
 
   const cap = find('cap');
   const fear = find('fear');
+  const shares = series(cap, ['btc', 'eth']);
+  const fears = series(fear, ['c']);
   const mood = {
-    cap: cap?.usd ?? null, capChg: cap?.chg ?? null, btc: cap ? last(parse(cap.btc)) : null, fear: fear ? last(parse(fear.c)) : null,
-    fearWeek: fear ? last(parse(fear.c), 7) ?? null : null, funding: find('funding-BTC')?.rate ?? null, at: cap?.at ?? null,
+    cap: cap?.usd ?? null, capChg: cap?.chg ?? null, at: cap?.at ?? null, btc: last(shares)?.btc ?? null, eth: last(shares)?.eth ?? null,
+    btcMove: shares.length > 1 ? last(shares).btc - shares[0].btc : null, btcSince: shares[0]?.date ?? null,
+    fear: last(fears)?.c ?? null, fearDate: last(fears)?.date ?? null, fearPrev: last(fears, 1)?.c ?? null, fearWeek: last(fears, 7)?.c ?? null,
+    funding: find('funding-BTC')?.rate ?? null, fundingEth: find('funding-ETH')?.rate ?? null, oi: find('funding-BTC')?.oi ?? null, exchanges: find('funding-BTC')?.n ?? null, fundingAt: (find('funding-BTC') || find('funding-ETH'))?.at ?? null,
   };
 
   // 三種資料的公布時間不同，取日期的聯集，缺的留空
   const byDay = (symbol, keys) => new Map(series(find(symbol), keys).map((r) => [r.date, r]));
-  const net = byDay('flows', ['foreign', 'trust', 'dealer']);
+  const net = byDay('flows', ['foreign', 'trust', 'dealer', 'total']);
   const futures = byDay('futures', ['foreign']);
   const turnover = byDay('turnover', ['c']);
-  const flows = [...new Set([...net.keys(), ...futures.keys(), ...turnover.keys()])].sort((x, y) => y - x).slice(0, 5)
-    .map((date) => ({ foreign: null, trust: null, dealer: null, ...net.get(date), date, futures: futures.get(date)?.foreign ?? null, turnover: turnover.get(date)?.c ?? null }));
+  const flows = [...new Set([...net.keys(), ...futures.keys(), ...turnover.keys()])].sort((x, y) => y - x).slice(0, 6)
+    .map((date) => ({ foreign: null, trust: null, dealer: null, total: null, ...net.get(date), date, futures: futures.get(date)?.foreign ?? null, turnover: turnover.get(date)?.c ?? null }))
+    .map((f, i, list) => ({ ...f, futuresChg: f.futures == null || list[i + 1]?.futures == null ? null : f.futures - list[i + 1].futures })).slice(0, 5);
+  const turnover20 = meanOf([...turnover.values()].map((r) => r.c), 20);
+  const otc = last(series(find('flows-otc'), ['foreign', 'trust', 'dealer'])) ?? null;
+
+  const perMarket = (of) => Object.fromEntries(Object.keys(MARKETS).map((m) => [m, of(m, stocks.filter((s) => s.market === m))]));
+  // 加密貨幣用 CoinGecko 各類別 24 小時的市值變動，台股與美股用各族群個股當日漲跌的中位數
+  const coins = macro.filter((r) => r.kind === 'sector');
+  const leaders = perMarket((m, mine) => {
+    const { date, list } = m === 'crypto' ? { date: coins[0]?.at ?? null, list: coins } : sectorMoves(mine);
+    return { date, ...endsOf(list) };
+  });
+  const heavy = perMarket((_, mine) => mine.filter((s) => s.weight != null && s.board !== 'tpex').sort((x, y) => y.weight - x.weight).slice(0, 8).map(({ name, symbol, chg, date }) => ({ name, symbol, chg, date })));
 
   const stockOf = new Map(stocks.map((s) => [s.key, s]));
   const events = macro.flatMap((r) => {
     if (r.kind === 'event') {
-      const holiday = r.impact === 'Holiday';
       const place = COUNTRIES[r.country] || r.country;
-      return [{ key: r.symbol, at: Date.parse(r.at), high: r.impact === 'High', dateOnly: holiday, title: holiday ? `${place}假日休市` : `${place} ${EVENTS[r.title] || r.title}`, forecast: r.forecast, previous: r.previous }];
+      const at = Date.parse(r.at);
+      if (r.impact === 'Holiday') return [{ key: r.symbol, ...allDay(at, r.country === 'USD'), title: `${place}銀行假日（股市多半休市）` }];
+      return [{ key: r.symbol, at, high: r.impact === 'High', title: `${place} ${EVENTS[r.title] || r.title}`, forecast: r.forecast, previous: r.previous, result: !!(r.forecast || r.previous) }];
     }
     if (r.kind === 'earnings') {
       const at = Date.parse(r.at);
-      // 美股盤後公布時台北已是隔天，改用美東日期
-      const day = r.market === 'us' ? Math.floor((at - 5 * HOUR) / DAY) * DAY + 15 * HOUR : at;
       const stock = stockOf.get(`${r.market}:${r.code}`);
-      return [{ key: r.symbol, at: day, high: (stock?.weight ?? 0) >= 2, dateOnly: true, title: `${stock?.name || r.code} ${r.code} 財報${r.estimate ? '（預估日期）' : ''}`, forecast: '', previous: '' }];
+      return [{ key: r.symbol, ...allDay(at, r.market === 'us'), at, high: (stock?.weight ?? 0) >= 2, title: `${stock?.name || r.code} ${r.code} ${r.market === 'tw' ? '法說會／財報' : '財報'}${r.estimate ? '（預估日期）' : ''}`, type: 'earnings', result: true }];
     }
     return [];
   }).sort((a, b) => a.at - b.at);
 
-  const news = macro.filter((r) => r.kind === 'news').map((r) => ({ key: r.symbol, at: Date.parse(r.at), title: r.title, source: r.source, url: /^https:\/\//.test(r.url) ? r.url : null })).sort((a, b) => b.at - a.at);
-  return { gauges, mood, flows, events, news };
+  const news = macro.filter((r) => r.kind === 'news').map((r) => ({ key: r.symbol, topic: r.topic, at: Date.parse(r.at), title: r.title, source: r.source, url: /^https:\/\//.test(r.url) ? r.url : null })).sort((a, b) => b.at - a.at);
+  return { gauges, mood, flows, turnover20, otc, leaders, heavy, links: buildLinks(sets), events, known: knownUntil(macro), news };
+}
+
+// 每月固定的結算日。guess 是依規則推算的日期，遇假日會提前或順延
+function expiries(now) {
+  const weekday = (t) => new Date(t).getUTCDay();
+  const third = (y, m, w) => Date.UTC(y, m, 15 + ((w - weekday(Date.UTC(y, m, 15)) + 7) % 7));
+  const final = (y, m, w) => Date.UTC(y, m + 1, 0) - ((weekday(Date.UTC(y, m + 1, 0)) - w + 7) % 7) * DAY;
+  const t = new Date(now);
+  return [-1, 0, 1].flatMap((k) => {
+    const y = t.getUTCFullYear();
+    const m = t.getUTCMonth() + k;
+    const quarter = (m + 1) % 3 === 0;
+    return [
+      { key: `tw-${m}`, at: third(y, m, 3) + 5.5 * HOUR, on: third(y, m, 3), guess: true, title: '台指期與選擇權月結算' },
+      { key: `us-${m}`, at: third(y, m, 5) + 21 * HOUR, on: third(y, m, 5), us: true, guess: true, title: quarter ? '美股季度期權到期（四巫日）' : '美股月期權到期' },
+      { key: `btc-${m}`, at: final(y, m, 5) + 8 * HOUR, title: quarter ? '比特幣季度期權交割（Deribit）' : '比特幣月期權交割（Deribit）' },
+    ];
+  });
+}
+// 過去 36 小時到未來 10 天的事件，下一次 FOMC 不論多遠都列出
+const agendaAt = (events, now) => [...events, ...expiries(now)].filter((e) => e.at > now - 1.5 * DAY && (e.at < now + 10 * DAY || e.key === 'fomc')).sort((a, b) => a.at - b.at)
+  .map((e) => ({ ...e, when: e.at < now ? 'past' : e.at < now + 2 * DAY ? 'soon' : 'later' }));
+const whenOf = (e) => (e.on == null ? stamp(e.at).slice(5) : `${stamp(e.on).slice(5, 10)}${e.us ? '（美東）' : ''}`);
+
+/* ========== 模型：覆盤 prompt ========== */
+const SLOTS = { morning: '早報', close: '台股收盤後', open: '美股開盤前' };
+const slotAt = (now) => {
+  const h = new Date(now + 8 * HOUR).getUTCHours();
+  if (h >= 13 && h < 19) return 'close';
+  return h >= 19 && h < 23 ? 'open' : 'morning';
+};
+
+// 自己填的兩項是當天的數字，隔天就不再使用。瀏覽器裡存的可能是壞掉的內容，看不懂的略過
+const readManual = (text, today) => {
+  let kept = null;
+  try { kept = JSON.parse(text); } catch { /* 當成空的 */ }
+  const [etf, liq] = ['etf', 'liq'].map((k) => (kept?.day === today && typeof kept[k] === 'string' ? kept[k].slice(0, 80) : ''));
+  return { day: today, etf, liq };
+};
+
+// 每個數字都附日期，抓不到的寫「缺」。內容和 site/model-review.js 的 brief 相同，改的時候兩邊一起改
+function composeBrief(review, { slot, etf, liq }, now) {
+  const { mood, flows, turnover20, otc, leaders, heavy, links } = review;
+  const lack = '缺（本站沒有可靠的自動來源，請先上網查證；查不到就註明資料缺漏，不要推測）';
+  const typed = (text) => (text.trim() ? `${text.trim()}（${stamp(now).slice(0, 10)} 手動填入）` : lack);
+  const val = (v, digits) => (v == null ? '缺' : num(v, digits));
+  const move = (v, digits, unit) => (v == null ? '缺' : signed(v, digits, unit));
+
+  // 指數、總經與 BTC、ETH
+  const gaugeOf = (key) => review.gauges.find((g) => g.key === key);
+  const spot = (g) => `月線 ${val(g.ma20, g.digits)}、季線 ${val(g.ma60, g.digits)}、近 20 日區間 ${val(g.lo20, g.digits)}–${val(g.hi20, g.digits)}`;
+  const index = (key, label) => {
+    const g = gaugeOf(key);
+    return g ? `${label}：${num(g.close, g.digits)} / ${move(g.chg)}（${fullDay(g.date)} 收盤；5 日 ${move(g.chg5)}、20 日 ${move(g.chg20)}；${spot(g)}）` : `${label}：缺`;
+  };
+  const gauge = (key, label) => {
+    const g = gaugeOf(key);
+    if (!g) return `${label}：缺`;
+    const by = (v) => (g.unit ? move(v, 1, ' 個基點') : move(v));
+    return `${label}：${num(g.close, g.digits)}${g.unit}（${fullDay(g.date)}；1 日 ${by(g.chg)}、5 日 ${by(g.chg5)}、20 日 ${by(g.chg20)}）`;
+  };
+  const coin = (key) => {
+    const g = gaugeOf(key);
+    if (!g) return `${key} 缺`;
+    const now = g.live == null ? '' : `${num(g.live)} 美元 / 24H ${move(g.live24)}（${stamp(Date.parse(g.liveAt))}）；`;
+    return `${key} ${now}日線 ${num(g.close)} / ${move(g.chg)}（${fullDay(g.date)} 收盤；5 日 ${move(g.chg5)}、20 日 ${move(g.chg20)}；${spot(g)}）`;
+  };
+  const ends = (market) => {
+    const list = (side) => leaders[market][side].map((r) => `${r.name} ${move(r.chg, 1)}`).join('、') || '缺';
+    return `相對強勢：${list('up')}；相對弱勢：${list('down')}`;
+  };
+  const at = (time) => (time ? stamp(Date.parse(time)) : '日期不明');
+  const session = (market) => (leaders[market].date ? fullDay(leaders[market].date) : '日期不明');
+  // 停牌的個股日期會比較舊，另外標出來
+  const big = (market) => heavy[market].map((r) => `${market === 'tw' ? `${r.name} ` : ''}${r.symbol} ${move(r.chg)}${r.date === leaders[market].date ? '' : `（${day(r.date)}）`}`).join('、') || '缺';
+
+  // 台股籌碼。三種資料的公布時間不同，各取最新的一天
+  const net = flows.find((f) => f.total != null);
+  const held = flows.find((f) => f.futures != null);
+  const traded = flows.find((f) => f.turnover != null);
+  const bought = (v) => (v == null ? '缺' : v === 0 ? '持平' : `${v > 0 ? '買超' : '賣超'} ${num(Math.abs(v), 1)} 億`);
+  const side = (v) => (v >= 0 ? '多' : '空');
+  const lots = (v) => (v == null ? '缺' : `淨${side(v)}單 ${num(Math.abs(v), 0)} 口`);
+  // 淨空單縮小和淨多單增加的正負號相同，寫成文字才不會看反
+  const turned = (v, chg) => {
+    const was = v - chg;
+    let how = `淨${side(v)}單${Math.abs(v) < Math.abs(was) ? '縮小' : '擴大'} ${num(Math.abs(chg), 0)} 口`;
+    if (v * was < 0) how = v > 0 ? '由空翻多' : '由多翻空';
+    else if (Math.abs(v) === Math.abs(was)) how = '沒有變化';
+    return `，前一日${lots(was)}，${how}`;
+  };
+
+  // 行事曆依現在的時間重算，頁面開著幾小時也不會把過去的事件寫成即將發生
+  const events = agendaAt(review.events, now);
+  const agenda = (when, none) => {
+    const lines = events.filter((e) => e.when === when)
+      .map((e) => `  * ${whenOf(e)}｜${e.title}${e.guess ? '（推算日，遇假日會調整）' : ''}${e.forecast ? `，預期 ${e.forecast}` : ''}${e.previous ? `，前值 ${e.previous}` : ''}${when === 'past' && e.result ? '，公布結果：缺，請查證' : ''}`);
+    if (!review.known || review.known < now) lines.push('  * 經濟數據：缺，請自行查證');
+    else if (when === 'soon' && review.known < now + 2 * DAY) lines.push(`  * 經濟數據：行事曆只到 ${stamp(review.known).slice(5)}，之後的請自行查證`);
+    if (when === 'later' && !events.some((e) => e.key === 'fomc' && e.when !== 'past')) lines.push('  * 下一次 FOMC 日期：缺，請自行查證');
+    if (when === 'later' && !events.some((e) => e.type === 'earnings')) lines.push('  * 大型公司財報：近 10 天沒有列出，請自行確認');
+    return lines.join('\n') || `  * ${none}`;
+  };
+  const upTo = (d) => (d ? `（到 ${fullDay(d)}）` : '');
+  const headlines = (topic) => review.news.filter((n) => n.topic === topic).map((n) => `  * ${stamp(n.at).slice(5)}｜${n.title}（${n.source}）`).join('\n') || '  * 缺，請自行查證近 24 小時的重要消息';
+
+  return `# 角色與任務
+
+請你扮演一位擁有 20 年跨市場實戰經驗、精通宏觀流動性與資產配置的頂級首席分析師。請根據我提供的最新盤勢資訊，撰寫一篇具深度與統整力的「全球跨市場每日覆盤（加密貨幣／美股／台股）」，幫我釐清三大市場的連動邏輯與資金情緒，並提供具體的配置與風控建議。
+
+# 輸入資訊
+
+**目前時段：** ${SLOTS[slot]}（請依時段切換覆盤重點）
+**產生時間：** ${stamp(now)}（台北時間）
+**時區說明：** 有幾點幾分的都是台北時間。收盤日期是各市場當地的交易日：美股與美國指標是美東日期；加密貨幣以 UTC 計，日線在台北時間隔天 08:00 收盤。
+**資料說明：** 數字由程式從公開來源抓取，每項附日期。日期落後或標示「缺」的項目，請先查證再引用，不要自行編造數字。
+
+**1. 加密貨幣（24H 風險情緒與流動性風向球）：**
+* **核心指標：**
+  * ${coin('BTC')}
+  * ${coin('ETH')}
+  * 總市值與市佔率（${at(mood.at)}）：總市值 ${mood.cap == null ? '缺' : `${num(mood.cap / 1e12)} 兆美元（24H ${move(mood.capChg)}）`}；比特幣市佔率（BTC.D）${mood.btc == null ? '缺' : `${num(mood.btc)}%${mood.btcMove == null ? '' : `（自 ${fullDay(mood.btcSince)} 變動 ${move(mood.btcMove, 2, ' 個百分點')}）`}`}；以太幣市佔率 ${mood.eth == null ? '缺' : `${num(mood.eth)}%`}
+* **市場情緒與籌碼：**
+  * 恐懼與貪婪指數：${mood.fear == null ? '缺' : `${mood.fear}（${fullDay(mood.fearDate)}；前一日 ${mood.fearPrev ?? '缺'}、一週前 ${mood.fearWeek ?? '缺'}；0 極度恐懼，100 極度貪婪）`}
+  * 比特幣現貨 ETF 淨流入/流出：${typed(etf)}
+  * 全網爆倉量：${typed(liq)}
+  * 永續合約資金費率（${at(mood.fundingAt)}；每 8 小時，Binance、OKX、Bybit 以未平倉量加權${mood.exchanges < 3 && mood.exchanges ? `，這次只有 ${mood.exchanges} 家有資料，不能和前幾天比` : ''}）：BTC ${move(mood.funding, 4)}、ETH ${move(mood.fundingEth, 4)}；BTC 未平倉合計 ${mood.oi == null ? '缺' : `${num(mood.oi / 1e8, 1)} 億美元`}
+* **強勢 / 弱勢板塊（24H 市值變動，${at(leaders.crypto.date)}）：** ${ends('crypto')}
+
+**2. 美股（全球資產定價錨點）：**
+* **四大指數：**
+  * ${index('^GSPC', '標普 500（S&P 500）')}
+  * ${index('^IXIC', '那斯達克（NASDAQ）')}
+  * ${index('^SOX', '費城半導體（SOX）')}（與台股高度連動）
+  * ${index('^DJI', '道瓊工業（DJI）')}
+* **總經與關鍵指標：**
+  * ${gauge('^TNX', '10 年期美債殖利率')}
+  * ${gauge('DX-Y.NYB', '美元指數（DXY）')}
+  * ${gauge('^VIX', 'VIX 恐慌指數')}
+* **關鍵權值（${session('us')} 收盤）：** ${big('us')}
+* **領漲領跌族群（${session('us')} 漲跌中位數）：** ${ends('us')}
+
+**3. 台股（亞股科技供應鏈與外資籌碼）：**
+* **大盤與櫃買：**
+  * ${index('^TWII', '加權指數')}
+  * 上市成交值：${traded ? `${num(traded.turnover, 0)} 億（${fullDay(traded.date)}${turnover20 ? `；20 日均值 ${num(turnover20, 0)} 億` : ''}）` : '缺'}
+  * ${index('otc', '櫃買指數（OTC）')}
+* **三大法人與匯率：**
+  * 上市（${net ? fullDay(net.date) : '缺'}）：外資 ${bought(net?.foreign)}；投信 ${bought(net?.trust)}；自營商 ${bought(net?.dealer)}；合計 ${bought(net?.total)}
+  * 近幾日外資：${flows.filter((f) => f.foreign != null).map((f) => `${day(f.date)} ${bought(f.foreign)}`).join('、') || '缺'}
+  * 上櫃（${otc ? fullDay(otc.date) : '缺'}）：外資 ${bought(otc?.foreign)}；投信 ${bought(otc?.trust)}；自營商 ${bought(otc?.dealer)}
+  * 外資臺股期貨未平倉（${held ? fullDay(held.date) : '缺'}）：${lots(held?.futures)}${held?.futuresChg == null ? '' : turned(held.futures, held.futuresChg)}
+  * ${gauge('TWD=X', '美元兌新台幣')}，數字上升代表新台幣貶值
+* **關鍵權值（${session('tw')} 收盤）：** ${big('tw')}
+* **領漲 / 領跌族群（${session('tw')} 漲跌中位數）：** ${ends('tw')}
+
+**4. 跨市場重要新聞 / 總經事件：**
+* **[宏觀 / 央行]：**
+${headlines('macro')}
+* **[產業 / 監管]：**
+${headlines('trade')}
+* **過去 36 小時：**
+${agenda('past', '沒有列入行事曆的事件')}
+* **未來 48 小時：**
+${agenda('soon', '行事曆上沒有重要事件')}
+* **更後面（經濟數據行事曆只涵蓋本週，下週的數據請自行查證）：**
+${agenda('later', '行事曆上沒有重要事件')}
+
+**5. 近 30 個交易日相關係數（日漲跌幅）：** BTC 與那斯達克 ${val(links.btcNdx)}${upTo(links.usTo)}；那斯達克與隔日台股加權 ${val(links.ndxTw)}${upTo(links.twTo)}；BTC 與隔日台股加權 ${val(links.btcTw)}${upTo(links.twTo)}
+
+---
+
+# 輸出要求與結構
+
+### 1. 標題
+提煉出今日「三大市場最核心的共同主線」或「最大背離現象」，簡潔有力。
+* 範例：「美債殖利率飆升引爆去槓桿！加密貨幣領跌、費半破線，台股外資期現貨同步警戒」
+* 範例：「流動性回溫共振！BTC 領先突圍、美股科技續強，台股內外資齊買迎補漲？」
+
+### 2. 跨市場核心觀點（摘要）
+用 3～5 句話總結今日全球資金處於 **Risk-On（風險偏好升溫）** 還是 **Risk-Off（避險降溫）** 狀態，點出三大市場是否呈現「同步共振」還是「脫鉤背離」。
+
+### 3. 三大市場盤面快評
+* **加密貨幣：** 解讀 BTC 與 ETH 的強弱、關鍵支撐壓力位，並結合 **BTC.D（市佔率）與 ETF 資金流**，判斷資金是在比特幣避險，還是外溢到山寨幣（Altcoins）。
+* **美股：** 結合 **DXY 美元指數、10 年期美債殖利率與 VIX**，剖析美股四大指數（特別是費半對科技股的指引）的技術面結構與板塊輪動。
+* **台股：** 分析加權與櫃買指數強弱、**三大法人（外資現貨＋期貨）與新台幣匯率**的籌碼意圖，點出關鍵支撐壓力與主流族群動向。
+
+### 4. 跨市場連動與背離深度解析
+* **傳導鏈追蹤：** 分析「總經消息 / 流動性變化 → 加密貨幣（最敏感）→ 美股科技/費半 → 台股電子/外資」的連鎖反應。
+* **異常訊號捕捉：** 明確指出三大市場中是否有**「領先轉強」或「領先轉弱」的背離訊號**（例如：美股創高但 BTC 領先滯漲、或費半大漲但台股外資反向調節）。
+
+### 5. 資產配置與操作策略
+* **水位與風險控管：** 根據整體風險情緒，給出跨市場的防禦與進攻節奏建議（如降低槓桿、拉高現金比重，或分批逢回承接）。
+* **各市場關注重點（不推薦單一標的）：** 分別點出加密貨幣、美股、台股接下來 1～3 個交易日適合留意的**板塊/族群方向**與**關鍵防守價位**。
+* **近期關鍵事件預警：** 列出未來 24～48 小時最可能牽動三大市場波動的核心變數（如即將公布的經濟數據、重磅財報、期權交割日等）。
+
+---
+
+# 風格與語氣
+
+* **宏觀視角、邏輯緊湊：** 避免把三個市場當成三篇獨立新聞來寫，務必強調「資金互通、彼此驗證」的跨市場思維。
+* **高可讀性排版：** 善用條列式與**粗體標示關鍵數字與多空轉折**，並於適合處標註視覺化建議（如：\`[建議插入圖表：BTC、那斯達克與台股加權近 30 日相關性對照圖]\`）。
+* **結尾互動：** 文末提出 1 個跨市場討論問題，引導讀者留言交流（例如：「你覺得這次加密貨幣的回調是美股的先行指標，還是獨立洗盤？」）。
+`;
 }
 
 /* ========== 模型：處置股 ========== */
@@ -580,12 +868,12 @@ const followPrices = (coins) => (dispatch, getState) => {
 
 // 自選股只存在這個瀏覽器，不會上傳
 const UNSAVED = '這個瀏覽器不讓網頁存資料，關掉頁面後自選股會消失';
-const readStored = () => {
-  try { return localStorage.getItem(WATCH_KEY); } catch { return null; }
+const readStored = (key) => {
+  try { return localStorage.getItem(key); } catch { return null; }
 };
 const watchSlice = createSlice({
   name: 'watch',
-  initialState: () => ({ list: readWatch(readStored()), saved: true, note: null, undo: null }),
+  initialState: () => ({ list: readWatch(readStored(WATCH_KEY)), saved: true, note: null, undo: null }),
   reducers: {
     // 每次修改都會換掉上一次的提示
     setWatch: (state, { payload }) => ({ ...state, note: null, undo: null, ...payload }),
@@ -600,7 +888,7 @@ const { setWatch } = watchSlice.actions;
 const keepWatch = (list, more) => (dispatch) => {
   const text = JSON.stringify(list);
   try { localStorage.setItem(WATCH_KEY, text); } catch { /* 不讓存的話，只留在這一頁 */ }
-  const saved = readStored() === text;
+  const saved = readStored(WATCH_KEY) === text;
   dispatch(setWatch({ list, saved, note: saved ? null : UNSAVED, ...more }));
 };
 const toggleWatch = (item) => (dispatch, getState) => {
@@ -620,8 +908,25 @@ const setCost = (key, text) => (dispatch, getState) => {
   else dispatch(keepWatch(getState().watch.list.map((w) => (idOf(w) === key ? { ...w, cost } : w))));
 };
 
+// slot 是當天自己選的時段，沒有選就依現在的時間決定
+const briefSlice = createSlice({
+  name: 'brief',
+  initialState: () => ({ slot: null, slotDay: null, ...readManual(readStored(BRIEF_KEY), taipeiDay()) }),
+  reducers: {
+    setBrief: (state, { payload }) => { Object.assign(state, payload); },
+  },
+});
+const { setBrief } = briefSlice.actions;
+const fillManual = (change) => (dispatch, getState) => {
+  const today = taipeiDay();
+  const { day: kept, etf, liq } = getState().brief;
+  const manual = { day: today, etf: '', liq: '', ...(kept === today && { etf, liq }), ...change };
+  try { localStorage.setItem(BRIEF_KEY, JSON.stringify(manual)); } catch { /* 不讓存的話，只留在這一頁 */ }
+  dispatch(setBrief(manual));
+};
+
 const store = configureStore({
-  reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, ui: uiSlice.reducer }),
+  reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, brief: briefSlice.reducer, ui: uiSlice.reducer }),
   // 資料量大，關掉開發模式的逐項檢查
   middleware: (getDefault) => getDefault({ immutableCheck: false, serializableCheck: false }),
 });
@@ -653,21 +958,6 @@ const selectFollowed = createSelector([(s) => s.watch.list, (s) => s.radar.stock
 // 畫面用得到現價的幣：頁首的比特幣、加密貨幣清單、自選股與打開中的個股
 const selectCoins = createSelector([(s) => s.radar.stocks, (s) => s.watch.list, (s) => s.ui.market, (s) => (s.ui.open ? s.ui.picked : null)], (stocks, list, market, picked) =>
   [...new Set(['BTC', ...[...(market === 'crypto' ? stocks : []), ...list, ...stocks.filter((s) => s.key === picked)].filter((s) => s.market === 'crypto').map((s) => s.symbol)])].join(','));
-
-/* ========== 格式 ========== */
-const num = (v, digits = 2) => (v == null ? '—' : v.toLocaleString('zh-TW', { minimumFractionDigits: digits, maximumFractionDigits: digits }));
-const price = (v) => (v == null ? '—' : v.toLocaleString('zh-TW', Math.abs(v) >= 1 ? { maximumFractionDigits: Math.abs(v) < 10 ? 4 : 2 } : { maximumSignificantDigits: 4 }));
-const signed = (v, digits = 2, unit = '%') => {
-  if (v == null) return '—';
-  const r = Number(v.toFixed(digits));
-  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${num(Math.abs(r), digits)}${unit}`;
-};
-const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
-const day = (d) => (d ? `${String(Math.floor(d / 100) % 100).padStart(2, '0')}/${String(d % 100).padStart(2, '0')}` : '—');
-const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const dateOnly = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit' });
-const timeOnly = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-const fearText = (v) => (v == null ? '' : v <= 25 ? '極度恐懼' : v <= 46 ? '恐懼' : v <= 54 ? '中立' : v <= 75 ? '貪婪' : '極度貪婪');
 
 /* ========== 畫面：共用 ========== */
 const useMedia = (query) => {
@@ -942,7 +1232,7 @@ function WatchRow({ item: w }) {
       <div className="row watch">
         <span className="who">
           {w.stock ? <button type="button" className="link" onClick={() => dispatch(openStock(w.key))}>{w.name}</button> : <b>{w.name}</b>} <span className="muted">{w.symbol}</span> <BanTag stock={w} />
-          <small className="muted">{w.day ? `加入時的收盤日 ${Math.floor(w.day / 1e4)}/${day(w.day)}` : ''}</small>
+          <small className="muted">{w.day ? `加入時的收盤日 ${fullDay(w.day)}` : ''}</small>
         </span>
         <span className="end"><span className="lab">價格 </span><b>{price(w.now)}</b><small><Move label="漲跌" value={w.chg} /> <span className="muted">{w.live ? '現價' : w.date ? day(w.date) : ''}</span></small></span>
         <span className="end"><span className="lab" aria-hidden="true">你的成本</span><CostInput item={w} /></span>
@@ -1023,12 +1313,97 @@ function Groups() {
 }
 
 /* ========== 畫面：每日覆盤 ========== */
-function Review() {
-  const { gauges, mood, flows, events, news } = useSelector((s) => s.radar.review);
+const MANUAL = [
+  ['etf', '比特幣現貨 ETF 淨流入／流出', '例如 12/30 淨流入 1.2 億美元', [['Farside', 'https://farside.co.uk/btc/'], ['SoSoValue', 'https://sosovalue.com/assets/etf/us-btc-spot']]],
+  ['liq', '全網爆倉量', '例如 12/30 24 小時 2.5 億美元，多單占七成', [['CoinGlass', 'https://www.coinglass.com/liquidations']]],
+];
+// 現在的時段與自己填的內容。隔天就不再使用昨天選的與填的
+const formAt = ({ slot, slotDay, day: kept, etf, liq }, now) => ({ slot: slotDay === taipeiDay(now) ? slot : slotAt(now), ...(kept === taipeiDay(now) ? { etf, liq } : { etf: '', liq: '' }) });
+// 頁面一直開著時，換了時段或日期才重畫。每分鐘都重畫的話，全文裡選取的文字會跑掉
+const everyMinute = (notify) => {
+  const timer = setInterval(notify, 60000);
+  document.addEventListener('visibilitychange', notify);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', notify);
+  };
+};
+const phaseNow = () => `${taipeiDay()} ${slotAt(Date.now())}`;
+function Brief() {
+  const dispatch = useDispatch();
+  const review = useSelector((s) => s.radar.review);
+  const kept = useSelector((s) => s.brief);
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(null);
+  const area = useRef(null);
+  useSyncExternalStore(everyMinute, phaseNow);
   const now = Date.now();
-  const coming = events.filter((e) => e.at > now - 1.5 * DAY);
+  const form = formAt(kept, now);
+  const change = (action) => { setCopied(null); dispatch(action); };
+  const copy = async () => {
+    const at = Date.now();
+    try {
+      await navigator.clipboard.writeText(composeBrief(review, formAt(kept, at), at));
+      setCopied({ ok: true });
+    } catch {
+      setOpen(true);
+      setCopied({ ok: false });
+    }
+  };
+  // 瀏覽器不讓網頁寫入剪貼簿時，展開全文並選取，讓使用者自己複製
+  useEffect(() => { if (copied && !copied.ok) area.current.focus({ cursor: 'all' }); }, [copied]);
+  return (
+    <Card size="small" title="寫今天的覆盤" className="span">
+      <div className="brief">
+        <p className="muted small">把今天的數據填進覆盤 prompt，複製後貼到 Claude 或其他 AI。下面兩項沒有自動來源，請自己填；留空的話，prompt 會請 AI 先查證。</p>
+        <Segmented aria-label="時段" value={form.slot} onChange={(slot) => change(setBrief({ slot, slotDay: taipeiDay() }))} options={Object.entries(SLOTS).map(([value, label]) => ({ value, label }))} />
+        <div className="manual">
+          {MANUAL.map(([key, label, hint, sites]) => (
+            <div key={key}>
+              <label htmlFor={`brief-${key}`}>{label}</label>
+              <Input id={`brief-${key}`} value={form[key]} maxLength={80} autoComplete="off" placeholder={hint} onChange={(e) => change(fillManual({ [key]: e.target.value }))} />
+              <span className="small muted">查詢：{sites.map(([name, url], i) => <span key={name}>{i > 0 && '、'}<Typography.Link href={url} target="_blank" rel="noopener noreferrer">{name}</Typography.Link></span>)}</span>
+            </div>
+          ))}
+        </div>
+        <Flex wrap gap={8} align="center">
+          <Button type="primary" onClick={copy}>複製完整 prompt</Button>
+          <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起內容' : '先看內容'}</Button>
+          <Button type="link" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">開啟 Claude</Button>
+          <span role="status">{copied && (copied.ok ? '已複製，可以貼到 AI 了' : '瀏覽器不允許自動複製，已選取全文，請自行複製')}</span>
+        </Flex>
+        {open && <Input.TextArea ref={area} readOnly rows={14} aria-label="prompt 全文" value={composeBrief(review, form, now)} />}
+      </div>
+    </Card>
+  );
+}
+
+function Agenda() {
+  const { events, known } = useSelector((s) => s.radar.review);
+  // 頁面一直開著時，有事件過去了才重畫
+  useSyncExternalStore(everyMinute, () => `${known > Date.now()} ${agendaAt(events, Date.now()).map((e) => e.key + e.when).join()}`);
+  const now = Date.now();
+  const current = known > now;
+  return (
+    <Card size="small" title="行事曆（台北時間）">
+      <p className="muted small">{current ? '經濟數據只涵蓋本週。' : '這一週的經濟數據沒有抓到，請自行查證。'}台指期與美股的結算日是推算的，遇假日會提前或順延。</p>
+      <List dataSource={agendaAt(events, now)} rowKey="key" locale={{ emptyText: '近期沒有事件' }} renderItem={(e) => (
+        <List.Item>
+          <List.Item.Meta
+            title={<>{e.title} {e.high && <Tag color="red">重要</Tag>}</>}
+            description={<>{whenOf(e)}{e.forecast && `｜預期 ${e.forecast}`}{e.previous && `｜前值 ${e.previous}`}{e.when === 'past' && '｜已過'}</>}
+          />
+        </List.Item>
+      )} />
+    </Card>
+  );
+}
+
+function Review() {
+  const { gauges, mood, flows, news } = useSelector((s) => s.radar.review);
   return (
     <div className="review">
+      <Brief />
       <Card size="small" title="三大市場與總經" className="span">
         <List dataSource={gauges} rowKey="key"
           header={<div className="row gauge head" aria-hidden="true"><span>指標</span><span className="end">收盤</span><span className="end">1 日</span><span className="end wide">5 日</span><span className="end">20 日</span></div>}
@@ -1067,16 +1442,7 @@ function Review() {
             </List.Item>
           )} />
       </Card>
-      <Card size="small" title="行事曆（台北時間）">
-        <List dataSource={coming} rowKey="key" locale={{ emptyText: '近期沒有事件' }} renderItem={(e) => (
-          <List.Item>
-            <List.Item.Meta
-              title={<>{e.title} {e.high && <Tag color="red">重要</Tag>}</>}
-              description={<>{(e.dateOnly ? dateOnly : clock).format(e.at)}{e.forecast && `｜預期 ${e.forecast}`}{e.previous && `｜前值 ${e.previous}`}{e.at < now && !e.dateOnly && '｜已過'}</>}
-            />
-          </List.Item>
-        )} />
-      </Card>
+      <Agenda />
       <Card size="small" title="消息">
         <List dataSource={news} rowKey="key" locale={{ emptyText: '目前沒有消息' }} renderItem={(n) => (
           <List.Item>
@@ -1185,7 +1551,10 @@ function App() {
   useEffect(() => (ready ? dispatch(followPrices(coins.split(','))) : undefined), [dispatch, ready, coins]);
   // 同一個瀏覽器開了兩個分頁時，跟著另一頁的修改
   useEffect(() => {
-    const onStorage = (e) => { if (e.key === WATCH_KEY || e.key === null) dispatch(setWatch({ list: readWatch(readStored()) })); };
+    const onStorage = (e) => {
+      if (e.key === WATCH_KEY || e.key === null) dispatch(setWatch({ list: readWatch(readStored(WATCH_KEY)) }));
+      if (e.key === BRIEF_KEY || e.key === null) dispatch(setBrief(readManual(readStored(BRIEF_KEY), taipeiDay())));
+    };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [dispatch]);
@@ -1285,6 +1654,11 @@ button.row:hover{background:var(--hover)}
 .diverge i.up{left:50%}.diverge i.down{right:50%}
 .review{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .review .span{grid-column:1/-1}
+.brief{display:grid;gap:16px;justify-items:start}
+.brief>*{min-width:0;max-width:100%}
+.brief>.manual,.brief>textarea{width:100%}
+.manual{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px 24px}
+.manual>div{display:grid;gap:4px;align-content:start}
 .detail{display:grid;gap:24px}
 .detail>*{min-width:0}
 .detail .ant-list-item{gap:12px}.detail .ant-list-item>span:last-child{white-space:nowrap}

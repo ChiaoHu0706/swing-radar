@@ -130,7 +130,7 @@
   const TYPE = {data: ['數據', 'Data'], earnings: ['財報', 'Results'], expiry: ['交割', 'Expiry'], holiday: ['休市', 'Holiday']}, SPAN = {past: ['過去 36 小時', 'Past 36 hours'], soon: ['未來 48 小時', 'Next 48 hours'], later: ['之後', 'Later']};
   table('calendar', 'calendar', 4, (rows) => d3.groups(rows, (r) => r.when).flatMap(([w, list]) => [
     el('tr', {className: 'sw-part'}, Object.assign(el('th', {className: 't', colSpan: 4, textContent: L(...SPAN[w])}), {scope: 'rowgroup'})),
-    ...list.map((r) => { const t = when(r.at); return row(r.key, el('td', {className: 't'}, `${t.day}${L(`（${wday(r.at)}）`, ` ${wday(r.at)} `)}`, el('span', {className: 'sw-muted', textContent: r.dateOnly ? '' : t.time})),
+    ...list.map((r) => { const t = when(r.on ?? r.at); return row(r.key, el('td', {className: 't'}, `${t.day}${L(`（${wday(r.on ?? r.at)}）`, ` ${wday(r.on ?? r.at)} `)}`, el('span', {className: 'sw-muted', textContent: r.on == null ? t.time : r.us ? L('美東', 'US date') : ''})),
       el('td', {className: 't sw-event'}, el('span', {className: `sw-chip${r.high ? ' hit' : ''}`, textContent: r.high ? L('重要', 'Key') : L(...TYPE[r.type])}), ` ${L(r.zh, r.en)}`), td(r.forecast || '—'), td(r.previous || '—')); }),
   ]));
   for (const topic of ['macro', 'trade']) draw(`news-${topic}`, (ul) => {
@@ -146,7 +146,7 @@
   App.view.composePrompt = (form) => {
     const d = Object.fromEntries(NEED.map((id) => [id, ok(id) || []])), macro = ok('macro'), all = ok('all');
     if (!d.cross.length) return '';
-    return R.brief(form, {...d, calendar: macro && all ? R.calendar(macro, all, Date.now()) : [], dated: !!macro?.some((r) => r.kind === 'event')});
+    return R.brief(form, {...d, calendar: macro && all ? R.calendar(macro, all, Date.now()) : [], known: macro && R.known(macro), newest: all && R.newest(all)});
   };
   draw('prompt', (area) => { const text = App.view.composePrompt(App.view.review); if (area.value !== text) area.value = text; });
   draw('promptSize', (n) => { const len = App.view.composePrompt(App.view.review).length; n.textContent = len ? L(`共 ${d3.format(',')(len)} 字`, `${d3.format(',')(len)} characters`) : L('資料還沒載入', 'Data not loaded yet'); });

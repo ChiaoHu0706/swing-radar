@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.1.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+a{color:var(--key)}
+.mute{color:var(--mute);font-size:15px}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.1.0</h1>
+<p>2027 年 1 月 1 日。一鍵複製覆盤 prompt 回到網站上。</p>
+</div></header>
+<main>
+<h2>新增</h2>
+<ul>
+<li><b>一鍵複製覆盤 prompt</b>：在「每日覆盤」分頁最上面。它會把當天三個市場、總經、籌碼、行事曆與消息填進 prompt，複製後貼到 Claude 或其他 AI。可選早報、台股收盤後、美股開盤前，也可以先看全文。寫作要求和 1.7.0 的相同。</li>
+<li><b>自己填的兩項</b>：比特幣現貨 ETF 淨流量與全網爆倉量沒有可靠的自動來源，仍然自己填，欄位下方有查詢網站的連結。留空的話，prompt 會請 AI 先查證。填的內容只存在瀏覽器裡，隔天自動清空。</li>
+<li><b>行事曆多了結算日</b>：台指期、美股與比特幣期權。</li>
+</ul>
+<h2>修改</h2>
+<ul>
+<li>美國的財報、假日與期權結算日改標美東日期。台股公司的財報日改標「法說會／財報」。</li>
+<li>每次修改都會自動檢查：新舊兩個介面用同一批資料產生的 prompt，全文要逐字相同。</li>
+</ul>
+<h2>修正</h2>
+<p>以下是 1.7.0 的 prompt 就有的問題：</p>
+<ul>
+<li><b>經濟數據沒有抓到時，不再寫成「沒有重要事件」</b>，會寫明缺漏並請 AI 查證。沿用上一週的資料時也一樣；接下來兩天會跨到下一週時，會註明行事曆只到哪一天。</li>
+<li><b>還沒公布的財報與還沒過完的假日，不再列為已經過去。</b></li>
+<li><b>每個數字都附日期。</b>之前總市值、市占率、資金費率、未平倉、強弱板塊、權值股、強弱族群與相關係數沒有，資料是舊的也看不出來。</li>
+<li>BTC 與 ETH 的 5 日、20 日漲跌會附上日線的日期與收盤，不會誤以為是算到現價。開頭也說明了各市場的日期用哪個時區。</li>
+<li>已公布的經濟數據與財報會註明「公布結果：缺」，請 AI 查證，不會把預期值當成結果。</li>
+<li>不知道下一次 FOMC 的日期、近 10 天沒有列出大型公司財報，或只有兩家交易所有未平倉資料時，都會註明。開完的 FOMC 會議過了 36 小時就不再列出。</li>
+<li>台指期與美股期權的結算日註明是推算的，遇假日會調整。月初不再漏掉前一個月最後幾天的結算。</li>
+<li>「假日休市」改成「銀行假日（股市多半休市）」，因為美國有幾天是銀行休息、股市照常。</li>
+<li>台股成交值比法人資料晚公布時，不再漏掉 20 日平均。</li>
+<li>四捨五入後是零的漲跌，不再寫成「−0.00%」。</li>
+</ul>
+<h2>要注意</h2>
+<ul>
+<li>看到的還是舊畫面時，請重新整理頁面。頁尾顯示 v2.1.0 就是新版。</li>
+<li>瀏覽器不允許網頁寫入剪貼簿時，會展開全文並選取好，請自行複製。</li>
+</ul>
+</main>
+</body>
+</html>

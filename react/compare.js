@@ -1,4 +1,4 @@
-// 檢查 Firebase 版（react/）和 Claude 版（site/）的計算是否一致：同一批模擬資料交給兩邊，每檔的分數、型態與指標，以及自選股、處置股與現價都要相同。
+// 檢查 Firebase 版（react/）和 Claude 版（site/）的計算是否一致：同一批模擬資料交給兩邊，每檔的分數、型態與指標，自選股、處置股與現價，以及覆盤 prompt 的全文，都要相同。
 // 執行：node react/compare.js。不需要安裝套件，也不會連網路。
 const fs = require('fs');
 const path = require('path');
@@ -7,16 +7,23 @@ const vm = require('vm');
 const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), 'utf8');
 
 /* ---------- 兩邊的程式 ---------- */
-const site = { App: { model: {}, i18n: { L: (zh) => zh } }, dash: { calc() {} } };
-for (const file of ['model-engine.js', 'model-watch.js']) vm.runInNewContext(read('..', 'site', file), site);
-const { engine, watch } = site.App.model;
+const calcs = {};
+const group = (list, by) => list.reduce((map, x) => map.set(by(x), [...(map.get(by(x)) || []), x]), new Map());
+const median = (list, of) => {
+  const a = list.map(of).sort((x, y) => x - y);
+  return (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2;
+};
+const max = (list, of) => (list.length ? Math.max(...list.map(of)) : undefined);
+const site = { App: { model: {}, i18n: { L: (zh) => zh } }, dash: { calc: (id, spec) => { calcs[id] = spec; } }, d3: { group, median, max } }; // 只補計算用得到的三個 d3 函式
+for (const file of ['model-engine.js', 'model-watch.js', 'model-review.js']) vm.runInNewContext(read('..', 'site', file), site);
+const { engine, watch, review } = site.App.model;
 
 // index.js 是單一檔案，只取前半段不碰畫面與網路的計算
 const source = read('src', 'index.js');
 const from = source.indexOf('/* ========== 設定');
 const to = source.indexOf('/* ========== 資料：axios');
 if (from < 0 || to < from) throw new Error('src/index.js 的分段註解改了，找不到計算的部分');
-const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, RULES, INDEXES, SETUP_COLORS, WATCH_MAX }; })()`, { process: { env: {} } });
+const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX }; })()`, { process: { env: {} } });
 
 /* ---------- 模擬行情（固定亂數，每次都相同） ---------- */
 let seed = 20270101;
@@ -62,7 +69,7 @@ const some = (i, n) => (i % n ? undefined : random() * 9);
 const sets = {
   tw: [index('^TWII', '加權指數', true), ...stocks(200, 'tw')],
   us: [index('^GSPC', 'S&P 500', true), index('^DJI', '道瓊工業'), index('^IXIC', '那斯達克'), index('^SOX', '費城半導體'), ...stocks(200, 'us', (i) => ({ dow: some(i, 6), ndx: some(i, 3), sox: some(i, 8) }))],
-  crypto: stocks(60, 'coin').map((r, i) => (i === 1 ? { ...r, bench: true } : r)),
+  crypto: stocks(60, 'coin').map((r, i) => (i === 1 ? { ...r, symbol: 'BTC', bench: true } : i === 2 ? { ...r, symbol: 'ETH' } : r)),
 };
 
 /* ---------- 比對 ---------- */
@@ -162,9 +169,124 @@ for (const r of [...got.filter((_, i) => i % 20 === 0), { market: 'tw', symbol: 
 for (const state of ['hold', 'stop', 'goal', 'moved', 'gone']) if (!states.has(state)) expect('模擬自選股的位置', `沒有「${state}」`, '有');
 if (phases.size < 2) expect('模擬處置股', '只有一種', '處置中與即將處置都有');
 
+/* ---------- 覆盤 prompt ---------- */
+const NOW = Date.UTC(2026, 8, 17, 21, 20); // 最後一根模擬日線的當天，台北已是隔天清晨
+const ago = (hours) => new Date(NOW - hours * 36e5).toISOString();
+const track = (count, keys, level, swing) => ({ d: json(days.slice(-count)), ...Object.fromEntries(keys.map((k) => [k, json(Array.from({ length: count }, () => Number((level + (random() - 0.5) * swing).toFixed(2))))])) });
+const macro = [
+  ...['^TNX', 'DX-Y.NYB', '^VIX', 'TWD=X', 'otc'].map((symbol) => ({ symbol, kind: 'series', ...bars(130, 0) })),
+  { symbol: 'turnover', kind: 'days', ...track(40, ['c'], 9000, 4000) },
+  { symbol: 'flows', kind: 'days', ...track(40, ['foreign', 'trust', 'dealer', 'total'], 0, 900) },
+  { symbol: 'futures', kind: 'days', ...track(40, ['foreign', 'trust', 'dealer'], -2000, 60000) },
+  { symbol: 'flows-otc', kind: 'days', ...track(12, ['foreign', 'trust', 'dealer', 'total'], 0, 90) },
+  ...['BTC', 'ETH'].map((symbol) => ({ symbol, kind: 'coin', price: 100 + random() * 9e4, chg: (random() - 0.5) * 9, at: ago(1) })),
+  { symbol: 'cap', kind: 'cap', usd: 3.21e12, chg: -1.234, at: ago(1), ...track(9, ['btc', 'eth'], 40, 20) },
+  { symbol: 'fear', kind: 'fear', ...track(12, ['c'], 50, 80) },
+  { symbol: 'funding-BTC', kind: 'funding', rate: 0.0123, oi: 2.345e10, n: 3, at: ago(2) }, { symbol: 'funding-ETH', kind: 'funding', rate: -0.0045, oi: 9e9, at: ago(3) },
+  ...Array.from({ length: 9 }, (_, i) => ({ symbol: `sector-${i}`, kind: 'sector', name: `類別 ${i}`, chg: (random() - 0.5) * 12, at: ago(4) })),
+  ...[['CPI m/m', 'USD', 'High', 30], ['Unheard Of Survey', 'USD', 'Medium', 3], ['BOJ Policy Rate', 'JPY', 'High', -20], ['Bank Holiday', 'CNY', 'Holiday', -30], ['Bank Holiday', 'USD', 'Holiday', 5], ['Main Refinancing Rate', 'EUR', 'High', -90], ['Old News', 'USD', 'High', 60], ['Retail Sales m/m', 'GBP', 'High', -47]]
+    .map(([title, country, impact, hours], i) => ({ symbol: `event-${i}`, kind: 'event', part: 'calendar', title, country, impact, at: ago(hours), forecast: i % 2 && impact !== 'Holiday' ? '0.3%' : '', previous: i % 3 && impact !== 'Holiday' ? '0.2%' : '' })),
+  { symbol: 'fomc', kind: 'event', part: 'fomc', title: 'FOMC Rate Decision', country: 'USD', impact: 'High', at: ago(-24 * 40), forecast: '', previous: '' },
+  ...[['us', 'us1', -23], ['us', 'us2', -28], ['us', 'us3', -31.2], ['us', 'us4', 20], ['tw', 'tw1', -50], ['tw', 'gone', 10]].map(([market, code, hours], i) => ({ symbol: `earn-${code}`, kind: 'earnings', market, code, at: ago(hours), estimate: i % 2 === 1 })),
+  ...['macro', 'trade'].flatMap((topic) => Array.from({ length: 4 }, (_, i) => ({ symbol: `news-${topic}-${i}`, kind: 'news', topic, at: ago(2 + i * 7), title: `${topic} 的標題 ${i}`, url: 'https://example.com/', source: '來源' }))),
+];
+// 同一份行情只評分一次
+const rated = new Map();
+const ratedBy = (from) => {
+  if (!rated.has(from)) {
+    const ready = Object.fromEntries(Object.entries(from).map(([m, list]) => [m, app.openBars(list)]));
+    rated.set(from, { ready, stocks: Object.entries(ready).flatMap(([m, list]) => app.analyse(m, list)), all: engine.screen(from) });
+  }
+  return rated.get(from);
+};
+// 和 view-review.js 的 composePrompt 相同的組法
+const briefOf = (from, rows, form, now) => {
+  const known = { ...from, macro: rows, all: ratedBy(from).all };
+  const calc = (id) => (known[id] ||= calcs[id].fn(...calcs[id].inputs.map(calc)));
+  const data = Object.fromEntries(['cross', 'mood', 'flows', 'flowsOtc', 'leaders', 'heavy', 'news', 'corr'].map((id) => [id, calc(id)]));
+  return review.brief(form, { ...data, calendar: review.calendar(rows, known.all, now), known: review.known(rows), newest: review.newest(known.all) }, now);
+};
+let briefs = 0;
+const lines = new Set();
+const brief = (what, { from = sets, rows = macro, form = { slot: 'morning', etf: '', liq: '' }, now = NOW } = {}) => {
+  const { ready, stocks } = ratedBy(from);
+  const a = app.composeBrief(app.buildReview(rows, ready, stocks), form, now).split('\n');
+  const b = briefOf(from, rows, form, now).split('\n');
+  briefs += 1;
+  expect(`prompt（${what}）的行數`, a.length, b.length);
+  b.forEach((line, i) => { lines.add(line); expect(`prompt（${what}）第 ${i + 1} 行`, a[i], line); });
+  return a;
+};
+const without = (test) => macro.filter((r) => !test(r));
+const edited = (symbol, change) => macro.map((r) => (r.symbol === symbol ? { ...r, ...change } : r));
+const newest = (symbol, key, values) => edited(symbol, { [key]: json([...JSON.parse(macro.find((r) => r.symbol === symbol)[key]).slice(0, -values.length), ...values]) });
+brief('完整資料');
+for (const slot of Object.keys(app.SLOTS)) brief(`時段 ${slot}`, { form: { slot, etf: '淨流入 1.2 億', liq: '24 小時 2.5 億' } });
+brief('沒有總經資料', { rows: [] });
+for (const symbol of new Set(macro.map((r) => r.symbol))) brief(`少了 ${symbol}`, { rows: without((r) => r.symbol === symbol) });
+const titles = [...new Set([...Object.keys(app.EVENTS), ...Object.keys(review.EVENTS)])];
+brief('每一種事件的名稱', { rows: titles.map((title, i) => ({ symbol: `name-${i}`, kind: 'event', part: 'calendar', title, country: 'USD', impact: 'High', at: ago(-1 - i / 60), forecast: '', previous: '' })) });
+for (const kind of ['event', 'earnings', 'news', 'sector']) brief(`少了 ${kind}`, { rows: without((r) => r.kind === kind) });
+for (const m of Object.keys(sets)) brief(`少了 ${m}`, { from: { ...sets, [m]: [] } });
+for (const pair of [[-9, -5], [-5, -9], [5, 9], [9, 5], [-5, 5], [5, -5], [5, 5], [-5, 5000], [0, 7], [7, 0]]) brief(`期貨 ${pair}`, { rows: newest('futures', 'foreign', pair) });
+brief('期貨晚四天公布', { rows: edited('futures', { d: json(days.slice(-44, -4)) }) });
+brief('少一家交易所', { rows: edited('funding-BTC', { n: 2 }) });
+brief('買賣超持平', { rows: newest('flows', 'foreign', [0]) });
+brief('成交值晚一天公布', { rows: edited('turnover', { d: json(days.slice(-41, -1)) }) });
+brief('市占率逐日上升', { rows: edited('cap', { btc: json([50, 51, 53, 56, 60, 65, 71, 78, 86]) }) });
+brief('市占率與恐懼指數只有一天', { rows: macro.map((r) => (r.kind === 'cap' ? { ...r, ...track(1, ['btc', 'eth'], 40, 9) } : r.kind === 'fear' ? { ...r, ...track(1, ['c'], 40, 9) } : r)) });
+// 太小的族群與「其他」不列入強弱，上櫃股不列入權值股；加密貨幣的日線比美股少一天
+brief('族群與上櫃', { from: { ...sets, tw: sets.tw.slice(0, 80).map((r, i) => ({ ...r, sector: i < 3 ? '兩檔的族群' : i % 6 ? `族群 ${i % 6}` : '其他', ...(i % 10 === 5 && { board: 'tpex', weight: 50 + i }) })) } });
+const jump = (r) => ({ ...r, c: json(JSON.parse(r.c).map((v, i, a) => (i === a.length - 1 ? v * 1.5 : v))) });
+brief('加密貨幣少一天', { from: { ...sets, us: sets.us.map((r) => (r.symbol === '^IXIC' ? jump(r) : r)), crypto: sets.crypto.map((r) => ({ ...r, ...Object.fromEntries(['d', 'o', 'h', 'l', 'c', 'v'].map((k) => [k, json(JSON.parse(r[k]).slice(0, -1))])) })) } });
+brief('月初看上個月底的交割', { now: Date.UTC(2027, 4, 1, 6) });
+// 一年之中每 35 小時看一次，涵蓋每個月的結算日與跨年
+const few = { tw: sets.tw.slice(0, 3), us: [], crypto: [] };
+for (let now = Date.UTC(2026, 11, 28); now < Date.UTC(2027, 11, 20); now += 35 * 36e5) brief(new Date(now).toISOString(), { now, from: few, rows: macro.filter((r) => r.symbol === 'fomc') });
+for (let h = 0; h < 24; h++) expect(`${h} 點的時段`, app.slotAt(NOW + h * 36e5), review.slotNow(NOW + h * 36e5));
+for (const [part, text] of Object.entries({ 指數: '標普 500（S&P 500）：', 結算: '期權交割（Deribit）', 翻多: '由空翻多', 翻空: '由多翻空', 縮小: '單縮小', 擴大: '單擴大', 沒變: '沒有變化', 持平: '持平', 均值: '20 日均值', 缺行事曆: '經濟數據：缺', 停牌: '%（', 少一家: '這次只有 2 家', 自填: '手動填入）' })) if (![...lines].some((x) => x.includes(text))) expect(`模擬 prompt 的「${part}」`, '沒有出現', '有');
+
+// 兩邊一起錯的話，比對看不出來，所以行事曆的規則另外直接檢查
+const agenda = (rows, now, title) => {
+  const text = brief(`行事曆 ${title}`, { rows, now }).join('\n');
+  const [past, soon, later] = ['過去 36 小時：**', '未來 48 小時：**', '更後面（'].map((x) => text.indexOf(x));
+  return { past: text.slice(past, soon), soon: text.slice(soon, later), later: text.slice(later, text.indexOf('**5. ')) };
+};
+const says = (what, text, want) => expect(`${what}：「${want}」`, text.includes(want) ? '有' : `沒有：${text}`, '有');
+const at = (y, m, d, h, min = 0) => Date.UTC(y, m - 1, d, h, min);
+const row = (kind, time, more) => ({ symbol: `${kind}-${time}`, kind, at: new Date(time).toISOString(), forecast: '', previous: '', ...more });
+const claims = row('event', at(2026, 12, 31, 13, 30), { part: 'calendar', country: 'USD', impact: 'Low', title: 'Unemployment Claims', forecast: '188K', previous: '181K' });
+const fomc = row('event', at(2027, 1, 27, 19), { symbol: 'fomc', part: 'fomc', country: 'USD', impact: 'High', title: 'FOMC Rate Decision' });
+const lost = agenda([fomc], at(2027, 1, 1, 0), '只剩 FOMC');
+for (const part of ['past', 'soon', 'later']) says('行事曆沒抓到', lost[part], '經濟數據：缺');
+says('行事曆是上一週的', agenda([claims, fomc], at(2027, 1, 4, 12, 30), '上一週').soon, '經濟數據：缺');
+says('行事曆涵蓋到星期六', agenda([claims, fomc], at(2027, 1, 1, 4), '星期五').soon, '行事曆上沒有重要事件');
+says('兩天內就換週', agenda([claims, fomc], at(2027, 1, 2, 0), '星期六').soon, '行事曆只到 01/03 13:00');
+says('已公布的數據', agenda([claims], at(2026, 12, 31, 14), '剛公布').past, '12/31 21:30｜美國 初領失業救濟金人數，預期 188K，前值 181K，公布結果：缺，請查證');
+const earnings = [row('earnings', at(2027, 1, 6, 21, 20), { market: 'us', code: 'NVDA' })];
+says('盤後才公布的財報', agenda(earnings, at(2027, 1, 6, 15, 30), '財報前').soon, '01/06（美東）｜NVDA NVDA 財報');
+says('公布後的財報', agenda(earnings, at(2027, 1, 6, 22), '財報後').past, '01/06（美東）｜NVDA NVDA 財報，公布結果');
+const closed = [row('event', at(2027, 1, 1, 13), { part: 'calendar', country: 'USD', impact: 'Holiday', title: 'Bank Holiday' })];
+says('美股還沒過完的假日', agenda(closed, at(2027, 1, 1, 13, 30), '假日當天').soon, '01/01（美東）｜美國銀行假日');
+const over = agenda([fomc], at(2027, 1, 29, 11), '開完會 40 小時');
+expect('開完的 FOMC 不再列出', over.past.includes('FOMC 利率決策'), false);
+says('不知道下一次 FOMC', over.later, '下一次 FOMC 日期：缺');
+expect('知道下一次 FOMC', lost.later.includes('下一次 FOMC 日期：缺'), false);
+const justOver = agenda([fomc], at(2027, 1, 28, 12), '開完會 17 小時');
+says('剛開完的 FOMC', justOver.past, '01/28 03:00｜美國 FOMC 利率決策');
+says('剛開完、還不知道下一次', justOver.later, '下一次 FOMC 日期：缺');
+says('沒有財報', lost.later, '大型公司財報：近 10 天沒有列出');
+says('台指期結算當天早上', agenda([], at(2027, 1, 20, 1), '結算日').soon, '01/20｜台指期與選擇權月結算（推算日');
+
+// 只有 Firebase 版會清掉隔天的自填內容，這裡直接檢查結果
+const manual = (text) => json(app.readManual(text, 20270101));
+const empty = json({ day: 20270101, etf: '', liq: '' });
+expect('當天自填的內容', manual(json({ day: 20270101, etf: ' a b ', liq: 'x'.repeat(99) })), json({ day: 20270101, etf: ' a b ', liq: 'x'.repeat(80) }));
+for (const text of [null, '', '{', 'null', '5', '[]', json({ day: 20261231, etf: '1' }), json({ day: 20270101, etf: 5, liq: null })]) expect(`自填的內容 ${text}`, manual(text), empty);
+
 // 模擬行情要涵蓋每一種型態與規則，否則相同也證明不了什麼
 for (const name of Object.keys(app.SETUP_COLORS)) if (!want.some((r) => r.setup === name)) expect('模擬行情的型態', `沒有「${name}」`, '有');
 hit.forEach((n, i) => { if (!n || n === want.length) expect(`模擬行情的規則 ${i + 1}`, '只有一種結果', '有符合也有不符合'); });
 
-console.log(`${bad ? 'FAIL' : 'ok'}    ${want.length} 檔、${markets.length} 個大盤，${want.filter((r) => r.candidate).length} 檔候選，${entries.length} 檔自選股，${bad} 處不同`);
+console.log(`${bad ? 'FAIL' : 'ok'}    ${want.length} 檔、${markets.length} 個大盤，${want.filter((r) => r.candidate).length} 檔候選，${entries.length} 檔自選股，${briefs} 份 prompt，${bad} 處不同`);
 process.exitCode = bad ? 1 : 0;
