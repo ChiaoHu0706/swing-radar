@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 1.6.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+a{color:var(--key)}
+.mute{color:var(--mute);font-size:15px}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 1.6.0</h1>
+<p>2027 年 1 月 1 日。多了一個在自己電腦上執行的 React 版。</p>
+</div></header>
+<main>
+<h2>新增</h2>
+<ul>
+<li><b>React 版</b>：讀同一份行情，換一種介面。有波段選股、族群強弱、每日覆盤與個股明細，手機寬度與深色模式也能用。</li>
+<li><b>評分和網站一樣</b>：每次更新程式都會自動比對兩邊的分數、型態與指標，不一致就會提醒。</li>
+<li><b>程式碼裡看不到網址</b>：讀哪一個資料庫寫在自己電腦的設定檔，不會上傳到 GitHub。</li>
+</ul>
+<h2>要注意</h2>
+<ul>
+<li>React 版只在自己的電腦上執行，不會放到網站上。安裝方法寫在說明文件（README）的「React 版」。</li>
+<li>它是精簡版。沒有總覽、回測、英文介面、權值圖與一鍵複製 prompt；每日覆盤沒有三個市場的連動、強弱族群、上櫃法人與期權結算日；個股走勢圖只有收盤、月線與季線。需要這些請用網站。</li>
+<li class="mute">網站除了頁尾的版號，內容與操作都沒有改變，Claude 版也維持原樣。</li>
+</ul>
+</main>
+</body>
+</html>

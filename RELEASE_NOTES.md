@@ -1,5 +1,15 @@
 # Release Notes
 
+## 1.6.0（2027-01-01）
+
+### 新增
+
+- **React 版**（`react/`）：同一份行情的另一個介面，用 Create React App、Ant Design、Redux Toolkit 與 axios 寫成，全部在一個 `index.js`。有波段選股、族群強弱、每日覆盤與個股明細。只在自己的電腦上執行，不會發布到網站。它是精簡版，少了哪些功能寫在 README 的「React 版」。
+- 專案 ID 由 `react/.env.local` 設定，這個檔案不會上傳，公開的程式碼裡看不到網站的網址。
+- 比對測試 `react/compare.js`：用固定的模擬行情檢查 React 版和網站的評分是否一致。每次推送到 GitHub 都會執行，並確認 React 版能正式建置。
+
+網站除了頁尾的版號，內容與操作都沒有改變。
+
 ## 1.5.1（2027-01-01）
 
 ### 修改

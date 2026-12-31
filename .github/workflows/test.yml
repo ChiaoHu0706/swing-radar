@@ -1,4 +1,5 @@
 # 每次推送都在模擬的資料庫上檢查：誰看得到什麼（google/firestore.rules），以及每日更新怎麼存資料。不會碰到真的專案。
+# 另外檢查 React 版的評分和網站一致，而且能正式建置。
 name: test
 on:
   push:
@@ -21,3 +22,17 @@ jobs:
       - run: bash google/test_setup.sh
       - run: bash google/test_due.sh
       - run: bash google/assemble.sh && ls dist
+
+  react:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: react
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node compare.js
+      - run: npx --yes yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+      - run: npx --yes yarn@1.22.22 build

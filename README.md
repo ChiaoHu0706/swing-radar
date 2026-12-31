@@ -1,6 +1,6 @@
 # 波段雷達 Swing Radar
 
-目前版本：1.5.1（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
+目前版本：1.6.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
 
 ## 用途
 
@@ -38,6 +38,8 @@
 - 上方三張卡片切換市場。選美股時，下方多一排四大指數，點一個就只看它的成分股，再點「全部美股」回到全部。
 - 語言會依瀏覽器與時區自動選擇，右上角可手動切換，之後會記住。
 - 能開頁面的人，也能讀到背後的資料檔。
+
+另外有一個在自己電腦上執行的精簡版，見「[React 版](#react-版)」。
 
 ### 用「每日覆盤」寫文章
 
@@ -93,7 +95,7 @@ GitHub 的免費排程常常延後，2026 年 12 月下旬晚了 6 到 11 小時
 
 ### 改了程式之後
 
-推送到 GitHub 後，`.github/workflows/test.yml` 會自動檢查存取規則、每日更新和設定程式。每日更新下一次就用新的程式。網頁要另外發布，在電腦上用 Firebase CLI 執行下面這行（要先 `firebase login`，Windows 請在 Git Bash 執行，因為發布前會跑 `google/assemble.sh`）：
+推送到 GitHub 後，`.github/workflows/test.yml` 會自動檢查存取規則、每日更新、設定程式和 React 版。每日更新下一次就用新的程式。網頁要另外發布，在電腦上用 Firebase CLI 執行下面這行（要先 `firebase login`，Windows 請在 Git Bash 執行，因為發布前會跑 `google/assemble.sh`）：
 
 ```bash
 firebase deploy --only hosting --project <專案 ID>
@@ -203,6 +205,48 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\serve.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\build.ps1
 ```
 
+## React 版
+
+`react/` 是同一份行情的另一個介面，用 Create React App、Ant Design、Redux Toolkit 與 axios 寫成，畫面與計算全部在 `react/src/index.js` 一個檔案。它直接讀 Firebase 版的資料庫，只在自己的電腦上執行，**不會發布到網站**。
+
+有波段選股、族群強弱、每日覆盤與個股明細，評分規則和網站相同。它是精簡版：沒有總覽、回測、英文介面、權值圖與一鍵複製 prompt；每日覆盤沒有三個市場的連動、強弱族群、上櫃法人與期權結算日；個股走勢圖只有收盤、月線與季線。需要這些請用網站。
+
+### 安裝與執行
+
+需要 Node.js 20 以上。套件約有 6 萬個小檔案。專案放在 OneDrive 這類同步資料夾時，先把 `react` 複製到別處再安裝，否則會全部同步上去。
+
+1. 建立 `react/.env.local`，填入你的 Firebase 專案 ID。這個檔案不會上傳到 GitHub，因為有了專案 ID 就知道網址：
+
+   ```text
+   REACT_APP_FIREBASE_PROJECT=<專案 ID>
+   ```
+
+2. 在 `react` 資料夾安裝套件，只有第一次需要：
+
+   ```powershell
+   npx.cmd yarn@1.22.22 install
+   ```
+
+3. 啟動，瀏覽器會打開 <http://localhost:3000>：
+
+   ```powershell
+   npx.cmd yarn@1.22.22 start
+   ```
+
+### 改了評分規則之後
+
+評分在 `site/model-engine.js` 與 `react/src/index.js` 各有一份，**兩邊要一起改**。在專案根目錄執行下面這行，它用固定的模擬行情比對兩邊的分數、型態與指標，最後一行是 `ok` 才算一致。每次推送到 GitHub 也會自動執行：
+
+```powershell
+node react/compare.js
+```
+
+### 限制
+
+- 每次載入約傳 2 MB，和網站共用同一份免費額度。
+- Create React App 已停止維護，舊套件的安全提醒不會再修。它適合在自己的電腦上用，不要直接架成公開網站。
+- Ant Design 6 把 `List` 標為即將淘汰，主控台會有一行提醒，不影響使用。升到 7 版之前要先換掉。
+
 ## 架構（MVC）
 
 頁面的檔案不能放在子資料夾，所以用檔名區分各層。
@@ -232,16 +276,16 @@ Firebase 版直接使用上面這些檔案，外面再加一層：
 | `google/test_google.py`、`google/test_setup.sh`、`google/test_due.sh` | 測試，由 GitHub 自動執行 |
 | `firebase.json`、`google/assemble.sh` | 發布設定，以及把要發布的檔案收集到 `dist/` |
 
-其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`macro.ps1` 是其中每日覆盤的部分，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
+其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`macro.ps1` 是其中每日覆盤的部分，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`react/` 是 React 版，`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
 
 常見修改：
 
-- 改評分規則或停損停利倍數：`site/model-engine.js`
+- 改評分規則或停損停利倍數：`site/model-engine.js`，以及 React 版的 `react/src/index.js`
 - 改文字：固定文字在 `site/index.html`，其餘在 `site/i18n.js`
 - 改覆盤的 prompt：`site/model-review.js` 的 `brief`
 - 改消息的關鍵字與行事曆收錄的數據：`daily/macro.ps1` 的 `$newsMacro`、`$newsTrade`、`$newsCoin`、`$watched`
 - 改哪些機構算「主流銀行」：`site/model-data.js` 的 `BIG`
-- 改四大指數的選單：`site/model-engine.js` 的 `INDEXES`
+- 改四大指數的選單：`site/model-engine.js` 的 `INDEXES`，以及 React 版 `react/src/index.js` 的 `INDEXES`
 
 ## 資料來源與限制
 

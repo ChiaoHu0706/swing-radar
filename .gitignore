@@ -5,6 +5,11 @@
 /.firebase/
 gha-creds-*.json
 
+# React 版的套件、打包結果與本機設定（裡面有 Firebase 專案 ID）
+/react/node_modules/
+/react/build/
+/react/.env*
+
 # 測試用的錄製資料，內含第三方網站的原始回應：用 daily/test-engine.ps1 -Record 產生
 /daily/fixtures.json
 
