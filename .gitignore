@@ -5,7 +5,10 @@
 /.firebase/
 gha-creds-*.json
 
-# React 版的套件、打包結果與本機設定（裡面有 Firebase 專案 ID）
+# Firebase CLI 的紀錄
+/*-debug.log
+
+# react/ 的套件、打包結果與本機設定（裡面有 Firebase 專案 ID）
 /react/node_modules/
 /react/build/
 /react/.env*

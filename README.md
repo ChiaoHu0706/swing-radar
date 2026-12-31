@@ -1,67 +1,86 @@
 # 波段雷達 Swing Radar
 
-目前版本：1.7.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
+目前版本：2.0.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
 
 ## 用途
 
 給自己和朋友看的行情儀表板，涵蓋台股、美股與加密貨幣：
 
 - 5／10／20／60／120／240 日均線、KD、RSI、MACD 與成交量
-- 依固定規則替每檔標的評分，篩出波段候選，並附歷史回測
+- 依固定規則替每檔標的評分，篩出波段候選
 - 美股可依道瓊工業、S&P 500、那斯達克、費城半導體四大指數分開看
 - 指數權值占比，以及族群、題材、集團股分類
 - 銀行與券商的評級、目標價
-- 每日覆盤：總經、籌碼、行事曆與消息集中在一頁，一鍵產生填好資料的 AI prompt
-- 自選股：可以填成本，顯示離停損與目標還有多遠
-- 加密貨幣現價（台股與美股附 Yahoo 盤中報價連結）
-- 台股處置股警示
-- 中文與英文介面
+- 每日覆盤：總經、籌碼、行事曆與消息集中在一頁（Firebase 版）
+- 自選股：可以填成本，顯示離停損與目標還有多遠（Firebase 版）
+- 加密貨幣現價，台股與美股附 Yahoo 盤中報價連結（Firebase 版）
+- 台股處置股警示（Firebase 版）
+- 歷史回測與英文介面（Claude 版）
 - 每天自動更新
 
-名單由規則算出，不是投資建議。回測目前無法證明這套規則有效，細節在「回測與說明」分頁。
+兩個網站的功能不完全相同，見下面「使用方法」的分頁表。
+
+名單由規則算出，不是投資建議。回測目前無法證明這套規則有效，細節在 Claude 版的「回測與說明」分頁。
 
 ## 使用方法
 
-同一個頁面有兩種架設方式，各自每天更新。「每日覆盤」、加密貨幣現價與處置股警示只有 Firebase 版有，其他內容與操作相同：
+有兩個網站，行情與評分規則相同，介面不同，各自每天更新：
 
 | 架在哪裡 | 網址 | 誰看得到 |
 | --- | --- | --- |
-| Claude | <https://claude.ai/artifact/ESPAQpBqYyo9w9juAfQ9Wh> | 預設只有擁有者，要給朋友看請在頁面上自行開啟分享 |
 | Google Firebase | `https://<專案 ID>.firebaseapp.com`，要先照下面的「架在 Google Firebase」設定 | 任何打開網址的人，不需要登入 |
+| Claude | <https://claude.ai/artifact/ESPAQpBqYyo9w9juAfQ9Wh> | 預設只有擁有者，要給朋友看請在頁面上自行開啟分享 |
+
+能開頁面的人，也能讀到背後的資料檔。
+
+### Firebase 版
+
+| 分頁 | 內容 |
+| --- | --- |
+| 波段選股 | 大盤位置，以及全部標的，可依族群、題材、集團、型態篩選與排序。加密貨幣多了現價與 24 小時漲跌。點一檔看走勢圖、參考價位、分數明細、法人評級、處置股警示與盤中報價連結 |
+| 自選股 | 自己挑的標的，三個市場放在一起，附成本、損益、停損與目標參考 |
+| 族群強弱 | 族群、題材與集團的 20 日漲跌，點一列看成分股 |
+| 每日覆盤 | 三大市場與總經一覽、加密貨幣情緒、台股三大法人與期貨、行事曆與消息 |
+
+- 上方三張卡片切換市場。選美股時，下方多一排四大指數，點一個就只看它的成分股。
+- 只有中文。走勢圖只有收盤、月線與季線。深淺色跟著系統設定。
+
+### 用「自選股」追蹤
+
+只有 Firebase 版的網站有這個分頁。
+
+1. 在「波段選股」的名稱左邊按 ☆ 加入，再按一次 ★ 移除。點開個股後也有同樣的按鈕。最多 100 檔，移除後可以馬上按「復原」。
+2. 打開「自選股」分頁，填「你的成本」。留空也可以，會改用加入時的收盤計算。
+3. 看「位置」欄：跌破停損、到達目標，或在兩者之間。
+
+停損是成本往下 2 倍 ATR，目標是往上 4 倍，**加入時就固定**，不會跟著股價移動。個股明細上的停損與目標每天依最新收盤重算，所以兩邊的數字會不同。
+
+清單與成本只存在這個瀏覽器，不會上傳，換裝置不會同步，清除瀏覽資料時會一起消失。Safari 可能會清掉約 7 天沒有打開的網站的資料。同一個瀏覽器由幾個人共用時，看到的是同一份。頁面不會主動通知，要自己打開來看。
+
+### Claude 版
+
+Claude 版的網頁要另外發布，目前（2027 年 1 月 1 日）是 1.2.0，`site/` 裡後來加的自選股與重新設計的權值占比圖還沒有放上去。
 
 | 分頁 | 內容 |
 | --- | --- |
 | 總覽 | 大盤狀態、分數最高的候選、最強與最弱類股、銀行最新評級 |
-| 每日覆盤 | 三大市場與總經一覽、加密貨幣情緒、台股三大法人與期貨、三個市場的連動、強弱族群、行事曆與消息，以及一鍵複製的覆盤 prompt（只在 Firebase 版） |
-| 自選股 | 自己挑的標的，三個市場放在一起，附成本、損益、停損與目標參考 |
-| 波段選股 | 全部標的，可依族群、題材、集團、型態篩選與排序；加密貨幣在名稱旁邊多了現價與 24 小時漲跌 |
-| 個股分析 | 線圖與技術指標、法人評級、參考價位、分數明細、處置股警示、盤中報價連結 |
-| 族群與權值 | 權值占比圖（面積是占比，顏色是當日漲跌，依族群分區；點族群名稱或「另外幾檔」會到「波段選股」篩選出這一類）、族群與集團的強弱 |
+| 波段選股 | 全部標的，可依族群、題材、集團、型態篩選與排序 |
+| 個股分析 | K 線與技術指標、法人評級、參考價位、分數明細 |
+| 族群與權值 | 權值占比圖、族群與集團的強弱 |
 | 回測與說明 | 回測結果、評分規則、資料來源與限制 |
 
-- 上方三張卡片切換市場。選美股時，下方多一排四大指數，點一個就只看它的成分股，再點「全部美股」回到全部。
-- 語言會依瀏覽器與時區自動選擇，右上角可手動切換，之後會記住。
-- 能開頁面的人，也能讀到背後的資料檔。
+語言會依瀏覽器與時區自動選擇，右上角可手動切換，之後會記住。
 
-另外有一個在自己電腦上執行的精簡版，見「[React 版](#react-版)」。
+### 產生覆盤 prompt
 
-### 用「自選股」追蹤
+一鍵複製 prompt 在 2.0.0 以前的 Firebase 介面裡，現在只能在自己的電腦上用：
 
-1. 在「波段選股」的名稱左邊，或「個股分析」的按鈕按 ☆ 加入，再按一次 ★ 移除。最多 100 檔。
-2. 打開「自選股」分頁，填「你的成本」。留空也可以，會改用加入時的收盤計算。
-3. 看「位置」欄：跌破停損、到達目標，或在兩者之間。
+1. 照「安裝與執行（開發用）」手動抓一次行情，再啟動本機預覽。
+2. 打開 <http://localhost:18473/app/#review>，選時段：早報、台股收盤後或美股開盤前。
+3. 填「比特幣現貨 ETF 淨流入／流出」和「全網爆倉量」，欄位下方有查詢網站的連結。留空也可以，prompt 會請 AI 先查證，查不到就註明缺漏。
+4. 按「複製完整 prompt」，貼到 Claude 或其他 AI。
 
-停損是成本往下 2 倍 ATR，目標是往上 4 倍，**加入時就固定**，不會跟著股價移動。「波段選股」與「個股分析」上的停損與目標每天依最新收盤重算，所以兩邊的數字會不同。
-
-清單與成本只存在這個瀏覽器，不會上傳，換裝置不會同步，清除瀏覽資料時會一起消失。Safari 可能會清掉約 7 天沒有打開的網站的資料。同一個瀏覽器由幾個人共用時，看到的是同一份。頁面不會主動通知，要自己打開來看。
-
-### 用「每日覆盤」寫文章
-
-1. 打開「每日覆盤」分頁，選時段：早報、台股收盤後或美股開盤前。預設依目前的台北時間選好。
-2. 填「比特幣現貨 ETF 淨流入／流出」和「全網爆倉量」，欄位下方有查詢網站的連結。留空也可以，prompt 會請 AI 先查證，查不到就註明缺漏。填的內容只留在這個瀏覽器，隔天自動清掉。
-3. 按「複製完整 prompt」，貼到 Claude 或其他 AI。想先看內容，展開「先看內容」。
-
-網站只負責整理資料與產生 prompt，不會自己寫文章。prompt 裡每個數字都附日期，抓不到的項目會寫「缺」。prompt 的文字在 `site/model-review.js` 的 `brief`。
+prompt 裡每個數字都附日期，抓不到的項目會寫「缺」。文字在 `site/model-review.js` 的 `brief`。
 
 ## 架在 Google Firebase
 
@@ -109,11 +128,15 @@ GitHub 的免費排程常常延後，2026 年 12 月下旬晚了 6 到 11 小時
 
 ### 改了程式之後
 
-推送到 GitHub 後，`.github/workflows/test.yml` 會自動檢查存取規則、每日更新、設定程式和 React 版。每日更新下一次就用新的程式。網頁要另外發布，在電腦上用 Firebase CLI 執行下面這行（要先 `firebase login`，Windows 請在 Git Bash 執行，因為發布前會跑 `google/assemble.sh`）：
+推送到 GitHub 後，`.github/workflows/test.yml` 會自動檢查存取規則、每日更新、設定程式，並把網頁建置一次。每日更新下一次就用新的程式。網頁要另外發布，在電腦上用 Firebase CLI 執行下面這行（要先 `firebase login`，並安裝 Node.js 20 以上；Windows 請在 Git Bash 執行，因為發布前會跑 `google/assemble.sh`）：
 
 ```bash
 firebase deploy --only hosting --project <專案 ID>
 ```
+
+發布前會自動建置 `react/`。套件裝在系統的暫存資料夾，不會放進專案；第一次要多等幾分鐘，之後約半分鐘。
+
+發布後想換回前一版，到 Firebase 主控台的 **Hosting**，在發布記錄（Release history）找到要的那一版，選「復原」（Rollback）。
 
 沒有安裝 Firebase CLI，或改了存取規則時，到 Cloud Shell 再貼一次「第一次設定」第 2 步那一行，網頁和規則都會換新。
 
@@ -208,7 +231,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\daily\test-engine.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\daily\fetch-classes.ps1
 ```
 
-本機預覽，啟動後開 <http://localhost:18473/dev/preview.html> 看 Claude 版，開 <http://localhost:18473/app/> 看 Firebase 版。Firebase 版在本機不會連到 Google，加上 `?fail=market`（或 `load`、`us`、`macro`）可以看各種錯誤畫面，`?empty` 是還沒有資料的畫面：
+本機預覽，啟動後開 <http://localhost:18473/dev/preview.html> 看 Claude 版，開 <http://localhost:18473/app/> 看 Firebase 的舊介面（2.0.0 以前）。行情都讀 `data/` 的檔案，不會連到 Google；加密貨幣現價會連到 Binance。舊介面加上 `?fail=market`（或 `load`、`us`、`macro`）可以看各種錯誤畫面，加上 `?empty` 看還沒有資料的畫面：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\serve.ps1
@@ -220,15 +243,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\serve.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\build.ps1
 ```
 
-## React 版
+## Firebase 版的介面（React）
 
-`react/` 是同一份行情的另一個介面，用 Create React App、Ant Design、Redux Toolkit 與 axios 寫成，畫面與計算全部在 `react/src/index.js` 一個檔案。它直接讀 Firebase 版的資料庫，只在自己的電腦上執行，**不會發布到網站**。
+用 Create React App、Ant Design、Redux Toolkit 與 axios 寫成，畫面與計算全部在 `react/src/index.js` 一個檔案，直接讀 Firebase 的資料庫。發布時由 `google/assemble.sh` 建置，專案 ID 由 Firebase CLI 帶入。
 
-有波段選股、族群強弱、每日覆盤與個股明細，評分規則和網站相同。它是精簡版：沒有總覽、自選股、加密貨幣現價、處置股警示、回測、英文介面、權值圖與一鍵複製 prompt；每日覆盤沒有三個市場的連動、強弱族群、上櫃法人與期權結算日；個股走勢圖只有收盤、月線與季線。需要這些請用網站。
+### 在自己的電腦上改介面
 
-### 安裝與執行
-
-需要 Node.js 20 以上。套件約有 6 萬個小檔案。專案放在 OneDrive 這類同步資料夾時，先把 `react` 複製到別處再安裝，否則會全部同步上去。
+需要 Node.js 20 以上。套件約有 6 萬個小檔案。專案放在 OneDrive 這類同步資料夾時，先把 `react` 複製到別處再安裝，否則會全部同步上去。改好後，把 `src/index.js`（有改套件時連同 `package.json`、`yarn.lock`）複製回專案的 `react/`，因為比對和發布用的都是專案裡的檔案。
 
 1. 建立 `react/.env.local`，填入你的 Firebase 專案 ID。這個檔案不會上傳到 GitHub，因為有了專案 ID 就知道網址：
 
@@ -242,15 +263,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\build.ps1
    npx.cmd yarn@1.22.22 install
    ```
 
-3. 啟動，瀏覽器會打開 <http://localhost:3000>：
+3. 啟動，瀏覽器會打開 <http://localhost:3000>，顯示正式的行情：
 
    ```powershell
    npx.cmd yarn@1.22.22 start
    ```
 
-### 改了評分規則之後
+### 改了計算規則之後
 
-評分在 `site/model-engine.js` 與 `react/src/index.js` 各有一份，**兩邊要一起改**。在專案根目錄執行下面這行，它用固定的模擬行情比對兩邊的分數、型態與指標，最後一行是 `ok` 才算一致。每次推送到 GitHub 也會自動執行：
+評分在 `site/model-engine.js`、自選股等計算在 `site/model-watch.js`，`react/src/index.js` 都另有一份，**兩邊要一起改**。在專案根目錄執行下面這行，它用固定的模擬資料比對兩邊的分數、型態與指標，以及自選股、處置股與現價的計算，最後一行是 `ok` 才算一致。每次推送到 GitHub 也會自動執行：
 
 ```powershell
 node react/compare.js
@@ -258,51 +279,53 @@ node react/compare.js
 
 ### 限制
 
-- 每次載入約傳 2 MB，和網站共用同一份免費額度。
-- Create React App 已停止維護，舊套件的安全提醒不會再修。它適合在自己的電腦上用，不要直接架成公開網站。
+- Create React App 已停止維護，舊套件的安全提醒不會再修。這些是建置用的工具，不會出現在發布的網頁裡，但之後要換成其他建置工具才能繼續更新。
 - Ant Design 6 把 `List` 標為即將淘汰，主控台會有一行提醒，不影響使用。升到 7 版之前要先換掉。
 
 ## 架構（MVC）
 
-頁面的檔案不能放在子資料夾，所以用檔名區分各層。
+這是 Claude 版的頁面。它的檔案不能放在子資料夾，所以用檔名區分各層。
 
 | 層 | 檔案 | 負責什麼 |
 | --- | --- | --- |
 | Model | `site/model-engine.js` | 均線、指標、評分、型態、回測的計算 |
 | Model | `site/model-data.js` | 整理各市場資料，算出清單、族群與評級共識 |
-| Model | `site/model-review.js` | 每日覆盤的計算、行事曆與 prompt 內容 |
+| Model | `site/model-review.js` | 每日覆盤的計算、行事曆與 prompt 內容（舊介面） |
 | Model | `site/model-watch.js` | 自選股、處置股與現價的計算 |
 | View | `site/index.html`、`site/style.css` | 版面、固定文字（中英文）、樣式 |
 | View | `site/view-base.js` | 數字格式與共用元件 |
 | View | `site/view-lists.js` | 表格、選單、評級區塊 |
 | View | `site/view-charts.js` | 權值圖與線圖 |
-| View | `site/view-review.js` | 每日覆盤分頁 |
+| View | `site/view-review.js` | 每日覆盤分頁（舊介面） |
 | View | `site/view-watch.js` | 自選股分頁、星號、處置標記、現價與報價連結 |
 | Controller | `site/controller.js` | 分頁、市場、篩選、語言的切換，自選股的儲存，以及定時取得現價 |
 | 共用 | `site/i18n.js` | 中英文對照 |
 
-Firebase 版直接使用上面這些檔案，外面再加一層：
+Firebase 版：
 
 | 檔案 | 負責什麼 |
 | --- | --- |
-| `google/web/` | 載入畫面與行情頁面；`backend.js` 是所有和 Firebase 有關的呼叫（只讀行情資料），`runtime.js` 代替 Claude 提供的執行環境 |
+| `react/` | 網站的介面，見上面的「Firebase 版的介面（React）」 |
+| `google/web/` | 舊介面的外層，搭配 `site/` 使用，2.0.0 起不再發布，只供本機預覽 |
 | `google/firestore.rules` | 誰可以讀、誰可以改 |
 | `google/publish.py` | 每日更新，把資料寫進資料庫 |
 | `google/due.sh` | 每天的更新時間，以及現在該不該更新 |
 | `google/setup.sh` | 第一次設定與重新發布 |
 | `google/test_google.py`、`google/test_setup.sh`、`google/test_due.sh` | 測試，由 GitHub 自動執行 |
-| `firebase.json`、`google/assemble.sh` | 發布設定，以及把要發布的檔案收集到 `dist/` |
+| `firebase.json`、`google/assemble.sh` | 發布設定，以及把 `react/` 建置到 `dist/` |
 
-其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`macro.ps1` 是其中每日覆盤的部分，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`react/` 是 React 版，`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
+其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`macro.ps1` 是其中每日覆盤的部分，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
 
 常見修改：
 
-- 改評分規則：`site/model-engine.js`，以及 React 版的 `react/src/index.js`；停損與目標的倍數在 `site/` 是 `STOP` 與 `GOAL`，React 版直接寫在算式裡
-- 改文字：固定文字在 `site/index.html`，其餘在 `site/i18n.js`
+- 改評分規則：`site/model-engine.js`，以及 Firebase 版的 `react/src/index.js`；停損與目標是幾倍 ATR，兩邊都是 `STOP` 與 `GOAL`
+- 改自選股、處置股與現價的計算：`site/model-watch.js`，以及 Firebase 版的 `react/src/index.js`
+- 改 Firebase 版的畫面、文字與行事曆的事件名稱：`react/src/index.js`
+- 改 Claude 版的文字：固定文字在 `site/index.html`，其餘在 `site/i18n.js`
 - 改覆盤的 prompt：`site/model-review.js` 的 `brief`
 - 改消息的關鍵字與行事曆收錄的數據：`daily/macro.ps1` 的 `$newsMacro`、`$newsTrade`、`$newsCoin`、`$watched`
 - 改哪些機構算「主流銀行」：`site/model-data.js` 的 `BIG`
-- 改四大指數的選單：`site/model-engine.js` 的 `INDEXES`，以及 React 版 `react/src/index.js` 的 `INDEXES`
+- 改四大指數的選單：`site/model-engine.js` 的 `INDEXES`，以及 Firebase 版 `react/src/index.js` 的 `INDEXES`
 
 ## 資料來源與限制
 
@@ -323,10 +346,10 @@ Firebase 版直接使用上面這些檔案，外面再加一層：
 | 行事曆 | Forex Factory（經濟數據）、聯準會（FOMC）、Yahoo Finance（財報日） |
 | 消息標題 | 鉅亨網、聯準會，只列標題與連結 |
 
-- **比特幣現貨 ETF 淨流量與全網爆倉量沒有自動抓。** 公布這些數字的 Farside、SoSoValue、CoinGlass 不提供免費的自動存取，找到的其他免費來源和公布的數字對不起來，所以改成手動填。
+- **比特幣現貨 ETF 淨流量與全網爆倉量沒有自動抓。** 公布這些數字的 Farside、SoSoValue、CoinGlass 不提供免費的自動存取，找到的其他免費來源和公布的數字對不起來，所以在[產生覆盤 prompt](#產生覆盤-prompt) 時手動填。
 - **美股資料可能落後一個交易日。** 清晨的更新如果被 GitHub 延後，早上看到的還是前一個交易日。寫早報前先看頁面上的日期，需要時手動執行一次更新。
 - **下午的台股資料可能還不完整。** 交易所的檔案還沒換成當天時，收盤價先用 Yahoo Finance 的，傍晚的更新再換成交易所的數字；籌碼與櫃買指數則先留在前一個交易日。
-- **比特幣市占率的歷史從 1.5.0 上線後逐日累積**，剛開始看不到長期變化。
+- **比特幣市占率的歷史從 1.5.0 上線後逐日累積**，剛開始看不到長期變化。網站只顯示目前的數字。本機預覽的舊介面會顯示變化，但只涵蓋在這台電腦上抓過資料的日子。
 - **經濟數據行事曆只涵蓋本週**，來源不提供下週的檔案。
 - **消息依標題關鍵字挑選**，可能漏掉重要新聞，也可能收進不重要的。
 - **美元兌新台幣是國際報價**，和台北外匯市場的收盤略有差距。
