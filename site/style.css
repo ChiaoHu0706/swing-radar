@@ -178,16 +178,55 @@
 .sw-levels dt .hi,.sw-levels dt .lo{background:color-mix(in oklab,var(--pos) 38%,var(--color-bg))}
 
 /* 權值占比地圖與說明 */
-.sw-map{position:relative;height:clamp(420px,44cqi,600px);margin-top:10px}
-.sw-map button{position:absolute;overflow:hidden;border:0;border-radius:3px;padding:6px 8px;text-align:left;line-height:1.25;font-size:13px;display:block}
-.sw-map button b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sw-map button.big b{font-size:20px}
-.sw-map .rest{background:var(--color-panel);color:var(--color-fg-muted);cursor:default}
+/* 深色底、白字；u 是漲、d 是跌，1 到 3 由弱到強。每一級和白字的對比都在 4.5 以上 */
+.sw-map,.sw-mapkey{--u1:#7d2a2f;--u2:#a5292f;--u3:#d2272b;--d1:#24664d;--d2:#1d7750;--d3:#11884e;--z:#46515e;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.flip :is(.sw-map,.sw-mapkey){--u1:#24664d;--u2:#1d7750;--u3:#11884e;--d1:#7d2a2f;--d2:#a5292f;--d3:#d2272b}
+.sw-map{position:relative;height:clamp(460px,48cqi,660px);margin-top:10px;border-radius:12px;background:var(--ink);color:#fff}
+.sw-map button{position:absolute;overflow:hidden;border:0;border-radius:4px;padding:0;color:#fff;line-height:1.3;display:flex;flex-direction:column;align-items:center;justify-content:center;white-space:nowrap;background:var(--z);transition:filter .12s}
+.sw-map button b{font-weight:650;line-height:1.3;white-space:pre-line;text-align:center}
+.sw-map button small{opacity:.88}
+.sw-map button:not(.head):hover{filter:brightness(1.18);box-shadow:inset 0 0 0 2px #fff}
+.sw-map .more{background:#ffffff14;color:#c3d0de}
+.sw-map .head{flex-direction:row;justify-content:flex-start;gap:7px;padding:0 3px;background:none;color:#dbe4ee;font-size:13px;font-weight:600;border-radius:3px}
+.sw-map .head span{overflow:hidden;text-overflow:ellipsis}
+.sw-map .head small{font-size:13px;font-weight:400;color:#a9b8c8;opacity:1}
+.sw-map .head:hover span{text-decoration:underline}
+.sw-map .head:focus-visible{outline-color:#ffb020;outline-offset:-2px}
+.sw-map .u1{background:var(--u1)}.sw-map .u2{background:var(--u2)}.sw-map .u3{background:var(--u3)}
+.sw-map .d1{background:var(--d1)}.sw-map .d2{background:var(--d2)}.sw-map .d3{background:var(--d3)}
+.sw-map .sw-tip{color:var(--color-fg)}
+.sw-mapbar{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:flex-end;justify-content:space-between;margin-top:12px}
+.sw-mapbar p{flex:1 1 320px}
+.sw-mapkey{display:flex;gap:2px;padding-bottom:20px;font-size:12px;color:var(--color-fg-muted)}
+.sw-mapkey i{position:relative;width:34px;height:12px;font-style:normal;background:var(--z)}
+.sw-mapkey em{font-style:normal;line-height:12px;margin-inline:4px}.sw-mapkey em+i{border-radius:3px 0 0 3px}.sw-mapkey i:has(+em){border-radius:0 3px 3px 0}.sw-mapkey .z span{right:50%}
+.sw-mapkey .u1{background:var(--u1)}.sw-mapkey .u2{background:var(--u2)}.sw-mapkey .u3{background:var(--u3)}.sw-mapkey .d1{background:var(--d1)}.sw-mapkey .d2{background:var(--d2)}.sw-mapkey .d3{background:var(--d3)}
+.sw-mapkey span{position:absolute;top:14px;right:-1px;transform:translateX(50%);white-space:nowrap}
+.sw .sw-mapfoot{margin-top:8px}
 .sw-def{margin-top:8px!important}
 .sw-def div{display:grid;grid-template-columns:130px minmax(0,1fr);gap:14px;padding:9px 0;border-bottom:1px solid var(--color-border-line)}
 .sw-def dt{font-weight:600}
 .sw-notes{margin-top:8px!important;padding-left:1.15em!important;max-width:70ch}
 .sw-notes li{margin:7px 0}
+
+/* 自選股、處置標記與現價 */
+.sw-chip.warn{background:color-mix(in oklab,var(--neg) 20%,transparent);border-color:transparent;font-weight:600}
+/* 星號放在左邊留白裡，名稱換行時不會把它擠成單獨一行 */
+.sw-list td:has(>.sw-star){padding-left:26px}
+.sw td .sw-star{width:26px;margin-left:-26px;padding:2px 0;text-align:left;vertical-align:top;font-size:17px;line-height:1.2;font-weight:400;color:var(--color-fg-muted)}
+.sw td .sw-star:hover,.sw td .sw-star[aria-pressed=true]{color:light-dark(#a86500,#ffb020)}
+.sw-acts{margin-top:10px}
+.sw-acts .sw-plain{min-height:38px;padding:0 14px}
+.sw-acts .sw-plain[aria-pressed=true]{border-color:transparent;background:color-mix(in oklab,var(--acc) 13%,transparent);font-weight:600}
+.sw .sw-notice:empty,.sw .sw-note:empty,.sw .sw-livebar:empty,.sw-markets .l:empty{display:none}
+.sw .sw-notice{margin-top:10px;font-size:14px;color:var(--color-fg-muted)}
+.sw .sw-notice.warn{padding:9px 14px;border-radius:8px;color:var(--color-fg);background:color-mix(in oklab,var(--neg) 14%,transparent)}
+.sw .sw-livebar{margin-top:10px}
+.sw .sw-note{margin-top:8px}
+.sw-markets .l{grid-column:1/-1;font-size:13px;opacity:.95}
+.sw-markets .l span{font-weight:650}
+.sw .sw-cost{width:96px;min-height:34px;padding:0 8px;text-align:right;font-size:15px;border:1px solid var(--color-border-line);border-radius:6px;background:var(--color-bg)}
+.sw.nolive :is(.sw-liveonly,td[data-live],td[data-live24]){display:none}
 
 /* 每日覆盤 */
 .sw-card{margin-top:18px;padding:18px 20px;border:1px solid var(--color-border-line);border-radius:12px;background:var(--color-panel)}
@@ -240,11 +279,11 @@
   .sw-lead{font-size:17px}.sw-kpis dd{font-size:24px}.sw-kpis>div{padding-block:10px}.sw-kpis>div+div{padding-left:12px}
   .sw-list td:first-child{max-width:44cqi;white-space:normal}
   .sw-form,.sw-three{grid-template-columns:minmax(0,1fr)}.sw-three{gap:28px}.sw-card{padding:16px 14px}.sw-go{width:100%}.sw-wide div{grid-template-columns:minmax(0,1fr) auto}.sw-wide dd+dd{grid-column:1/-1;text-align:left;margin-top:-8px}.sw-wide dd+dd:empty{display:none}
-  .sw-filters label{flex-basis:44%}.sw-over,.sw-two{gap:32px}.sw-def div{grid-template-columns:minmax(0,1fr);gap:2px}
+  .sw-filters label{flex-basis:44%}.sw-over,.sw-two{gap:32px}.sw-def div{grid-template-columns:minmax(0,1fr);gap:2px}.sw-map{height:700px}
 }
 @media print{
   @page{size:landscape;margin:12mm}
-  .sw-tab+.sw-tab{break-before:page}.sw-lang,#brief{display:none}
+  .sw-tab+.sw-tab{break-before:page}.sw-lang,#brief,.sw-star,.sw-acts{display:none}
   .sw-scroll,.sw-picks{max-height:none;overflow:visible}
   .sw-tall th,.sw-list td:first-child,.sw-list th:first-child{position:static}
   .sw-list{font-size:10px}.sw-list th,.sw-list td *{font-size:10px}.sw-list th,.sw-list td{padding:3px 4px}

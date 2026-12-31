@@ -5,32 +5,107 @@
   const unit = (m) => ({tw: L('張', 'lots of 1,000'), us: L('股', 'shares'), crypto: L('千 USDT', 'thousand USDT')})[m];
 
   // ---------- 權值占比地圖 ----------
+  // 外層是族群、裡層是個股，面積都是權重。漲跌分成七級，每級的界線依市場平常的波動決定
+  const STEPS = {tw: [1, 3], us: [1, 2], crypto: [3, 8]}, HEAD = 22, PAD = 8, TILE = 2300, GROUP = 7600;
+  const heat = (chg, m) => { const [a, b] = STEPS[m], v = Math.abs(chg); return !(v >= 0.05) ? 'z' : (chg > 0 ? 'u' : 'd') + (v >= b ? 3 : v >= a ? 2 : 1); };
+  const members = () => { const s = dash.data('mine'); return s.status === 'ok' ? s.data.filter((r) => r.board !== 'tpex' && r.weight > 0) : null; };
+  const total = (list) => d3.sum(list, (r) => r.weight), heavy = (list) => d3.sort(list, (r) => -r.weight);
+
+  draw('mapNote', (n) => {
+    const rows = members(); if (!rows?.length) return n.replaceChildren();
+    const all = total(rows), five = total(heavy(rows).slice(0, 5)), up = rows.filter((r) => r.chg > 0).length, dn = rows.filter((r) => r.chg < 0).length;
+    n.replaceChildren(L('前 5 大占 ', 'Top 5: '), el('b', {textContent: share(five)}), L('　上漲 ', '  Up: '), el('b', {className: 'up', textContent: up}), L(' 檔　下跌 ', '  Down: '), el('b', {className: 'dn', textContent: dn}), L(' 檔', ''),
+      ...(all < 99.8 ? [L(`　圖上的 ${rows.length} 檔合計 ${share(all)}，其餘是清單外的，沒有畫出來。`, `  The ${rows.length} names shown add up to ${share(all)}; the rest are not listed here.`)] : []));
+  });
+  draw('mapKey', (n) => {
+    const [a, b] = STEPS[P().market], end = (zh, en) => el('em', {textContent: L(zh, en)});
+    n.replaceChildren(end('跌', 'Down'), ...[['d3', `−${b}%`], ['d2', `−${a}%`], ['d1'], ['z', '0'], ['u1', `+${a}%`], ['u2', `+${b}%`], ['u3']].map(([c, text]) => el('i', {className: c}, ...(text ? [el('span', {textContent: text})] : []))), end('漲', 'Up'));
+    n.setAttribute('aria-label', L(`顏色是當日漲跌，界線在正負 ${a}% 與 ${b}%`, `Color is the day’s change, with steps at ±${a}% and ±${b}%`));
+  });
+
   draw('map', (box) => {
-    const s = dash.data('mine'), p = P();
+    const s = dash.data('mine'), p = P(), rows = members();
     if (s.status === 'error') return void (box.textContent = fail());
-    if (s.status !== 'ok') return box.replaceChildren();
-    const rows = s.data.filter((r) => r.board !== 'tpex' && r.weight > 0), rest = 100 - d3.sum(rows, (r) => r.weight);
-    const W = box.clientWidth, H = box.clientHeight, cap = p.market === 'crypto' ? 8 : 5;
-    const root = d3.hierarchy({kids: [...rows, ...(rest > 0.2 ? [{rest: true, weight: rest}] : [])]}, (d) => d.kids).sum((d) => d.weight || 0).sort((a, b) => !!a.data.rest - !!b.data.rest || b.value - a.value);
-    d3.treemap().size([W, H]).paddingInner(2)(root);
-    box.replaceChildren(...root.leaves().map((n) => {
-      const r = n.data, w = n.x1 - n.x0, h = n.y1 - n.y0, label = r.rest ? L('清單外', 'Not listed here') : p.market === 'tw' ? L(r.name, `${r.symbol} ${name(r)}`) : r.symbol;
-      const b = el('button', {type: 'button', tabIndex: -1, className: (r.rest ? 'rest' : '') + (w > 150 && h > 90 ? ' big' : ''), onclick: r.rest ? null : () => C.stock(r.symbol)});
-      Object.assign(b.style, {left: `${n.x0}px`, top: `${n.y0}px`, width: `${w}px`, height: `${h}px`});
-      if (!r.rest) b.style.background = `color-mix(in oklab, var(${r.chg >= 0 ? '--up' : '--dn'}) ${Math.round(8 + 42 * Math.min(Math.abs(r.chg) / cap, 1))}%, var(--color-panel))`;
-      if (w < 40 || h < 24) b.style.padding = '0';
-      else { b.append(el('b', {textContent: label})); if (h > 42) b.append(share(r.weight)); if (h > 62 && !r.rest) b.append(el('br'), pct(r.chg)); }
-      b.setAttribute('aria-label', r.rest ? `${L('清單外合計', 'Not listed here')} ${share(r.weight)}` : `${name(r)} ${r.symbol} ${share(r.weight)} ${pct(r.chg)}`);
+    if (!rows?.length) return box.replaceChildren();
+    const W = box.clientWidth - PAD * 2, H = box.clientHeight - PAD * 2, per = W * H / total(rows);
+    // 放不下字的個股合成一塊，放不下標題的族群合成「其他族群」
+    const sets = d3.groups(rows, (r) => r.sector || '').map(([key, list]) => ({key, list})), roomy = (g) => g.key && total(g.list) * per >= GROUP;
+    const tail = sets.filter((g) => !roomy(g)), shown = tail.length > 1 ? [...sets.filter(roomy), {other: true, list: tail.flatMap((g) => g.list)}] : sets;
+    const pen = document.createElement('canvas').getContext('2d'); pen.font = `650 100px ${getComputedStyle(box).fontFamily}`;
+    const wide = (text, size) => pen.measureText(text).width * size / 100;
+    // 方塊裡的字：名稱放不下就拆成兩行，再放不下改用代號，太扁的寫成一行。名稱和漲跌都要放得下，否則回傳 null（last 是最後一次，至少寫名稱）
+    const words = (r, w, h, last) => {
+      const room = w - 6, big = Math.max(13, Math.min(34, Math.sqrt(w * h) / 7)), full = r.more ? '' : name(r), cut = Math.ceil(full.length / 2);
+      const names = r.more ? [[L(`另外 ${r.more.length} 檔`, `${r.more.length} more`)], [`+${r.more.length}`]] : p.market !== 'tw' ? [[r.symbol]] : [[full], ...(/^[\u4e00-\u9fff]{4,}$/.test(full) ? [[full.slice(0, cut), full.slice(cut)]] : []), [r.symbol]];
+      for (const text of names) {
+        const size = Math.min(big, room / Math.max(...text.map((q) => wide(q, 1)))), sub = Math.max(11.5, Math.min(18, size * 0.62));
+        const out = [['b', text.join('\n'), size]]; let left = h - 6 - size * 1.3 * text.length;
+        const put = (tag, q) => { if (left < sub * 1.3 || wide(q, sub) > room) return false; left -= sub * 1.3; return out.push([tag, q, sub]); };
+        if (size < 11.5 || left < 0) continue;
+        if (r.more) { put('small', share(r.weight)); return out; }
+        if (!put('span', pct(r.chg))) continue;
+        if (h > 74) put('small', L(`占 ${share(r.weight)}`, `Wt ${share(r.weight)}`));
+        return out;
+      }
+      const flat = names.map((text) => `${text.join('')} ${r.more ? share(r.weight) : pct(r.chg)}`).find((q) => wide(q, 11.5) <= room), one = names.at(-1)[0];
+      if (flat && h >= 17) return [['b', flat, Math.min(13, room / wide(flat, 1))]];
+      return last && h >= 17 && wide(one, 11.5) <= room ? [['b', one, 11.5]] : null;
+    };
+    // 同一族群先試幾種排法，每一塊都寫得下字就用；都不行才用原本的，再由下面併掉最小的。
+    // 字是橫的，所以多試幾種偏寬的方塊（把高度放大 k 倍排好再縮回來）；一檔獨大時，上下疊能避免細長的直條
+    const fits = (n) => n.children.every((q) => words(q.data, q.x1 - q.x0, q.y1 - q.y0));
+    const wider = (k) => (n, x0, y0, x1, y1) => { d3.treemapSquarify(n, x0, y0, x1, y0 + (y1 - y0) * k); for (const q of n.children) { q.y0 = y0 + (q.y0 - y0) / k; q.y1 = y0 + (q.y1 - y0) / k; } };
+    const ways = [...[1, 1.4, 1.8, 2.4, 3.2].map(wider), d3.treemapSlice];
+    const tile = (n, ...at) => { if (!n.depth || !ways.some((way) => { way(n, ...at); return fits(n); })) ways[0](n, ...at); };
+    const least = W < 520 ? TILE * 0.65 : TILE;
+    // 先依面積決定每個族群畫幾檔；排好之後還有放不下字的，就從那個族群最小的開始併掉，再排一次
+    const keep = new Map(shown.map((g) => { const n = g.list.filter((r) => r.weight * per >= least).length; return [g, g.list.length - n === 1 ? n + 1 : n]; }));
+    const fold = (g) => { const all = heavy(g.list), n = keep.get(g), more = all.slice(n); return more.length ? [...all.slice(0, n), {more, weight: total(more)}] : all; };
+    const arrange = () => d3.treemap().tile(tile).size([W, H]).paddingInner((n) => (n.depth ? 2 : 6)).paddingTop((n) => (n.depth === 1 ? HEAD : 0)).round(true)(
+      d3.hierarchy({kids: shown.map((g) => ({...g, from: g, kids: fold(g)}))}, (d) => d.kids).sum((d) => (d.kids ? 0 : d.weight))
+        .sort((a, b) => !!(a.data.other || a.data.more) - !!(b.data.other || b.data.more) || b.value - a.value));
+    let root = arrange();
+    for (let i = 0; i < 40; i++) {
+      const tight = root.children.filter((g) => keep.get(g.data.from) > 1 && g.children.some((n) => !n.data.more && !words(n.data, n.x1 - n.x0, n.y1 - n.y0)));
+      if (!tight.length) break;
+      for (const g of tight) keep.set(g.data.from, keep.get(g.data.from) - 1);
+      root = arrange();
+    }
+
+    const place = (n, b) => { Object.assign(b.style, {left: `${PAD + n.x0}px`, top: `${PAD + n.y0}px`, width: `${n.x1 - n.x0}px`}); return b; };
+    const tip = el('div', {className: 'sw-tip'});
+    const hover = (b, n, make) => {
       b.onpointerenter = () => {
-        tip.replaceChildren(el('b', {textContent: r.rest ? L('清單外的其他成分', 'Members not listed here') : `${name(r)} ${r.symbol}`}), line(L('權值占比', 'Weight'), share(r.weight)), ...(r.rest ? [] : [line(L('漲跌', 'Change'), pct(r.chg, 2)), line(L('分數', 'Score'), L(`${r.score}，${r.setup}`, `${r.score}, ${T(r.setup)}`))]));
-        const tw = tip.offsetWidth, th = tip.offsetHeight;
-        tip.style.left = `${Math.max(0, Math.min(W - tw, n.x0 + w / 2 - tw / 2))}px`; tip.style.top = `${n.y1 + th + 6 < H ? n.y1 + 6 : Math.max(0, n.y0 - th - 6)}px`; tip.style.visibility = 'visible';
+        tip.replaceChildren(...make());
+        const w = tip.offsetWidth, h = tip.offsetHeight, x = PAD + (n.x0 + n.x1) / 2 - w / 2, below = PAD + n.y1 + 6;
+        tip.style.left = `${Math.max(4, Math.min(box.clientWidth - w - 4, x))}px`; tip.style.top = `${below + h < box.clientHeight ? below : Math.max(4, PAD + n.y0 - h - 6)}px`; tip.style.visibility = 'visible';
       };
       b.onpointerleave = () => { tip.style.visibility = 'hidden'; };
+    };
+
+    // 族群名稱和「另外幾檔」都會到波段選股，篩選好這一類並依權值排序。「其他族群」是好幾個族群一起篩選
+    const title = (g) => (g.other ? L('其他族群', 'Other groups') : g.key ? T(g.key) : L('未分類', 'Unclassified'));
+    const list = (g) => C.group('sector', g.other ? tail.map((q) => q.key).join('|') : g.key, {sort: 'weight', dir: 'desc'});
+    const heads = root.children.map((n) => {
+      const g = n.data, w = n.x1 - n.x0, label = title(g), sum = share(Math.min(100, n.value));
+      const b = place(n, el('button', {type: 'button', className: 'head', onclick: () => list(g)}, el('span', {textContent: label})));
+      if (wide(label, 13) + wide(sum, 13) + 18 < w) b.append(el('small', {textContent: sum}));
+      b.style.height = `${HEAD}px`; b.setAttribute('aria-label', `${label} ${sum}`); b.title = L(`到波段選股看${label}的個股`, `List ${label} in the screener`);
       return b;
-    }));
-    const tip = el('div', {className: 'sw-tip'});
-    box.append(tip);
+    });
+    const tiles = root.leaves().map((n) => {
+      const r = n.data, g = n.parent.data, w = n.x1 - n.x0, h = n.y1 - n.y0;
+      if (w < 3 || h < 3) return null;
+      const b = place(n, el('button', {type: 'button', tabIndex: -1, className: r.more ? 'more' : heat(r.chg, p.market), onclick: () => (r.more ? list(g) : C.stock(r.symbol))}));
+      b.style.height = `${h}px`;
+      for (const [tag, text, size] of words(r, w, h, true) || []) { const q = el(tag, {textContent: text}); q.style.fontSize = `${size}px`; b.append(q); }
+      b.setAttribute('aria-label', r.more ? `${title(g)} ${L(`另外 ${r.more.length} 檔`, `${r.more.length} more`)} ${share(r.weight)}` : `${name(r)} ${r.symbol} ${share(r.weight)} ${pct(r.chg)}`);
+      hover(b, n, () => (r.more
+        ? [el('b', {textContent: L(`另外 ${r.more.length} 檔，合計 ${share(r.weight)}`, `${r.more.length} more, ${share(r.weight)} in total`)}), ...r.more.slice(0, 6).map((q) => line(p.market === 'crypto' ? q.symbol : name(q), `${share(q.weight)}　${pct(q.chg)}`)), el('small', {textContent: L(`點一下，到波段選股看${title(g)}的全部個股`, `Select to list all of ${title(g)} in the screener`)})]
+        : [el('b', {textContent: `${name(r)} ${r.symbol}`}), line(L('權值占比', 'Weight'), share(r.weight)), line(L('漲跌', 'Change'), pct(r.chg, 2)), line(L('族群', 'Sector'), r.sector ? T(r.sector) : '—'), line(L('分數', 'Score'), L(`${r.score}，${r.setup}`, `${r.score}, ${T(r.setup)}`))]));
+      return b;
+    });
+    box.replaceChildren(...heads, ...tiles.filter(Boolean), tip);
   });
   // ---------- K 線圖 ----------
   draw('chart', (box) => {

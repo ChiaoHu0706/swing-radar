@@ -1,7 +1,7 @@
 // Controller｜分頁、市場、篩選、語言與列印。收使用者的操作、改狀態（dash.setParams），畫面由 View 自己重畫。
 (() => {
   const {each, redraw} = App.view, C = App.controller, P = () => dash.params();
-  const TABS = ['overview', 'review', 'screener', 'stock', 'sectors', 'method'];
+  const TABS = ['overview', 'review', 'watchlist', 'screener', 'stock', 'sectors', 'method'];
   const CLEAR = {sector: '', theme: '', group: '', setup: '', q: ''};
   const roots = () => document.querySelectorAll('.sw');
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
@@ -21,6 +21,7 @@
   };
   C.go = (next) => {
     const moved = next !== tab;
+    if (moved) Object.assign(App.view.watch, {note: null, undo: null}); // 換頁後不再顯示上一頁的「已移除」
     open(next); dash.setLink(tab);
     if (moved) roots().forEach((n) => { if (n.getBoundingClientRect().top < 0) n.scrollIntoView({block: 'start'}); });
   };
@@ -43,7 +44,10 @@
   // 從每日覆盤跳到另一個市場的個股：市場、指數與篩選一起換掉，才找得到那一檔
   C.jump = (market, symbol) => { wipe(); dash.setParams({...CLEAR, market, index: 'all', pick: symbol, sort: 'score', dir: 'desc', dim: market !== 'tw' && P().dim === 'group' ? 'sector' : P().dim}); C.go('stock'); };
   C.filter = (change) => dash.setParams(change);
-  C.group = (key, value) => { wipe(); dash.setParams({...CLEAR, only: 'all', [key]: value}); C.go('screener'); };
+  const list = () => { C.go('screener'); each('#list', (n) => { n.scrollTop = 0; }); }; // 換了一批個股，從第一檔看起
+  C.group = (key, value, order) => { wipe(); dash.setParams({...CLEAR, only: 'all', [key]: value, ...order}); list(); };
+  C.byWeight = () => { wipe(); dash.setParams({...CLEAR, only: 'all', sort: 'weight', dir: 'desc'}); list(); };
+  each('#by-weight', (b) => b.addEventListener('click', C.byWeight));
   C.clear = () => { wipe(); dash.setParams({...CLEAR}); };
 
   const onClick = (attr, fn) => each(`[data-${attr}]`, (b) => b.addEventListener('click', () => fn(b.dataset[attr])));
@@ -80,6 +84,70 @@
     catch { area.closest('details').open = true; area.value = text; area.focus(); area.select(); area.scrollTop = 0; say('瀏覽器不允許自動複製，已選取全文，請按 Ctrl+C（Mac 是 ⌘C）。', 'The browser blocked copying. The text is selected: press Ctrl+C, or ⌘C on a Mac.'); }
   }));
 
+  // ---------- 自選股 ----------
+  // 只存在這個瀏覽器，不會上傳
+  const W = App.view.watch, M = App.model.watch, KEEP = 'sw-watch';
+  const save = (list, note = null, undo = null) => { const text = JSON.stringify(list); store(KEEP, text); Object.assign(W, {list, note, undo, saved: store(KEEP) === text}); App.view.showWatch(); };
+  C.watch = (r) => {
+    const at = W.list.findIndex((q) => M.key(q) === M.key(r));
+    if (at >= 0) return save(W.list.filter((q, i) => i !== at), [`已移除 ${W.list[at].name}。`, `Removed ${W.list[at].en || W.list[at].name}.`], {at, entry: W.list[at]});
+    if (W.list.length >= M.MAX) { Object.assign(W, {note: [`自選股最多 ${M.MAX} 檔，請先移除一些。`, `The watchlist holds up to ${M.MAX} names. Remove some first.`], undo: null}); return App.view.showWatch(); }
+    save([...W.list, M.entry(r)]); soon();
+  };
+  C.undo = () => { if (W.undo) save(W.list.toSpliced(W.undo.at, 0, W.undo.entry)); };
+  C.cost = (key, input) => {
+    const cost = M.cost(input.value), old = W.list.find((q) => M.key(q) === key);
+    if (cost !== undefined) return save(W.list.map((q) => (q === old ? {...q, cost} : q)));
+    input.value = old?.cost ?? ''; Object.assign(W, {note: ['成本請填大於 0 的數字。', 'Enter a cost above 0.'], undo: null}); App.view.showWatch();
+  };
+  W.list = M.parse(store(KEEP));
+  // 同一個瀏覽器開了兩個分頁時，跟著另一頁的修改
+  addEventListener('storage', (e) => { if (e.key === KEEP || e.key === null) { Object.assign(W, {list: M.parse(store(KEEP)), note: null, undo: null}); App.view.showWatch(); } });
+
+  // ---------- 加密貨幣現價 ----------
+  // 只問畫面用得到的幣，頁面在背景時不問。連不到時頁面照常，只是沒有現價
+  const LIVE = 'https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI&symbols=', EVERY = 15000, live = App.view.live, refused = new Set();
+  let timer = 0, turn = 0, misses = 0;
+  // Firebase 版在資料載入前整頁是隱藏的，那時還沒有清單可以看。載入畫面也是 .sw，所以從導覽列往上找
+  const page = document.querySelector('[data-tab]'), shown = () => !!page && !page.closest('[hidden]');
+  const wanted = () => {
+    const all = P().market === 'crypto' ? dash.data('all') : null, mine = all?.status === 'ok' ? all.data.filter((r) => r.market === 'crypto') : [];
+    return [...new Set(['BTC', ...mine.map((r) => r.symbol), ...W.list.filter((q) => q.market === 'crypto').map((q) => q.symbol)])].filter((s) => !refused.has(s));
+  };
+  const get = async (coins) => {
+    const r = await fetch(LIVE + encodeURIComponent(JSON.stringify(coins.map((s) => s + 'USDT'))), {signal: AbortSignal.timeout(10000), credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store'});
+    if (!r.ok) throw Error('quotes ' + r.status);
+    return r.json();
+  };
+  // 只要一種幣下市，整批都會被退回，而且瀏覽器看不到原因。先單獨問比特幣：有回答就對半拆開，找出是哪一種，之後不再問它；沒回答就是連不上
+  const split = async (coins) => {
+    try { return await get(coins); } catch (e) {
+      if (e.name === 'TimeoutError') throw e;
+      if (coins.length === 1) { refused.add(coins[0]); return []; }
+      const half = coins.length >> 1;
+      return [...await split(coins.slice(0, half)), ...await split(coins.slice(half))];
+    }
+  };
+  const ask = async (coins) => {
+    try { return await get(coins); } catch (e) {
+      if (coins.length === 1) throw e;
+      return [...await get(['BTC']), ...await split(coins.filter((s) => s !== 'BTC'))];
+    }
+  };
+  // Claude 版不准頁面連到外面：不再重試，也把現價欄收起來
+  document.addEventListener('securitypolicyviolation', (e) => { if (!e.blockedURI.startsWith(new URL(LIVE).origin)) return; live.blocked = true; roots().forEach((n) => n.classList.add('nolive')); App.view.showLive(); });
+  const tick = async () => {
+    clearTimeout(timer);
+    if (live.blocked || document.hidden || !shown()) return;
+    const mine = ++turn;
+    let prices = null; try { prices = M.quotes(await ask(wanted())); } catch (e) { console.warn('live prices', e); }
+    if (mine !== turn) return; // 等待時又問了一次，以新的為準
+    if (prices?.size) { Object.assign(live, {prices, at: Date.now(), failed: false}); misses = 0; } else { live.failed = true; misses++; }
+    App.view.showLive(); if (!live.blocked) timer = setTimeout(tick, Math.min(300000, EVERY * 2 ** misses));
+  };
+  const soon = () => { if (!live.failed) { clearTimeout(timer); timer = setTimeout(tick, 60); } };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { clearTimeout(timer); timer = setTimeout(tick, 60); } });
+
   // ---------- 控制項狀態 ----------
   roots().forEach((root) => { [5, 10, 20, 60, 120, 240].forEach((n, i) => root.style.setProperty(`--ma${n}`, dash.colors[i])); });
   dash.onData(() => {
@@ -90,10 +158,11 @@
     each('[data-only]', (n) => { n.hidden = !n.dataset.only.split(' ').includes(p.market); });
     each('[data-for]', (n) => { n.hidden = !n.dataset.for.split(' ').includes(index); });
     each('th[data-field]', (th) => { const b = th.querySelector('[data-sort]'); if (b && b.dataset.sort === p.sort) th.setAttribute('aria-sort', p.dir === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); });
+    if (shown() && wanted().some((s) => !live.prices.has(s))) soon();
   });
 
   // ---------- 語言 ----------
-  const LABELS = {market: ['市場', 'Market'], index: ['美股指數', 'US index'], nav: ['主選單', 'Main menu'], lang: ['語言', 'Language'], range: ['期間', 'Period'], sub: ['副圖指標', 'Lower chart'], ma: ['均線', 'Moving averages'], dim: ['分類方式', 'Group by'], pool: ['範圍', 'Scope'], firms: ['評級機構', 'Firms'], strength: ['類股強弱', 'Group strength'], list: ['選股清單', 'Stock list'], sector: ['族群', 'Sector'], theme: ['題材', 'Theme'], group: ['集團', 'Corporate group'], setup: ['型態', 'Setup'], stock: ['選擇個股', 'Choose a stock'], calls: ['各機構評級', 'Ratings by firm'], slot: ['時段', 'Edition'], cross: ['三大市場與總經', 'Three markets and macro'], flows: ['台股三大法人與期貨', 'Taiwan institutional flows'], calendar: ['行事曆', 'Calendar'], prompt: ['完整 prompt', 'Full prompt']};
+  const LABELS = {market: ['市場', 'Market'], index: ['美股指數', 'US index'], nav: ['主選單', 'Main menu'], lang: ['語言', 'Language'], range: ['期間', 'Period'], sub: ['副圖指標', 'Lower chart'], ma: ['均線', 'Moving averages'], dim: ['分類方式', 'Group by'], pool: ['範圍', 'Scope'], firms: ['評級機構', 'Firms'], strength: ['類股強弱', 'Group strength'], list: ['選股清單', 'Stock list'], sector: ['族群', 'Sector'], theme: ['題材', 'Theme'], group: ['集團', 'Corporate group'], setup: ['型態', 'Setup'], stock: ['選擇個股', 'Choose a stock'], calls: ['各機構評級', 'Ratings by firm'], slot: ['時段', 'Edition'], cross: ['三大市場與總經', 'Three markets and macro'], flows: ['台股三大法人與期貨', 'Taiwan institutional flows'], calendar: ['行事曆', 'Calendar'], prompt: ['完整 prompt', 'Full prompt'], watch: ['自選股', 'Watchlist']};
   const HINTS = {etf: ['例如 12/30 淨流入 1.2 億美元', 'e.g. 12/30 net inflow $120M'], liq: ['例如 24 小時 2.5 億美元，多單占七成', 'e.g. $250M in 24h, 70% longs']};
   const speak = () => {
     const en = App.i18n.lang === 'en';

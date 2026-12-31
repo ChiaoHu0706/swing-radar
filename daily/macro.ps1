@@ -137,6 +137,28 @@ function Get-MacroFutures {
   New-Row 'futures' 'days' (Join-Days $old['futures'] @('foreign', 'trust', 'dealer') $new 40)
 }
 
+# Minutes between two matches in the text of a disposition: "每2分鐘", "每二十分鐘". 0 when the text does not say.
+function ConvertTo-Minutes([string]$Text) {
+  if ($Text -notmatch '每\s*(\d+|[一二三四五六七八九十]+)\s*分鐘') { return 0 }
+  $n = $Matches[1]; if ($n -match '^\d+$') { return [int]$n }
+  $digit = '零一二三四五六七八九'; $ten = $n.IndexOf('十'); if ($ten -lt 0) { return $digit.IndexOf($n[0]) }
+  $tens = if ($ten -gt 0) { $digit.IndexOf($n[0]) } else { 1 }; $ones = if ($ten -lt $n.Length - 1) { $digit.IndexOf($n[$n.Length - 1]) } else { 0 }
+  10 * $tens + $ones
+}
+# Stocks under disposition: matched only every few minutes and paid for in advance. One row of lists, so that an empty list differs from one that was not fetched.
+# Warrants and convertible bonds are on the same lists and are left out.
+function Get-MacroDisposal {
+  $all = @(foreach ($x in (Get-Items 'https://openapi.twse.com.tw/v1/announcement/punish' 3000)) { , @([string]$x.Code, [string]$x.DispositionPeriod, [string]$x.Detail) })
+  $all += @(foreach ($x in (Get-Items 'https://www.tpex.org.tw/openapi/v1/tpex_disposal_information' 3000)) { , @([string]$x.SecuritiesCompanyCode, [string]$x.DispositionPeriod, [string]$x.DisposalCondition) })
+  $o = [ordered]@{ code = @(); from = @(); to = @(); every = @() }
+  foreach ($x in $all) {
+    $code = $x[0].Trim(); if ($code -notmatch '^\d{4}$') { continue }
+    $p = $x[1] -split '[～~]'; if ($p.Count -ne 2) { throw "unexpected period '$($x[1])' for $code" }
+    $o.code += $code; $o.from += [int](ConvertFrom-RocDate $p[0]); $o.to += [int](ConvertFrom-RocDate $p[1]); $o.every += ConvertTo-Minutes $x[2]
+  }
+  New-Row 'disposal' 'disposal' $o
+}
+
 # ---------- Calendar and headlines ----------
 # In quiet weeks the calendar marks even these US releases as low impact
 $watched = 'Unemployment Claims|Unemployment Rate|Employment Change|JOLTS|\bPMI\b|\bCPI\b|\bPPI\b|\bPCE\b|\bGDP\b|Retail Sales|Durable Goods|Consumer (Confidence|Sentiment)|Federal Funds|FOMC'
@@ -200,7 +222,7 @@ function Update-Macro {
   $warn = New-Object Collections.ArrayList; $old = Get-LastGood 'macro'; $rows = New-Object Collections.ArrayList; $fresh = 0; $script:sessions = $null
   $today = [int]$now.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd', $inv); $oldest = [int]$now.ToOffset([TimeSpan]::FromHours(8)).AddDays(-7).ToString('yyyyMMdd', $inv)
   # turnover comes before flows and futures, which take the list of sessions from it
-  $parts = [ordered]@{ yahoo = 'Get-MacroYahoo'; turnover = 'Get-MacroTurnover'; flows = 'Get-MacroFlows'; futures = 'Get-MacroFutures'; otc = 'Get-MacroOtc'; otcflows = 'Get-MacroOtcFlows'; coins = 'Get-MacroCoins'; cap = 'Get-MacroCap'; fear = 'Get-MacroFear'; funding = 'Get-MacroFunding'; sectors = 'Get-MacroSectors'; calendar = 'Get-MacroCalendar'; fomc = 'Get-MacroFomc'; earnings = 'Get-MacroEarnings'; news = 'Get-MacroNews' }
+  $parts = [ordered]@{ yahoo = 'Get-MacroYahoo'; turnover = 'Get-MacroTurnover'; flows = 'Get-MacroFlows'; futures = 'Get-MacroFutures'; otc = 'Get-MacroOtc'; otcflows = 'Get-MacroOtcFlows'; disposal = 'Get-MacroDisposal'; coins = 'Get-MacroCoins'; cap = 'Get-MacroCap'; fear = 'Get-MacroFear'; funding = 'Get-MacroFunding'; sectors = 'Get-MacroSectors'; calendar = 'Get-MacroCalendar'; fomc = 'Get-MacroFomc'; earnings = 'Get-MacroEarnings'; news = 'Get-MacroNews' }
   foreach ($part in $parts.Keys) {
     try { $got = @(& $parts[$part]); foreach ($r in $got) { $r['part'] = $part; $r['got'] = $today; [void]$rows.Add($r) }; $fresh++ }
     catch {
@@ -209,8 +231,8 @@ function Update-Macro {
       $why = $_.Exception; while ($why.InnerException) { $why = $why.InnerException }; [void]$warn.Add("$part failed, $($kept.Count) earlier rows kept: $($why.Message)")
     }
   }
-  if ($fresh -lt 10) { throw "only $fresh of $($parts.Count) parts answered: $($warn -join ' | ')" }
-  $meta = @(@('美債殖利率、美元指數、VIX、美元兌新台幣', 'Yahoo Finance 日線，未收盤的當日不列入；匯率是國際報價，和台北外匯市場收盤略有差距'), @('台股籌碼', '證交所、櫃買中心、期貨交易所'), @('加密貨幣', 'CoinGecko（價格、市值、資金費率、類別），Alternative.me（恐懼與貪婪指數）'), @('行事曆與消息', 'Forex Factory、聯準會、Yahoo Finance、鉅亨網；消息只列標題與連結'))
+  if ($fresh -lt $parts.Count - 5) { throw "only $fresh of $($parts.Count) parts answered: $($warn -join ' | ')" }
+  $meta = @(@('美債殖利率、美元指數、VIX、美元兌新台幣', 'Yahoo Finance 日線，未收盤的當日不列入；匯率是國際報價，和台北外匯市場收盤略有差距'), @('台股籌碼與處置股', '證交所、櫃買中心、期貨交易所'), @('加密貨幣', 'CoinGecko（價格、市值、資金費率、類別），Alternative.me（恐懼與貪婪指數）'), @('行事曆與消息', 'Forex Factory、聯準會、Yahoo Finance、鉅亨網；消息只列標題與連結'))
   $text = '{"rows":[' + "`n" + (@($rows | ForEach-Object { ConvertTo-RowJson $_ }) -join ",`n") + "`n" + '],"meta":[' + ((@($meta | ForEach-Object { '{"label":' + (ConvertTo-JsonText $_[0]) + ',"value":' + (ConvertTo-JsonText $_[1]) + '}' })) -join ',') + ']}'
   [void]($text | ConvertFrom-Json); $path = Join-Path $OutDir 'macro.json'; [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
   [ordered]@{ ok = $true; asOf = $today; rows = $rows.Count; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }

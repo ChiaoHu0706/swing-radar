@@ -5,11 +5,12 @@
 
   // ---------- 格式 ----------
   // 低價的幣要多留小數，顯示的價格和漲跌幅才對得起來
-  const px = (v) => {
+  const price = (v, market) => {
     if (v == null) return '—';
-    const a = Math.abs(v), coin = a < 100 && dash.params().market === 'crypto';
+    const a = Math.abs(v), coin = a < 100 && market === 'crypto';
     return a >= 1000 ? d3.format(',.1~f')(v) : a >= 1 ? (coin ? d3.format(a < 10 ? '.4~f' : '.3~f')(v) : COMMA(v)) : d3.format('.4~r')(v);
   };
+  const px = (v) => price(v, dash.params().market);
   const pct = (v, n = 1) => { if (v == null) return '—'; const s = Math.abs(v).toFixed(n); return `${+s === 0 ? '' : v > 0 ? '+' : '−'}${s}%`; };
   const share = (v) => (v == null ? '—' : `${v >= 10 ? v.toFixed(1) : v.toFixed(2)}%`);
   const held = (r) => (r.weight == null ? '—' : (r.board === 'tpex' ? L('上櫃 ', 'OTC ') : '') + share(r.weight));
@@ -45,7 +46,7 @@
       if (color) { n.classList.toggle('up', !!r && r[field] > 0); n.classList.toggle('dn', !!r && r[field] < 0); }
     });
   }
-  Object.assign(V, {px, pct, share, held, day, DAY, MD, tint, name, int, each, el, td, fail, chip, line, draw, redraw, put});
+  Object.assign(V, {price, px, pct, share, held, day, DAY, MD, tint, name, int, each, el, td, fail, chip, line, draw, redraw, put});
 
   // ---------- 市場列：三個市場的指數 ----------
   for (const m of ['tw', 'us', 'crypto']) {

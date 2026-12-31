@@ -1,6 +1,7 @@
 // Model｜指標、波段評分、型態判斷與回測。只做計算，不碰畫面。資料列：{symbol, name, board, bench, weight, sector, sub, themes, group, d, o, h, l, c, v}
 (() => {
   const PASS = 70; // 波段候選門檻
+  const STOP = 2, GOAL = 4; // 停損與目標參考各是幾倍 ATR，自選股也用這兩個數字
 
   const sma = (a, n) => {
     const out = new Array(a.length).fill(null);
@@ -137,14 +138,14 @@
         if (!q) continue;
         const x = ind(row), px = row.c[i], off = (v) => 100 * (v / px - 1);
         out.push({
-          ma120: x.ma[120][i], ma240: x.ma[240][i], targetp: off(px + 4 * q.atr), stopp: off(px - 2 * q.atr), hi20p: off(q.hi20), lo20p: off(q.lo20), ma20p: off(x.ma[20][i]),
+          ma120: x.ma[120][i], ma240: x.ma[240][i], targetp: off(px + GOAL * q.atr), stopp: off(px - STOP * q.atr), hi20p: off(q.hi20), lo20p: off(q.lo20), ma20p: off(x.ma[20][i]),
           symbol: row.symbol, name: row.name, en: row.en || '', abbr: row.abbr || '', market, board: row.board, date: row.d[i],
           close: px, chg: ret(row.c, 1), weight: row.weight, dow: row.dow ?? null, ndx: row.ndx ?? null, sox: row.sox ?? null, score: q.score, setup: q.setup, candidate: q.candidate,
           indexes: market === 'us' ? Object.values(INDEXES).filter((x) => row[x.weight] != null).map((x) => x.name).join('、') : '',
           sector: row.sector || '未分類', sub: row.sub || '', themes: row.themes || '', group: row.group || '',
           ma5: x.ma[5][i], ma10: x.ma[10][i], ma20: x.ma[20][i], ma60: x.ma[60][i],
           bias: 100 * (px / x.ma[20][i] - 1), rsi: q.rsi, k: x.k[i], volr: q.volr, ret20: ret(row.c, 20), rs20: q.rs20, rs60: q.rs60,
-          atrp: 100 * q.atr / px, stop: px - 2 * q.atr, target: px + 4 * q.atr, hi20: q.hi20, lo20: q.lo20,
+          atrp: 100 * q.atr / px, stop: px - STOP * q.atr, target: px + GOAL * q.atr, hi20: q.hi20, lo20: q.lo20,
         });
       }
     }
@@ -223,5 +224,5 @@
     return out;
   }
 
-  App.model.engine = {PASS, open, ind, rate, screen, regime, indexes, indexOf, pool, test, benchOf};
+  App.model.engine = {PASS, STOP, GOAL, open, ind, rate, screen, regime, indexes, indexOf, pool, test, benchOf};
 })();

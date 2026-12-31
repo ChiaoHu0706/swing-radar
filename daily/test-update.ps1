@@ -128,6 +128,16 @@ $script:sessions = @(20261231); $answers = @{ BFI82U = & $flow '-1,700,000,000' 
 Test-That 'both kinds of dealers count together' ($r.dealer[0] -eq -2 -and $r.trust[0] -eq 5 -and $r.foreign[0] -eq -20 -and $r.total[0] -eq -17) (ConvertTo-RowJson $r)
 $answers = @{ BFI82U = & $flow '-9,700,000,000' }; $why = Get-Why { Get-MacroFlows }; Test-That 'flows that do not add up are refused' ($why -match 'do not add up') $why
 
+# Stocks under disposition: both exchanges, their own ways to write a period and a number of minutes
+$otc = '[{"SecuritiesCompanyCode":"8272","DispositionPeriod":"1151231~1160107","DisposalCondition":"(約每20分鐘撮合一次)"},{"SecuritiesCompanyCode":"53887","DispositionPeriod":"1151230~1160108","DisposalCondition":""}]'
+$answers = @{ 'announcement/punish' = '[{"Code":"054455","DispositionPeriod":"115/12/29～116/01/05","Detail":""},{"Code":"5388","DispositionPeriod":"115/12/30～116/01/08","Detail":"（約每二分鐘撮合一次）"}]'; 'tpex_disposal' = $otc }
+$r = Get-MacroDisposal; Test-That 'stocks under disposition are read from both exchanges, without warrants and bonds' ((ConvertTo-RowJson $r) -eq '{"symbol":"disposal","kind":"disposal","code":["5388","8272"],"from":[20261230,20261231],"to":[20270108,20270107],"every":[2,20]}') (ConvertTo-RowJson $r)
+$answers = @{ 'announcement/punish' = '[{"Code":"","DispositionPeriod":"","Detail":""}]'; 'tpex_disposal' = '[]' }
+$r = Get-MacroDisposal; Test-That 'no stock under disposition gives an empty list, not an error' ((ConvertTo-RowJson $r) -eq '{"symbol":"disposal","kind":"disposal","code":[],"from":[],"to":[],"every":[]}') (ConvertTo-RowJson $r)
+$answers = @{ 'announcement/punish' = '[{"Code":"5388","DispositionPeriod":"115/12/30","Detail":""}]'; 'tpex_disposal' = '[]' }
+$why = Get-Why { Get-MacroDisposal }; Test-That 'a period that cannot be read is an error' ($why -match "unexpected period '115/12/30' for 5388") $why
+$got = @('每五分鐘', '每十分鐘', '每十五分鐘', '每二十分鐘', '每四十五分鐘', '每60分鐘', '人工撮合' | ForEach-Object { ConvertTo-Minutes $_ }) -join ','; Test-That 'minutes are read in both kinds of numerals' ($got -eq '5,10,15,20,45,60,0') $got
+
 # The futures table in Big5; the first request ends on a day that is not out yet and is refused with a page of HTML
 $latin = [Text.Encoding]::GetEncoding(28591); $asked = New-Object Collections.ArrayList
 function Invoke-WebRequest { param($Uri, $Method, $Body, $ContentType, $UserAgent, [switch]$UseBasicParsing, $TimeoutSec)
@@ -139,14 +149,14 @@ Test-That 'futures positions are read, one day earlier when today is not out' ($
 Remove-Item function:Invoke-WebRequest
 
 # A source that fails keeps its rows for a week; too many failures refuse the file
-$names = 'Yahoo', 'Turnover', 'Flows', 'Futures', 'Otc', 'OtcFlows', 'Coins', 'Cap', 'Fear', 'Funding', 'Sectors', 'Calendar', 'Fomc', 'Earnings', 'News'
+$names = 'Yahoo', 'Turnover', 'Flows', 'Futures', 'Otc', 'OtcFlows', 'Disposal', 'Coins', 'Cap', 'Fear', 'Funding', 'Sectors', 'Calendar', 'Fomc', 'Earnings', 'News'
 foreach ($n in $names) { Set-Item "function:Get-Macro$n" ([scriptblock]::Create("New-Row 'r-$n' 'x' ([ordered]@{ v = 1 })")) }
 $file = Join-Path (Join-Path $work 'last-good') 'macro.json'; $write = { param($got) [IO.File]::WriteAllText($file, '{"rows":[{"symbol":"kept","kind":"x","part":"fear","got":' + $got + ',"d":[20261225],"c":[19]}]}'); $script:lastGood = @{}; Remove-Item (Join-Path $work 'macro.json') -Force -ErrorAction Ignore }
 ${function:Get-MacroFear} = { throw 'down' }
-& $write 20261226; $r = Update-Macro; $t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); Test-That 'a source that fails keeps its last rows' ($r.ok -and $r.rows -eq 15 -and $t -match '"symbol":"kept".*"got":20261226,"d":\[20261225\],"c":\[19\]' -and $r.warnings.Count -eq 1) "$($r.warnings)"
-& $write 20261220; $r = Update-Macro; Test-That 'but not for longer than a week' ($r.ok -and $r.rows -eq 14) "$($r.rows) $($r.warnings)"
+& $write 20261226; $r = Update-Macro; $t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); Test-That 'a source that fails keeps its last rows' ($r.ok -and $r.rows -eq 16 -and $t -match '"symbol":"kept".*"got":20261226,"d":\[20261225\],"c":\[19\]' -and $r.warnings.Count -eq 1) "$($r.warnings)"
+& $write 20261220; $r = Update-Macro; Test-That 'but not for longer than a week' ($r.ok -and $r.rows -eq 15) "$($r.rows) $($r.warnings)"
 foreach ($n in $names[0..4]) { Set-Item "function:Get-Macro$n" { throw 'down' } }
-& $write 20261226; $why = Get-Why { Update-Macro }; Test-That 'six failing sources refuse the file' ($why -match 'only 9 of 15' -and -not (Test-Path (Join-Path $work 'macro.json'))) $why
+& $write 20261226; $why = Get-Why { Update-Macro }; Test-That 'six failing sources refuse the file' ($why -match 'only 10 of 16' -and -not (Test-Path (Join-Path $work 'macro.json'))) $why
 ${function:Get-Text} = $real.text; $now = $real.now; $stamp = $real.stamp
 
 Remove-Item $work -Recurse -Force

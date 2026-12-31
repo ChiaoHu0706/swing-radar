@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 1.7.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 1.7.0</h1>
+<p>2027 年 1 月 1 日。新增自選股、加密貨幣現價與處置股警示，權值占比圖重新設計。</p>
+</div></header>
+<main>
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（1.6.0）</th><th>修改後（1.7.0）</th></tr></thead>
+<tbody>
+<tr><th>追蹤自己的股票</th><td data-k="修改前">沒有清單，每次都要重新搜尋。</td><td data-k="修改後">按 ☆ 加入「自選股」分頁，三個市場一起看，最多 100 檔。</td></tr>
+<tr><th>停損與目標</th><td data-k="修改前">每天依最新收盤重算，看不出進場後有沒有跌破。</td><td data-k="修改後">自選股在加入時就固定停損與目標，可以填成本，並標出「跌破停損」或「到達目標」。</td></tr>
+<tr><th>加密貨幣價格</th><td data-k="修改前">只有前一天的收盤價。</td><td data-k="修改後">多了現價與 24 小時漲跌，約每 15 秒更新。</td></tr>
+<tr><th>台股與美股盤中價</th><td data-k="修改前">沒有，要自己去找。</td><td data-k="修改後">「個股分析」有連結，直接開啟 Yahoo 的報價頁。</td></tr>
+<tr><th>處置股</th><td data-k="修改前">沒有標示，要自己查。</td><td data-k="修改後">清單上有標籤，「個股分析」說明處置期間與多久撮合一次。</td></tr>
+<tr><th>權值占比圖</th><td data-k="修改前">顏色很淡，沒有圖例，台股有上百個沒有字的小方塊，右下角是一大塊灰色。</td><td data-k="修改後">依族群分區並標上名稱，深色底配七級紅綠色與圖例，太小的個股合併成「另外幾檔」。</td></tr>
+<tr><th>從圖上找個股</th><td data-k="修改前">只能點單一個股看線圖。</td><td data-k="修改後">點族群名稱或「另外幾檔」，直接到「波段選股」並篩選好這一類，依權值由大到小排。</td></tr>
+<tr><th>依權值排序</th><td data-k="修改前">台股的上市與上櫃混在一起排，但兩者占的不是同一個市場。</td><td data-k="修改後">上市股先排，上櫃股接在後面。</td></tr>
+</tbody>
+</table>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態與候選名單的算法和 1.6.0 相同。現價與處置狀態都不影響分數。</li>
+<li>每天更新三次的時間不變。</li>
+<li>React 版沒有改變，還沒有自選股、現價、處置股警示與新的權值占比圖。</li>
+</ul>
+
+<h2>要注意</h2>
+<ul>
+<li><b>自選股只存在你的瀏覽器。</b>不會上傳，換裝置不會同步，清除瀏覽資料時會一起消失。</li>
+<li><b>頁面不會主動通知。</b>台股與美股用最新收盤比較，盤中碰到停損不會顯示。</li>
+<li><b>台股與美股沒有直接顯示盤中價</b>，因為把交易所的即時行情轉給別人看需要另外取得授權。</li>
+<li><b>看現價時，瀏覽器會直接連到 Binance</b>，對方會看到訪客的 IP 位址。</li>
+<li><b>處置股名單可能晚一天。</b>新的處置通常在傍晚以後公布，請看頁面上的名單日期。</li>
+<li>現價與處置股警示只有 Firebase 版有。</li>
+</ul>
+
+<h2>上線順序</h2>
+<ol>
+<li>把程式推送到 GitHub。</li>
+<li>手動執行一次 daily update，抓第一份處置股名單。</li>
+<li>發布網頁。</li>
+</ol>
+</main>
+</body>
+</html>

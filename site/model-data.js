@@ -30,12 +30,13 @@
     title: L('篩選後清單', 'Filtered list'), description: L('套用市場、族群、題材、集團、型態與搜尋後的個股，依所選欄位排序。', 'Stocks left after the market, sector, theme, group, setup and search filters, in the chosen order.'),
     inputs: ['mine'],
     fn: (mine) => {
-      const p = dash.params(), q = (p.q || '').trim().toLowerCase(), has = (s, x) => s.split('、').includes(x);
-      const rows = mine.filter((r) => (p.only === 'all' || r.candidate) && (!p.sector || r.sector === p.sector) && (!p.theme || has(r.themes, p.theme))
+      const p = dash.params(), q = (p.q || '').trim().toLowerCase(), has = (s, x) => s.split('、').includes(x), sectors = (p.sector || '').split('|'); // 族群可以一次選好幾個，用 | 隔開
+      const rows = mine.filter((r) => (p.only === 'all' || r.candidate) && (!p.sector || sectors.includes(r.sector || '')) && (!p.theme || has(r.themes, p.theme))
         && (!p.group || has(r.group, p.group)) && (!p.setup || r.setup === p.setup) && (!q || `${r.symbol} ${r.name} ${r.en} ${r.abbr}`.toLowerCase().includes(q)));
       const k = p.sort || 'score', s = p.dir === 'asc' ? 1 : -1;
       const none = (v) => v == null || v === '', cmp = (a, b) => none(a) - none(b) || (none(a) ? 0 : s * (typeof a === 'string' ? a.localeCompare(b, 'zh-Hant') : a - b)); // 沒有值的一律排最後
-      return rows.sort((a, b) => cmp(a[k], b[k]) || b.score - a.score || (b.rs60 ?? 0) - (a.rs60 ?? 0));
+      const otc = (r) => +(k === 'weight' && r.board === 'tpex'); // 上櫃股占的是上櫃市值，不能和上市股比大小，所以接在後面
+      return rows.sort((a, b) => none(a[k]) - none(b[k]) || otc(a) - otc(b) || cmp(a[k], b[k]) || b.score - a.score || (b.rs60 ?? 0) - (a.rs60 ?? 0));
     },
   });
   dash.calc('best', {

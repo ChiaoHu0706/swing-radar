@@ -1,6 +1,6 @@
 // View｜清單、表格、選單與法人評級。使用者的操作一律交給 App.controller。
 (() => {
-  const {T, L, firm} = App.i18n, {px, pct, share, held, day, DAY, MD, tint, name, int, el, td, fail, chip, draw} = App.view, C = App.controller;
+  const {T, L, firm} = App.i18n, {px, pct, share, held, day, DAY, MD, tint, name, int, el, td, fail, chip, draw, star, flag, liveCells, paintCells} = App.view, C = App.controller;
   const P = () => dash.params(), ok = (id) => { const s = dash.data(id); return s.status === 'ok' ? s.data : null; };
   const RATING = {strong_buy: ['強力買進', 'Strong buy'], buy: ['買進', 'Buy'], hold: ['持有', 'Hold'], underperform: ['減碼', 'Underperform'], sell: ['賣出', 'Sell'], strong_sell: ['強力賣出', 'Strong sell']};
   const rating = (k) => (RATING[k] ? L(...RATING[k]) : '—');
@@ -13,7 +13,7 @@
   const street = () => new Map((ok('consensus') || []).map((r) => [`${r.market}|${r.symbol}`, r]));
   // 可點的列：data-go 給樣式用，data-key 讓來源面板找得到這一列
   const row = (key, go, ...cells) => { const tr = el('tr', {onclick: go}, ...cells); tr.dataset.key = key; if (go) tr.dataset.go = ''; return tr; };
-  const nameCell = (r) => el('td', {className: 't'}, el('button', {type: 'button'}, name(r), el('span', {className: 'sw-code', textContent: r.symbol})));
+  const nameCell = (r) => el('td', {className: 't'}, star(r), el('button', {type: 'button'}, name(r), el('span', {className: 'sw-code', textContent: r.symbol})), ' ', flag(r));
 
   // 表格資料還沒好：載入失敗時寫一列說明，載入中先留空
   const blocked = (tb, id, cols) => {
@@ -32,8 +32,10 @@
     draw(id, (sel) => {
       const p = P(), rows = (ok('mine') || []).filter((r) => p.only === 'all' || r.candidate);
       const items = list(rows), now = p[param] || '';
-      if (now && !items.some(([v]) => v === now)) items.push([now, 0]);
-      sel.replaceChildren(new Option(L(...all), ''), ...items.map(([v, n]) => new Option(L(`${T(v)}（${n}）`, `${T(v)} (${n})`), v)));
+      // 從權值占比圖點「其他族群」進來時，一次選了好幾個族群
+      const many = now.includes('|') ? now.split('|') : null, text = (v) => (many && v === now ? L('其他族群', 'Other groups') : T(v));
+      if (now && !items.some(([v]) => v === now)) items.unshift([now, many ? rows.filter((r) => many.includes(r[param] || '')).length : 0]);
+      sel.replaceChildren(new Option(L(...all), ''), ...items.map(([v, n]) => new Option(L(`${text(v)}（${n}）`, `${text(v)} (${n})`), v)));
       sel.value = now;
       sel.onchange = () => C.filter({[param]: sel.value});
     });
@@ -85,7 +87,7 @@
     ol.replaceChildren(...s.data.slice(0, 12).map((r) => {
       const b = el('button', {type: 'button', onclick: () => C.stock(r.symbol)},
         el('b', {textContent: `${name(r)} ${r.symbol}`}), el('span', {className: 'r ' + tint(r.chg), textContent: pct(r.chg)}),
-        el('span', {className: 'w sw-small sw-muted'}, chip(r), ` ${T(r.sector)}`), el('span', {className: 'r sw-small sw-muted', textContent: L(`${r.score} 分`, `Score ${r.score}`)}));
+        el('span', {className: 'w sw-small sw-muted'}, flag(r), ' ', chip(r), ` ${T(r.sector)}`), el('span', {className: 'r sw-small sw-muted', textContent: L(`${r.score} 分`, `Score ${r.score}`)}));
       b.setAttribute('aria-pressed', String(r.symbol === cur));
       return el('li', {}, b);
     }));
@@ -179,10 +181,11 @@
     // 評級欄位的排序在這裡做，評級檔載入失敗時清單照常顯示
     if (RATED[p.sort]) { const k = RATED[p.sort], d = p.dir === 'asc' ? 1 : -1; rows = rows.sort((a, b) => (a.c?.[k] == null) - (b.c?.[k] == null) || d * ((a.c?.[k] ?? 0) - (b.c?.[k] ?? 0))); }
     tb.replaceChildren(...rows.map(({r, c}) => {
-      return row(r.symbol, () => C.stock(r.symbol), nameCell(r), td(r.score), el('td', {className: 't'}, chip(r)), td(px(r.close)), td(pct(r.chg, 2), tint(r.chg)), td(held(r)), td(T(r.sector), 't'),
+      return row(r.symbol, () => C.stock(r.symbol), nameCell(r), ...(coin ? liveCells(r) : []), td(r.score), el('td', {className: 't'}, chip(r)), td(px(r.close)), td(pct(r.chg, 2), tint(r.chg)), td(held(r)), td(T(r.sector), 't'),
         ...(tw ? [td(r.group ? App.i18n.list(r.group) : '—', 't')] : []), ...(coin ? [] : [td(c?.mean == null ? '—' : `${rating(c.key)} ${c.mean.toFixed(1)}`), upCell(c)]),
         td(pct(r.bias)), td(d3.format('.1f')(r.rsi)), td(r.volr == null ? '—' : r.volr.toFixed(2)), td(pct(r.ret20), tint(r.ret20)), td(pct(r.rs60), tint(r.rs60)), td(px(r.stop)), td(px(r.target)));
     }));
+    if (coin) paintCells();
   });
   draw('tested', (tb) => blocked(tb, 'tested', 8) || tb.replaceChildren(...ok('tested').map((r) => row(r.hold, null, td(L(`${r.hold} 日`, `${r.hold} days`), 't'), td(pct(r.avg)), td(pct(r.pool)), td(pct(r.edge).replace('%', '')), td(`±${r.err.toFixed(1)}`), td(r.win == null ? '—' : `${r.win.toFixed(0)}%`), td(r.better == null ? '—' : `${r.better.toFixed(0)}%`), td(int(r.n))))));
 
