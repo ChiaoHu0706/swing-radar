@@ -11,6 +11,7 @@
       </h1>
       <nav class="sw-nav" id="nav" data-aria="nav">
         <button type="button" data-tab="overview" aria-current="page"><span lang="zh-Hant">總覽</span><span lang="en">Overview</span></button>
+        <button type="button" data-tab="review"><span lang="zh-Hant">每日覆盤</span><span lang="en">Daily review</span></button>
         <button type="button" data-tab="screener"><span lang="zh-Hant">波段選股</span><span lang="en">Screener</span></button>
         <button type="button" data-tab="stock"><span lang="zh-Hant">個股分析</span><span lang="en">Stock</span></button>
         <button type="button" data-tab="sectors"><span lang="zh-Hant">族群與權值</span><span lang="en">Sectors &amp; weights</span></button>
@@ -87,6 +88,96 @@
             <span data-only="tw"><span lang="zh-Hant">台股只有同時在美國掛牌的公司查得到個別銀行的評級，這裡列出一年內的紀錄。目標價是美國存託憑證（ADR）的美元價。</span><span lang="en">Named bank ratings are public only for Taiwan companies also listed in the US; calls within the past year are listed. Targets are US dollar prices of the ADR.</span></span>
           </p>
           <ul class="sw-moves" data-draw="moves" data-source="moves"></ul>
+        </section>
+      </div>
+    </section>
+
+    <section class="sw-tab" id="review" hidden>
+      <div class="sw-title"><h2><span lang="zh-Hant">跨市場每日覆盤</span><span lang="en">Cross-market daily review</span></h2></div>
+      <p class="sw-small sw-muted"><span lang="zh-Hant">加密貨幣、美股、台股與總經的數字、籌碼、行事曆與消息都在這一頁，每天自動更新。</span><span lang="en">Figures, flows, calendar and headlines for crypto, US and Taiwan stocks and macro on one page, updated daily. </span><span data-draw="rvDates"></span></p>
+
+      <section class="sw-card" id="brief">
+        <h3><span lang="zh-Hant">帶著今天的資料去寫覆盤</span><span lang="en">Take today’s data into your write-up</span></h3>
+        <p class="sw-small sw-muted"><span lang="zh-Hant">把這一頁的數字填進你的 prompt，複製後貼到 Claude 或其他 AI。沒有可靠自動來源的兩項請自己填，留空時會請 AI 先查證。</span><span lang="en">Fills your prompt with the figures on this page, ready to paste into Claude or another AI. The prompt is in Chinese because the write-up is. Two items have no reliable automatic source: type them in, or leave them blank and the AI is told to look them up first.</span></p>
+        <div class="sw-form">
+          <div class="sw-field"><span class="sw-small sw-muted"><span lang="zh-Hant">時段</span><span lang="en">Edition</span></span>
+            <div class="sw-seg" role="group" data-aria="slot"><button type="button" data-slot="morning" aria-pressed="false"><span lang="zh-Hant">早報</span><span lang="en">Morning</span></button><button type="button" data-slot="close" aria-pressed="false"><span lang="zh-Hant">台股收盤後</span><span lang="en">After Taiwan closes</span></button><button type="button" data-slot="open" aria-pressed="false"><span lang="zh-Hant">美股開盤前</span><span lang="en">Before the US opens</span></button></div></div>
+          <div class="sw-field"><label for="rv-etf"><span lang="zh-Hant">比特幣現貨 ETF 淨流入／流出</span><span lang="en">Spot Bitcoin ETF net flow</span></label><input id="rv-etf" type="text" maxlength="80" autocomplete="off" data-hint="etf">
+            <span class="sw-small"><a href="https://farside.co.uk/btc/" target="_blank" rel="noopener noreferrer">Farside</a>　<a href="https://sosovalue.com/assets/etf/us-btc-spot" target="_blank" rel="noopener noreferrer">SoSoValue</a></span></div>
+          <div class="sw-field"><label for="rv-liq"><span lang="zh-Hant">全網爆倉量</span><span lang="en">Market-wide liquidations</span></label><input id="rv-liq" type="text" maxlength="80" autocomplete="off" data-hint="liq">
+            <span class="sw-small"><a href="https://www.coinglass.com/liquidations" target="_blank" rel="noopener noreferrer">CoinGlass</a></span></div>
+        </div>
+        <div class="sw-tools"><button type="button" class="sw-go" id="copy-prompt"><span lang="zh-Hant">複製完整 prompt</span><span lang="en">Copy the full prompt</span></button><a class="sw-link" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer"><span lang="zh-Hant">開啟 Claude</span><span lang="en">Open Claude</span></a><span class="sw-small" id="copy-state" role="status"></span></div>
+        <details class="sw-more"><summary><span lang="zh-Hant">先看內容</span><span lang="en">Preview</span> <span class="sw-muted" data-draw="promptSize"></span></summary><textarea class="sw-prompt" id="prompt-text" data-draw="prompt" data-aria="prompt" lang="zh-TW" readonly spellcheck="false"></textarea></details>
+      </section>
+
+      <section class="sw-sec" id="cross" data-embeddable>
+        <h2><span lang="zh-Hant">三大市場與總經</span><span lang="en">Three markets and macro</span></h2>
+        <p class="sw-small sw-muted"><span lang="zh-Hant">都是最近一個已收盤的交易日，各市場日期可能不同。均線與 20 日高低可當作支撐壓力的參考。</span><span lang="en">Each on its latest finished session, so dates can differ. Averages and the 20-day range serve as support and resistance references.</span></p>
+        <div class="sw-scroll" tabindex="0" role="region" data-aria="cross">
+          <table class="sw-list" data-source="cross" data-row-key="key">
+            <thead><tr><th class="t" data-field="name"><span lang="zh-Hant">指標</span><span lang="en">Gauge</span></th><th data-field="date"><span lang="zh-Hant">日期</span><span lang="en">Date</span></th><th data-field="close"><span lang="zh-Hant">收盤</span><span lang="en">Close</span></th><th data-field="chg"><span lang="zh-Hant">1 日</span><span lang="en">1 day</span></th><th data-field="chg5"><span lang="zh-Hant">5 日</span><span lang="en">5 days</span></th><th data-field="chg20"><span lang="zh-Hant">20 日</span><span lang="en">20 days</span></th><th class="t"><span lang="zh-Hant">月線與季線</span><span lang="en">Averages</span></th><th data-field="ma20"><span lang="zh-Hant">月線（20 日）</span><span lang="en">20-day</span></th><th data-field="ma60"><span lang="zh-Hant">季線（60 日）</span><span lang="en">60-day</span></th><th data-field="lo20"><span lang="zh-Hant">20 日低</span><span lang="en">20-day low</span></th><th data-field="hi20"><span lang="zh-Hant">20 日高</span><span lang="en">20-day high</span></th></tr></thead>
+            <tbody data-draw="cross"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="sw-two sw-sec sw-flow">
+        <section id="crypto-mood" data-embeddable>
+          <h2><span lang="zh-Hant">加密貨幣情緒與籌碼</span><span lang="en">Crypto mood and positioning</span></h2>
+          <p class="sw-small sw-muted"><span lang="zh-Hant">恐懼與貪婪指數 0 是極度恐懼，100 是極度貪婪。資金費率為正，代表做多的人付錢給做空的人。</span><span lang="en">On the fear and greed index 0 is extreme fear and 100 extreme greed. A positive funding rate means longs pay shorts.</span></p>
+          <dl class="sw-levels sw-wide" data-draw="mood2" data-source="mood"></dl>
+        </section>
+        <section id="tw-flows" data-embeddable>
+          <h2><span lang="zh-Hant">台股三大法人與期貨</span><span lang="en">Taiwan institutional flows</span></h2>
+          <p class="sw-small sw-muted"><span lang="zh-Hant">上市買賣超與成交值單位是億元，正數為買超。期貨是外資在臺股期貨的淨未平倉口數，負數為淨空單。</span><span lang="en">Net purchases of listed stocks and turnover in NT$100 million; positive means buying. Futures are foreign investors’ net open contracts in TAIEX futures; negative means net short.</span></p>
+          <div class="sw-scroll" tabindex="0" role="region" data-aria="flows">
+            <table class="sw-list" data-source="flows" data-row-key="date">
+              <thead><tr><th class="t" data-field="date"><span lang="zh-Hant">日期</span><span lang="en">Date</span></th><th data-field="foreign"><span lang="zh-Hant">外資</span><span lang="en">Foreign</span></th><th data-field="trust"><span lang="zh-Hant">投信</span><span lang="en">Trusts</span></th><th data-field="dealer"><span lang="zh-Hant">自營商</span><span lang="en">Dealers</span></th><th data-field="total"><span lang="zh-Hant">合計</span><span lang="en">Total</span></th><th data-field="futures"><span lang="zh-Hant">外資期貨（口）</span><span lang="en">Foreign futures</span></th><th data-field="turnover"><span lang="zh-Hant">成交值</span><span lang="en">Turnover</span></th></tr></thead>
+              <tbody data-draw="flows"></tbody>
+            </table>
+          </div>
+          <p class="sw-small sw-muted sw-read" data-draw="flowNote"></p>
+        </section>
+      </div>
+
+      <section class="sw-sec" id="link" data-embeddable>
+        <h2><span lang="zh-Hant">三個市場有沒有同步</span><span lang="en">Are the three markets moving together?</span></h2>
+        <p class="sw-small sw-muted"><span lang="zh-Hant">近 30 個交易日，同一天從 100 起算。移到圖上或點圖看每天的數值。</span><span lang="en">The past 30 sessions, all starting at 100. Point at or tap the chart for daily values.</span></p>
+        <div class="sw-two sw-chain">
+          <div><ul class="sw-votekey" data-draw="togetherKey"></ul><div class="sw-chart sw-short" data-draw="together" data-source="together"></div></div>
+          <div>
+            <h3><span lang="zh-Hant">相關係數</span><span lang="en">Correlation</span></h3>
+            <p class="sw-small sw-muted"><span lang="zh-Hant">用每日漲跌幅計算，1 是完全同向，−1 是完全反向。台股先收盤，所以對照的是美股與比特幣前一個交易日的漲跌。</span><span lang="en">Based on daily moves: 1 is fully together, −1 fully opposite. Taiwan closes first, so it is compared with the previous session of the US and Bitcoin.</span></p>
+            <dl class="sw-levels sw-wide" data-draw="corr" data-source="corr"></dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="sw-sec" id="leading" data-embeddable>
+        <h2><span lang="zh-Hant">強弱族群與權值股</span><span lang="en">Leading and lagging groups</span></h2>
+        <p class="sw-small sw-muted"><span lang="zh-Hant">美股與台股是族群內個股當日漲跌幅的中位數，加密貨幣是各類別 24 小時的市值變動。點權值股看線圖。</span><span lang="en">For US and Taiwan stocks, the median one-day change in each sector; for crypto, the 24-hour change in market cap of each category. Select a heavyweight for its chart.</span></p>
+        <div class="sw-three" data-draw="leaders" data-source="leaders"></div>
+      </section>
+
+      <div class="sw-two sw-sec">
+        <section id="calendar" data-embeddable>
+          <h2><span lang="zh-Hant">行事曆</span><span lang="en">Calendar</span></h2>
+          <p class="sw-small sw-muted"><span lang="zh-Hant">台北時間。經濟數據只涵蓋本週；交割日依固定規則推算，遇假日會提前或順延。</span><span lang="en">Taipei time. Economic releases cover this week only. Expiry dates follow the usual rule and shift around holidays.</span></p>
+          <div class="sw-scroll sw-tall" tabindex="0" role="region" data-aria="calendar">
+            <table class="sw-list" data-source="calendar" data-row-key="key">
+              <thead><tr><th class="t" data-field="at"><span lang="zh-Hant">時間</span><span lang="en">Time</span></th><th class="t" data-field="zh"><span lang="zh-Hant">事件</span><span lang="en">Event</span></th><th data-field="forecast"><span lang="zh-Hant">預期</span><span lang="en">Forecast</span></th><th data-field="previous"><span lang="zh-Hant">前值</span><span lang="en">Previous</span></th></tr></thead>
+              <tbody data-draw="calendar"></tbody>
+            </table>
+          </div>
+        </section>
+        <section id="headlines" data-embeddable>
+          <h2><span lang="zh-Hant">消息</span><span lang="en">Headlines</span></h2>
+          <p class="sw-small sw-muted"><span lang="zh-Hant">依關鍵字自動挑選，只列標題，內文請點到原網站看。</span><span lang="en">Picked by keyword, mostly in Chinese. Only titles are listed; read the story on the publisher’s site.</span></p>
+          <h3><span lang="zh-Hant">宏觀與央行</span><span lang="en">Macro and central banks</span></h3>
+          <ul class="sw-news" data-draw="news-macro" data-source="news"></ul>
+          <h3><span lang="zh-Hant">產業與監管</span><span lang="en">Industry and regulation</span></h3>
+          <ul class="sw-news" data-draw="news-trade" data-source="news"></ul>
         </section>
       </div>
     </section>
@@ -300,7 +391,8 @@
             <li><span lang="zh-Hant">法人評級來自 Yahoo Finance 的彙整。每家機構只列一年內最新一筆，機構自己的報告可能更新；股票分割前的目標價已依比例換算。平均評級由評級人數加權算出：強力買進 1、買進 2、持有 3、減碼 4、賣出 5。</span><span lang="en">Ratings are compiled by Yahoo Finance. Each firm shows its newest call within a year; the firm’s own report may be more recent, and targets issued before a stock split are converted. The average is weighted by the number of ratings: strong buy 1, buy 2, hold 3, underperform 4, sell 5.</span></li>
             <li><span lang="zh-Hant">相對強弱的基準：台股用加權指數（上櫃股也是），美股不論選哪個指數都用 S&amp;P 500，加密貨幣用比特幣，所以比特幣本身拿不到這 20 分。</span><span lang="en">Relative strength is measured against the TAIEX (OTC stocks too), the S&amp;P 500 (whichever US index is selected) and Bitcoin, so Bitcoin itself cannot earn those 20 points.</span></li>
             <li><span data-only="tw"><span lang="zh-Hant">台股股票池：上市成交值前 100、上市市值前 50、上櫃成交值前 25，加上當日成交值 1 億元以上的集團股。</span><span lang="en">Taiwan pool: the top 100 listed stocks by turnover, the top 50 by market cap, the top 25 OTC stocks by turnover, and group companies trading over NT$100 million that day. </span></span><span data-only="us" hidden><span lang="zh-Hant">美股股票池：S&amp;P 500 權值前 110 檔，道瓊工業、那斯達克 100、費城半導體的全部成分股，加上成交最熱的大型股最多 30 檔。</span><span lang="en">US pool: the 110 largest S&amp;P 500 weights, every member of the Dow, the Nasdaq-100 and the PHLX Semiconductor index, and up to 30 of the most active large stocks. </span></span><span data-only="crypto" hidden><span lang="zh-Hant">幣種池：市值最大、在 Binance 成交夠熱絡的 40 種以內，排除穩定幣與包裝代幣。</span><span lang="en">Crypto pool: up to 40 of the largest coins with active trading on Binance, without stablecoins and wrapped tokens. </span></span><span lang="zh-Hant">日線不到 71 天的新上市標的無法評分，不會出現在清單裡。</span><span lang="en">New listings with fewer than 71 daily bars cannot be scored and are left out.</span></li>
-            <li><span lang="zh-Hant">沒有納入財報、籌碼（法人買賣超、融資券）、處置股與新聞，進場前請自行確認。</span><span lang="en">Earnings, institutional flows, margin balances, trading restrictions and news are not included. Check them before you trade.</span></li>
+            <li><span lang="zh-Hant">分數只看技術面。每日覆盤頁列出整體市場的法人買賣超、行事曆與消息，但沒有計入分數；個股的籌碼、融資券、處置與財報，進場前請自行確認。</span><span lang="en">The score is technical only. The Daily review page lists market-wide institutional flows, the calendar and headlines, but none of them count towards the score. Check each stock’s own flows, margin balances, trading restrictions and results before you trade.</span></li>
+            <li><span lang="zh-Hant">每日覆盤的資料：美債殖利率、美元指數、VIX、匯率來自 Yahoo Finance；法人買賣超、期貨與櫃買指數來自證交所、櫃買中心、期貨交易所；加密貨幣來自 CoinGecko 與 Alternative.me；行事曆來自 Forex Factory、聯準會與 Yahoo Finance；標題來自鉅亨網與聯準會。某個來源當天沒有回應時沿用最近 7 天內的資料，請看各項日期。</span><span lang="en">Daily review data: Yahoo Finance for yields, the dollar index, VIX and exchange rates; TWSE, TPEx and TAIFEX for flows, futures and the OTC index; CoinGecko and Alternative.me for crypto; Forex Factory, the Federal Reserve and Yahoo Finance for the calendar; Anue and the Federal Reserve for headlines. When a source does not answer, figures from the past 7 days are kept, so check the dates.</span></li>
             <li><span lang="zh-Hant">台股的電子細產業、題材與集團採用 Yahoo 奇摩股市的分類，美股題材是 Yahoo Finance 的產業別，加密貨幣用 CoinGecko 類別。部分名單可能較舊。</span><span lang="en">Taiwan’s electronics sub-industries, themes and groups follow Yahoo Taiwan, US themes are Yahoo Finance industries, and crypto uses CoinGecko categories. Some lists may be dated.</span></li>
           </ul>
           <h3 style="margin-top:20px"><span lang="zh-Hant">顯示設定</span><span lang="en">Display</span></h3>
@@ -311,14 +403,16 @@
   </main>
 
   <footer class="sw-wrap sw-foot">
-    <p><span lang="zh-Hant">本站是依規則整理的行情與評級資料，供個人參考，不構成投資建議。</span><span lang="en">This site arranges market data and ratings by fixed rules for personal reference. It is not investment advice.</span> v1.4.0</p>
+    <p><span lang="zh-Hant">本站是依規則整理的行情與評級資料，供個人參考，不構成投資建議。</span><span lang="en">This site arranges market data and ratings by fixed rules for personal reference. It is not investment advice.</span> v1.5.0</p>
   </footer>
 </div>
 
 <script src="i18n.js"></script>
 <script src="model-engine.js"></script>
 <script src="model-data.js"></script>
+<script src="model-review.js"></script>
 <script src="view-base.js"></script>
 <script src="view-lists.js"></script>
 <script src="view-charts.js"></script>
+<script src="view-review.js"></script>
 <script src="controller.js"></script>

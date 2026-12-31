@@ -97,7 +97,7 @@ def run():
     path.unlink(missing_ok=True)
     try:
         install()
-        r = pwsh('market-update.ps1', '-OutDir', str(DATA))
+        r = pwsh('market-update.ps1', '-OutDir', str(DATA), '-Only', ','.join(MARKETS))
         if r.returncode:
             print('exit code', r.returncode, (r.stderr or r.stdout)[-800:])
     except subprocess.TimeoutExpired:

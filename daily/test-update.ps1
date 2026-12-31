@@ -102,5 +102,52 @@ $new = @{}; if ($r.ok) { foreach ($q in ([IO.File]::ReadAllText((Join-Path $work
 Test-That 'ratings without an answer keep the last good row' ($r.ok -and $new['us NVDA'].calls.Count -eq $old['us NVDA'].calls.Count -and $new['us NVDA'].key -eq $old['us NVDA'].key -and $new['tw 2330'].calls.Count -eq $old['tw 2330'].calls.Count -and $old['tw 2330'].calls.Count -gt 0 -and -not $new.ContainsKey('us MSFT') -and $new['us AMZN'].key -eq 'hold') "$($r.warnings -join ' | ')"
 $msg = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -Command "try { & '$(Join-Path $PSScriptRoot 'market-update.ps1')' -OutDir '$work' -Only 'us, stocks' -LoadOnly } catch { `$_.Exception.Message }"
 Test-That 'an unknown market name is an error' ($msg -match "not 'stocks'") $msg
+# Cross-market figures (macro.ps1). Get-Text and Invoke-WebRequest are replaced, so the reading of the answers is the real one.
+$real = @{ text = ${function:Get-Text}; now = $now; stamp = $stamp }; $answers = @{}
+function Get-Text([string]$Url, [int]$WaitMs = 1000) { foreach ($k in $answers.Keys) { if ($Url -like "*$k*") { return $answers[$k] } }; throw "no answer for $Url" }
+function Start-Sleep {}
+$now = [DateTimeOffset]::new(2026, 12, 31, 18, 0, 0, [TimeSpan]::Zero); $stamp = '2026-12-31T18:00:00Z'; $old = [ordered]@{}
+function Get-Why([scriptblock]$Do) { try { [void](& $Do); '' } catch { $_.Exception.Message } }
+
+$day0 = [DateTimeOffset]::new(2026, 10, 1, 14, 30, 0, [TimeSpan]::Zero).ToUnixTimeSeconds(); $ts = 0..91 | ForEach-Object { $day0 + 86400 * $_ }; $cl = 0..91 | ForEach-Object { 5 + $_ / 1000 }
+$chart = (@{ chart = @{ result = @(@{ meta = @{ gmtoffset = -18000; currentTradingPeriod = @{ regular = @{ start = $ts[91]; end = $ts[91] + 23400 } } }; timestamp = $ts; indicators = @{ quote = @(@{ high = $cl; low = $cl; close = $cl }) } }) } } | ConvertTo-Json -Depth 9) | ConvertFrom-Json
+$y = ConvertFrom-YahooSeries $chart $now; $z = ConvertFrom-YahooSeries $chart $now.AddHours(6)
+Test-That 'a session still open is left out of the yields' ($y.d[-1] -eq 20261230 -and $y.c[-1] -eq 5.09 -and $z.d[-1] -eq 20261231 -and $z.c[-1] -eq 5.091) "$($y.d[-1]) $($y.c[-1]) $($z.d[-1])"
+$j = Join-Days ([pscustomobject]@{ d = @(20261229, 20261230); a = @(1, 2) }) @('a') @{ '20261231' = @{ a = 4 }; '20261230' = @{ a = 3 } } 2; $one = Join-Days $null @('a') @{ '20261231' = @{ a = 4 } } 9
+Test-That 'days are merged, corrected and cut to length' (($j.d -join ',') -eq '20261230,20261231' -and ($j.a -join ',') -eq '3,4' -and (ConvertTo-RowJson $one) -eq '{"d":[20261231],"a":[4]}') (ConvertTo-RowJson $one)
+
+$answers = @{ '/derivatives' = '[{"market":"Binance (Futures)","symbol":"BTCUSDT","contract_type":"perpetual","funding_rate":0.01,"open_interest":300},{"market":"OKX (Futures)","symbol":"BTC-USDT-SWAP","contract_type":"perpetual","funding_rate":-0.02,"open_interest":100},{"market":"Other","symbol":"BTCUSDT","contract_type":"perpetual","funding_rate":9,"open_interest":900}]' }
+$r = @(Get-MacroFunding); Test-That 'funding rates are weighted by open interest' ($r.Count -eq 1 -and $r[0].rate -eq 0.0025 -and $r[0].oi -eq 400 -and $r[0].n -eq 2) (ConvertTo-RowJson $r)
+$answers = @{ 'ff_calendar' = '[{"title":"Unemployment Claims","country":"USD","date":"2026-12-31T08:30:00-05:00","impact":"Low","forecast":"188K","previous":"181K"},{"title":"HPI m/m","country":"USD","date":"2026-12-29T09:00:00-05:00","impact":"Low","forecast":"","previous":""},{"title":"BOJ Policy Rate","country":"JPY","date":"2026-12-29T22:00:00-05:00","impact":"High","forecast":"","previous":""},{"title":"Retail Sales y/y","country":"JPY","date":"2026-12-27T18:50:00-05:00","impact":"Low","forecast":"","previous":""},{"title":"CPI y/y","country":"GBP","date":"2026-12-29T02:00:00-05:00","impact":"High","forecast":"","previous":""}]' }
+$r = @(Get-MacroCalendar); Test-That 'the calendar keeps key US releases and has times in UTC' ((@($r | ForEach-Object { $_.title }) -join ',') -eq 'Unemployment Claims,BOJ Policy Rate' -and $r[0].at -eq '2026-12-31T13:30:00Z') (ConvertTo-RowJson $r)
+$answers = @{ 'fomccalendars' = '<h4>2027 FOMC Meetings</h4><b>January</b> <i>26-27</i> <b>March</b> 16-17* <h4>2026 FOMC Meetings</h4> December 8-9*' }
+$r = Get-MacroFomc; Test-That 'the next rate decision is the second day at two in the afternoon' ($r.at -eq '2027-01-27T19:00:00Z') $r.at
+
+$flow = { param($total) '{"stat":"OK","date":"20261231","data":[["自營商(自行買賣)","1","1","100,000,000"],["自營商(避險)","1","1","-300,000,000"],["投信","1","1","500,000,000"],["外資及陸資(不含外資自營商)","1","1","-2,000,000,000"],["外資自營商","1","1","0"],["合計","1","1","' + $total + '"]]}' }
+$script:sessions = @(20261231); $answers = @{ BFI82U = & $flow '-1,700,000,000' }; $r = Get-MacroFlows
+Test-That 'both kinds of dealers count together' ($r.dealer[0] -eq -2 -and $r.trust[0] -eq 5 -and $r.foreign[0] -eq -20 -and $r.total[0] -eq -17) (ConvertTo-RowJson $r)
+$answers = @{ BFI82U = & $flow '-9,700,000,000' }; $why = Get-Why { Get-MacroFlows }; Test-That 'flows that do not add up are refused' ($why -match 'do not add up') $why
+
+# The futures table in Big5; the first request ends on a day that is not out yet and is refused with a page of HTML
+$latin = [Text.Encoding]::GetEncoding(28591); $asked = New-Object Collections.ArrayList
+function Invoke-WebRequest { param($Uri, $Method, $Body, $ContentType, $UserAgent, [switch]$UseBasicParsing, $TimeoutSec)
+  [void]$asked.Add($Body); $names = @{ dealer = 'A6DBC0E7B0D3'; trust = 'A7EBAB48'; foreign = 'A57EB8EAA4CEB3B0B8EA' }; $net = @{ dealer = '-3574'; trust = '100317'; foreign = '-102910' }
+  $t = if ($asked.Count -eq 1) { '<html>' } else { "a,b,c`r`n" + (@(foreach ($k in 'dealer', 'trust', 'foreign') { $b = $names[$k]; $n = -join (0..($b.Length / 2 - 1) | ForEach-Object { [char][Convert]::ToInt32($b.Substring(2 * $_, 2), 16) }); "2026/12/30,x,$n,1,1,1,1,1,1,1,1,1,1,$($net[$k]),1" }) -join "`r`n") }
+  [pscustomobject]@{ RawContentStream = New-Object IO.MemoryStream (, $latin.GetBytes($t)) } }
+$script:sessions = @(20261230, 20261231); $r = Get-MacroFutures
+Test-That 'futures positions are read, one day earlier when today is not out' ($r.foreign[0] -eq -102910 -and $r.trust[0] -eq 100317 -and $r.dealer[0] -eq -3574 -and $asked[1] -match 'queryEndDate=2026/12/30') (ConvertTo-RowJson $r)
+Remove-Item function:Invoke-WebRequest
+
+# A source that fails keeps its rows for a week; too many failures refuse the file
+$names = 'Yahoo', 'Turnover', 'Flows', 'Futures', 'Otc', 'OtcFlows', 'Coins', 'Cap', 'Fear', 'Funding', 'Sectors', 'Calendar', 'Fomc', 'Earnings', 'News'
+foreach ($n in $names) { Set-Item "function:Get-Macro$n" ([scriptblock]::Create("New-Row 'r-$n' 'x' ([ordered]@{ v = 1 })")) }
+$file = Join-Path (Join-Path $work 'last-good') 'macro.json'; $write = { param($got) [IO.File]::WriteAllText($file, '{"rows":[{"symbol":"kept","kind":"x","part":"fear","got":' + $got + ',"d":[20261225],"c":[19]}]}'); $script:lastGood = @{}; Remove-Item (Join-Path $work 'macro.json') -Force -ErrorAction Ignore }
+${function:Get-MacroFear} = { throw 'down' }
+& $write 20261226; $r = Update-Macro; $t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); Test-That 'a source that fails keeps its last rows' ($r.ok -and $r.rows -eq 15 -and $t -match '"symbol":"kept".*"got":20261226,"d":\[20261225\],"c":\[19\]' -and $r.warnings.Count -eq 1) "$($r.warnings)"
+& $write 20261220; $r = Update-Macro; Test-That 'but not for longer than a week' ($r.ok -and $r.rows -eq 14) "$($r.rows) $($r.warnings)"
+foreach ($n in $names[0..4]) { Set-Item "function:Get-Macro$n" { throw 'down' } }
+& $write 20261226; $why = Get-Why { Update-Macro }; Test-That 'six failing sources refuse the file' ($why -match 'only 9 of 15' -and -not (Test-Path (Join-Path $work 'macro.json'))) $why
+${function:Get-Text} = $real.text; $now = $real.now; $stamp = $real.stamp
+
 Remove-Item $work -Recurse -Force
 "$bad failed"; exit $bad

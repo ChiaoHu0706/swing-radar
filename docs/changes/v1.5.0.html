@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 1.5.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+a{color:var(--key)}
+.mute{color:var(--mute);font-size:15px}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 1.5.0</h1>
+<p>2027 年 1 月 1 日。新增「每日覆盤」分頁，寫跨市場覆盤需要的資料都在這一頁。</p>
+</div></header>
+<main>
+<h2>新增：每日覆盤</h2>
+<p>寫覆盤要用的數字、籌碼、行事曆與消息，每天自動整理在同一頁：</p>
+<ul>
+<li><b>三大市場與總經一覽</b>：比特幣、以太幣、美股四大指數、加權與櫃買指數、10 年期美債殖利率、美元指數、VIX、美元兌新台幣，附漲跌、均線與近 20 日高低。</li>
+<li><b>加密貨幣情緒</b>：恐懼與貪婪指數、總市值、比特幣市占率、資金費率、未平倉量。</li>
+<li><b>台股籌碼</b>：近 5 日外資、投信、自營商買賣超，外資期貨淨部位與成交值。</li>
+<li><b>三個市場有沒有同步</b>：近 30 個交易日的走勢對照圖與相關係數。</li>
+<li><b>強弱族群與權值股</b>：哪些族群領漲、哪些落後。</li>
+<li><b>行事曆與消息</b>：經濟數據、FOMC、財報、期權交割日，以及重要新聞的標題與連結。</li>
+</ul>
+<h2>新增：一鍵複製 prompt</h2>
+<p>按「複製完整 prompt」，當天的資料就會填進覆盤 prompt，貼到 Claude 或其他 AI 即可。可以選早報、台股收盤後或美股開盤前。每個數字都有日期，抓不到的會寫「缺」，請 AI 先查證，不會要它猜。</p>
+<h2>修改</h2>
+<ul>
+<li>「回測與說明」補上新資料的來源與限制。法人買賣超與消息只供參考，沒有計入波段分數。</li>
+<li>使用說明更正了每日更新的實際執行時間，並補上發布網頁的方法。</li>
+</ul>
+<h2>要注意</h2>
+<ul>
+<li><b>兩項要自己填</b>：比特幣現貨 ETF 淨流量和全網爆倉量沒有可靠的免費自動來源，欄位下方有查詢連結。</li>
+<li>網站只整理資料與產生 prompt，不會自己寫文章，也不提供投資建議。</li>
+<li>美股資料可能落後一個交易日，因為每日更新常在美股收盤前執行。寫之前請看頁面上的日期。</li>
+<li>經濟數據行事曆只涵蓋本週；比特幣市占率的變化從這一版開始逐日累積。</li>
+<li class="mute">這個分頁只在 Firebase 版，Claude 版維持原樣。</li>
+</ul>
+</main>
+</body>
+</html>

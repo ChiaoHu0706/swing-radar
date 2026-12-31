@@ -10,6 +10,7 @@ import base64, datetime, gzip, hashlib, json, os, pathlib, subprocess, sys, tarf
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'daily'))
 import cloud
 
+MARKETS = cloud.MARKETS + ('macro',)  # macro（總經、籌碼、行事曆）只有 Firebase 版有
 PART = 900000
 MAX_COMMIT = 9500000  # Firestore takes at most 10 MiB in one request
 
@@ -148,15 +149,15 @@ def main(pause=540):
             json.loads(before[k])
             p.write_text(before[k], encoding='utf-8', newline='')
     present = {d.get('market') for d in docs.values()}
-    first = [m for m in cloud.MARKETS if not join(docs, m)]
-    for m in cloud.MARKETS:
+    first = [m for m in MARKETS if not join(docs, m)]
+    for m in MARKETS:
         body = join(docs, m)
         if body:
             (cloud.DATA / (m + '.json')).write_bytes(body)
         elif m in present:
             print(m + ': the stored copy is damaged')
 
-    good, bad, age = fetch(list(cloud.MARKETS), first)
+    good, bad, age = fetch(list(MARKETS), first)
     if bad and pause:
         print('second try in %d s for %s' % (pause, ', '.join('%s (%s)' % x for x in bad.items())), flush=True)
         time.sleep(pause)
@@ -168,7 +169,7 @@ def main(pause=540):
         good.update(more)
 
     put, drop = {}, []
-    for m in cloud.MARKETS:
+    for m in MARKETS:
         if m not in good:
             print('%s: NOT updated, the page keeps what it has. Reason: %s' % (m, bad[m]))
             continue
@@ -196,7 +197,7 @@ def main(pause=540):
 
 def check():
     cloud.DATA.mkdir(exist_ok=True)
-    good, bad, _ = fetch(list(cloud.MARKETS), list(cloud.MARKETS))
+    good, bad, _ = fetch(list(MARKETS), list(MARKETS))
     for m, (s, body) in good.items():
         print('%s: ok, data to %s, %s rows, %d KB' % (m, s['asOf'], s['rows'], len(body) // 1000))
         for w in s.get('warnings') or []:

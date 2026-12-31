@@ -4,7 +4,7 @@ let backend;
 
 const $ = (id) => document.getElementById(id), all = (s) => document.querySelectorAll(s);
 const root = $('dash-root');
-const MARKETS = ['tw', 'us', 'crypto', 'ratings'], STALE = 3 * 60 * 60 * 1000;
+const MARKETS = ['tw', 'us', 'crypto', 'ratings', 'macro'], STALE = 3 * 60 * 60 * 1000;
 let loadedAt = 0, turn = 0, started = false;
 
 const show = (state) => {

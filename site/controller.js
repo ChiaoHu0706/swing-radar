@@ -1,7 +1,7 @@
 // Controller｜分頁、市場、篩選、語言與列印。收使用者的操作、改狀態（dash.setParams），畫面由 View 自己重畫。
 (() => {
   const {each, redraw} = App.view, C = App.controller, P = () => dash.params();
-  const TABS = ['overview', 'screener', 'stock', 'sectors', 'method'];
+  const TABS = ['overview', 'review', 'screener', 'stock', 'sectors', 'method'];
   const CLEAR = {sector: '', theme: '', group: '', setup: '', q: ''};
   const roots = () => document.querySelectorAll('.sw');
   const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
@@ -40,6 +40,8 @@
   C.market = (market) => { wipe(); dash.setParams({...CLEAR, pick: '', market, sort: 'score', dir: 'desc', dim: market !== 'tw' && P().dim === 'group' ? 'sector' : P().dim}); };
   C.index = (index) => { wipe(); dash.setParams({...CLEAR, index}); };
   C.stock = (symbol) => { dash.setParams({pick: symbol}); C.go('stock'); };
+  // 從每日覆盤跳到另一個市場的個股：市場、指數與篩選一起換掉，才找得到那一檔
+  C.jump = (market, symbol) => { wipe(); dash.setParams({...CLEAR, market, index: 'all', pick: symbol, sort: 'score', dir: 'desc', dim: market !== 'tw' && P().dim === 'group' ? 'sector' : P().dim}); C.go('stock'); };
   C.filter = (change) => dash.setParams(change);
   C.group = (key, value) => { wipe(); dash.setParams({...CLEAR, only: 'all', [key]: value}); C.go('screener'); };
   C.clear = () => { wipe(); dash.setParams({...CLEAR}); };
@@ -61,6 +63,23 @@
     b.setAttribute('aria-pressed', String(on)); dash.draw('chart');
   }));
 
+  // ---------- 每日覆盤的 prompt ----------
+  // 自己填的兩項是當天的數字，只留在這個瀏覽器，隔天就清掉
+  const form = App.view.review, today = () => new Date(Date.now() + 288e5).toISOString().slice(0, 10);
+  const kept = (() => { try { const k = JSON.parse(store('sw-review')); return k && k.day === today() ? k : {}; } catch { return {}; } })();
+  Object.assign(form, {slot: App.model.review.slotNow(), etf: String(kept.etf || ''), liq: String(kept.liq || '')});
+  const rewrite = () => { dash.draw('prompt'); dash.draw('promptSize'); each('#copy-state', (n) => { n.textContent = ''; }); };
+  const slots = () => each('[data-slot]', (b) => b.setAttribute('aria-pressed', String(b.dataset.slot === form.slot)));
+  onClick('slot', (v) => { form.slot = v; slots(); rewrite(); }); slots();
+  for (const k of ['etf', 'liq']) each(`#rv-${k}`, (i) => { i.value = form[k]; i.addEventListener('input', () => { form[k] = i.value.trim(); store('sw-review', JSON.stringify({day: today(), etf: form.etf, liq: form.liq})); rewrite(); }); });
+  each('#copy-prompt', (b) => b.addEventListener('click', async () => {
+    const text = App.view.composePrompt(form), root = b.closest('.sw'), area = root.querySelector('#prompt-text'), say = (zh, en) => { root.querySelector('#copy-state').textContent = App.i18n.L(zh, en); };
+    if (!text) return say('資料還沒載入，無法複製。', 'The data has not loaded, so there is nothing to copy.');
+    try { await navigator.clipboard.writeText(text); say('已複製，可以貼到 AI 了。', 'Copied. Paste it into your AI.'); }
+    // 瀏覽器不讓網頁寫入剪貼簿時，展開內容並全選，讓使用者自己按複製
+    catch { area.closest('details').open = true; area.value = text; area.focus(); area.select(); area.scrollTop = 0; say('瀏覽器不允許自動複製，已選取全文，請按 Ctrl+C（Mac 是 ⌘C）。', 'The browser blocked copying. The text is selected: press Ctrl+C, or ⌘C on a Mac.'); }
+  }));
+
   // ---------- 控制項狀態 ----------
   roots().forEach((root) => { [5, 10, 20, 60, 120, 240].forEach((n, i) => root.style.setProperty(`--ma${n}`, dash.colors[i])); });
   dash.onData(() => {
@@ -74,12 +93,15 @@
   });
 
   // ---------- 語言 ----------
-  const LABELS = {market: ['市場', 'Market'], index: ['美股指數', 'US index'], nav: ['主選單', 'Main menu'], lang: ['語言', 'Language'], range: ['期間', 'Period'], sub: ['副圖指標', 'Lower chart'], ma: ['均線', 'Moving averages'], dim: ['分類方式', 'Group by'], pool: ['範圍', 'Scope'], firms: ['評級機構', 'Firms'], strength: ['類股強弱', 'Group strength'], list: ['選股清單', 'Stock list'], sector: ['族群', 'Sector'], theme: ['題材', 'Theme'], group: ['集團', 'Corporate group'], setup: ['型態', 'Setup'], stock: ['選擇個股', 'Choose a stock'], calls: ['各機構評級', 'Ratings by firm']};
+  const LABELS = {market: ['市場', 'Market'], index: ['美股指數', 'US index'], nav: ['主選單', 'Main menu'], lang: ['語言', 'Language'], range: ['期間', 'Period'], sub: ['副圖指標', 'Lower chart'], ma: ['均線', 'Moving averages'], dim: ['分類方式', 'Group by'], pool: ['範圍', 'Scope'], firms: ['評級機構', 'Firms'], strength: ['類股強弱', 'Group strength'], list: ['選股清單', 'Stock list'], sector: ['族群', 'Sector'], theme: ['題材', 'Theme'], group: ['集團', 'Corporate group'], setup: ['型態', 'Setup'], stock: ['選擇個股', 'Choose a stock'], calls: ['各機構評級', 'Ratings by firm'], slot: ['時段', 'Edition'], cross: ['三大市場與總經', 'Three markets and macro'], flows: ['台股三大法人與期貨', 'Taiwan institutional flows'], calendar: ['行事曆', 'Calendar'], prompt: ['完整 prompt', 'Full prompt']};
+  const HINTS = {etf: ['例如 12/30 淨流入 1.2 億美元', 'e.g. 12/30 net inflow $120M'], liq: ['例如 24 小時 2.5 億美元，多單占七成', 'e.g. $250M in 24h, 70% longs']};
   const speak = () => {
     const en = App.i18n.lang === 'en';
     roots().forEach((r) => r.classList.toggle('en', en));
     each('[data-lang]', (b) => b.setAttribute('aria-pressed', String(b.dataset.lang === App.i18n.lang)));
     each('[data-aria]', (n) => { const t = LABELS[n.dataset.aria]; if (t) n.setAttribute('aria-label', t[en ? 1 : 0]); });
+    each('[data-hint]', (n) => { n.placeholder = HINTS[n.dataset.hint][en ? 1 : 0]; });
+    each('#copy-state', (n) => { n.textContent = ''; });
   };
   onClick('lang', (v) => { App.i18n.set(v); speak(); redraw(); });
   addEventListener('languagechange', () => { App.i18n.follow(); speak(); redraw(); });

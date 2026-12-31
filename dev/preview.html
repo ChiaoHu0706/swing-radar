@@ -15,9 +15,9 @@ body{margin:0;background:var(--color-bg)}.dash-select{border:1px solid var(--col
   await new Promise((ok) => { css.onload = css.onerror = ok; document.head.append(css); });
   window.dash = createDash(root, await (await fetch(site + 'params.json')).json());
   window.errors = dash.errors; dash.setLink = (tab) => { window.linked = tab; };
-  for (const m of ['tw', 'us', 'crypto', 'ratings']) {
+  for (const m of ['tw', 'us', 'crypto', 'ratings', 'macro']) {
     const r = await fetch(`/${folder}/${m}.json`);
-    dash.feed(m, r.ok && q.get('broken') !== m ? (await r.json()).rows : null);
+    dash.feed(m, r.ok && q.get('broken') !== m ? (await r.json()).rows : m === 'macro' ? [] : null);
   }
   await mountPage(root, await (await fetch(site + 'index.html')).text(), site);
   dash.start(); window.ready = true;

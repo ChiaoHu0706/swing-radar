@@ -1,6 +1,6 @@
 # 波段雷達 Swing Radar
 
-目前版本：1.4.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
+目前版本：1.5.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
 
 ## 用途
 
@@ -11,6 +11,7 @@
 - 美股可依道瓊工業、S&P 500、那斯達克、費城半導體四大指數分開看
 - 指數權值占比，以及族群、題材、集團股分類
 - 銀行與券商的評級、目標價
+- 每日覆盤：總經、籌碼、行事曆與消息集中在一頁，一鍵產生填好資料的 AI prompt
 - 中文與英文介面
 - 每天自動更新
 
@@ -18,7 +19,7 @@
 
 ## 使用方法
 
-同一個頁面有兩種架設方式，內容與操作相同，各自每天更新：
+同一個頁面有兩種架設方式，各自每天更新。「每日覆盤」分頁只在 Firebase 版，其他內容與操作相同：
 
 | 架在哪裡 | 網址 | 誰看得到 |
 | --- | --- | --- |
@@ -28,6 +29,7 @@
 | 分頁 | 內容 |
 | --- | --- |
 | 總覽 | 大盤狀態、分數最高的候選、最強與最弱類股、銀行最新評級 |
+| 每日覆盤 | 三大市場與總經一覽、加密貨幣情緒、台股三大法人與期貨、三個市場的連動、強弱族群、行事曆與消息，以及一鍵複製的覆盤 prompt（只在 Firebase 版） |
 | 波段選股 | 全部標的，可依族群、題材、集團、型態篩選與排序 |
 | 個股分析 | 線圖與技術指標、法人評級、參考價位、分數明細 |
 | 族群與權值 | 權值占比圖、族群與集團的強弱 |
@@ -36,6 +38,14 @@
 - 上方三張卡片切換市場。選美股時，下方多一排四大指數，點一個就只看它的成分股，再點「全部美股」回到全部。
 - 語言會依瀏覽器與時區自動選擇，右上角可手動切換，之後會記住。
 - 能開頁面的人，也能讀到背後的資料檔。
+
+### 用「每日覆盤」寫文章
+
+1. 打開「每日覆盤」分頁，選時段：早報、台股收盤後或美股開盤前。預設依目前的台北時間選好。
+2. 填「比特幣現貨 ETF 淨流入／流出」和「全網爆倉量」，欄位下方有查詢網站的連結。留空也可以，prompt 會請 AI 先查證，查不到就註明缺漏。填的內容只留在這個瀏覽器，隔天自動清掉。
+3. 按「複製完整 prompt」，貼到 Claude 或其他 AI。想先看內容，展開「先看內容」。
+
+網站只負責整理資料與產生 prompt，不會自己寫文章。prompt 裡每個數字都附日期，抓不到的項目會寫「缺」。prompt 的文字在 `site/model-review.js` 的 `brief`。
 
 ## 架在 Google Firebase
 
@@ -65,13 +75,21 @@
 
 ### 每日更新
 
-`.github/workflows/update.yml` 在每天 17:47（台北時間）執行，GitHub 忙碌時可能晚幾分鐘到幾十分鐘。它執行 `google/publish.py`，抓取與檢查用的程式和 Claude 版相同。某個市場沒有通過檢查，會在 9 分鐘後再試一次；還是不行就保留前一次的資料，GitHub 會寄信通知儲存庫擁有者。
+`.github/workflows/update.yml` 排在每天 17:47（台北時間），但 GitHub 的免費排程常常延後，2026 年 12 月下旬實際在晚上 11:56 到隔天清晨 4:23 之間開始。急著要新資料時，到 **Actions → daily update → Run workflow** 手動執行。它執行 `google/publish.py`，抓取與檢查用的程式和 Claude 版相同，另外多抓每日覆盤的資料（`macro`）。每日覆盤的資料分成 15 個部分，各自獨立：某個部分抓不到時，沿用它最近 7 天內的資料；超過 5 個部分抓不到，才算整份沒過。某個市場沒有通過檢查，會在 9 分鐘後再試一次；還是不行就保留前一次的資料，GitHub 會寄信通知儲存庫擁有者。
 
 只想測試抓資料而不寫入時，在 **Run workflow** 勾選「只測試抓資料，不寫入」。
 
 ### 改了程式之後
 
-推送到 GitHub 後，`.github/workflows/test.yml` 會自動檢查存取規則、每日更新和設定程式。每日更新下一次就用新的程式。網頁和存取規則要再到 Cloud Shell 貼一次上面第 3 步那一行才會換新。
+推送到 GitHub 後，`.github/workflows/test.yml` 會自動檢查存取規則、每日更新和設定程式。每日更新下一次就用新的程式。網頁要另外發布，在電腦上用 Firebase CLI 執行下面這行（要先 `firebase login`，Windows 請在 Git Bash 執行，因為發布前會跑 `google/assemble.sh`）：
+
+```bash
+firebase deploy --only hosting --project <專案 ID>
+```
+
+沒有安裝 Firebase CLI，或改了存取規則時，到 Cloud Shell 再貼一次「第一次設定」第 2 步那一行，網頁和規則都會換新。
+
+新版網頁需要新的資料時（例如 1.5.0 的每日覆盤），先執行一次 daily update，再發布網頁。
 
 ### 安全與限制
 
@@ -141,7 +159,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\daily\test-engine.ps1 -Rec
 powershell -NoProfile -ExecutionPolicy Bypass -File .\daily\market-update.ps1 -OutDir .\data
 ```
 
-結果寫在 `data/summary.json`，每個市場有 `ok`、原因與警告。前一次的好資料留在 `data/last-good/`，來源漏掉某一天時會從那裡補；`data/splits.json` 記錄股票分割，用來換算分割前的目標價。這兩樣不要刪。只想抓其中幾個市場，加上 `-Only`，例如 `-Only us,ratings`（可用 `tw`、`us`、`crypto`、`ratings`）。
+結果寫在 `data/summary.json`，每個市場有 `ok`、原因與警告。前一次的好資料留在 `data/last-good/`，來源漏掉某一天時會從那裡補；`data/splits.json` 記錄股票分割，用來換算分割前的目標價。這兩樣不要刪。只想抓其中幾個市場，加上 `-Only`，例如 `-Only us,ratings`（可用 `tw`、`us`、`crypto`、`ratings`、`macro`）。`macro` 是每日覆盤的資料，它的財報日需要 `data/` 裡已有台股與美股的清單。短時間內連續抓 `macro` 會被行事曆來源暫時拒絕，等幾分鐘再試。
 
 改過抓取程式後，用這支測試重演常見的資料異常，全部顯示 `ok` 才算通過：
 
@@ -161,7 +179,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\daily\test-engine.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\daily\fetch-classes.ps1
 ```
 
-本機預覽，啟動後開 <http://localhost:18473/dev/preview.html> 看 Claude 版，開 <http://localhost:18473/app/> 看 Firebase 版。Firebase 版在本機不會連到 Google，加上 `?fail=market`（或 `load`、`us`、`empty`）可以看各種錯誤畫面：
+本機預覽，啟動後開 <http://localhost:18473/dev/preview.html> 看 Claude 版，開 <http://localhost:18473/app/> 看 Firebase 版。Firebase 版在本機不會連到 Google，加上 `?fail=market`（或 `load`、`us`、`macro`、`empty`）可以看各種錯誤畫面：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\serve.ps1
@@ -181,10 +199,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\build.ps1
 | --- | --- | --- |
 | Model | `site/model-engine.js` | 均線、指標、評分、型態、回測的計算 |
 | Model | `site/model-data.js` | 整理各市場資料，算出清單、族群與評級共識 |
+| Model | `site/model-review.js` | 每日覆盤的計算、行事曆與 prompt 內容 |
 | View | `site/index.html`、`site/style.css` | 版面、固定文字（中英文）、樣式 |
 | View | `site/view-base.js` | 數字格式與共用元件 |
 | View | `site/view-lists.js` | 表格、選單、評級區塊 |
 | View | `site/view-charts.js` | 權值圖與線圖 |
+| View | `site/view-review.js` | 每日覆盤分頁 |
 | Controller | `site/controller.js` | 分頁、市場、篩選、語言的切換 |
 | 共用 | `site/i18n.js` | 中英文對照 |
 
@@ -199,12 +219,14 @@ Firebase 版直接使用上面這些檔案，外面再加一層：
 | `google/test_google.py`、`google/test_setup.sh` | 測試，由 GitHub 自動執行 |
 | `firebase.json`、`google/assemble.sh` | 發布設定，以及把要發布的檔案收集到 `dist/` |
 
-其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
+其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`macro.ps1` 是其中每日覆盤的部分，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
 
 常見修改：
 
 - 改評分規則或停損停利倍數：`site/model-engine.js`
 - 改文字：固定文字在 `site/index.html`，其餘在 `site/i18n.js`
+- 改覆盤的 prompt：`site/model-review.js` 的 `brief`
+- 改消息的關鍵字與行事曆收錄的數據：`daily/macro.ps1` 的 `$newsMacro`、`$newsTrade`、`$newsCoin`、`$watched`
 - 改哪些機構算「主流銀行」：`site/model-data.js` 的 `BIG`
 - 改四大指數的選單：`site/model-engine.js` 的 `INDEXES`
 
@@ -217,7 +239,20 @@ Firebase 版直接使用上面這些檔案，外面再加一層：
 | 四大指數成分股與權重 | ETF 持股：SPY（S&P 500）、DIA（道瓊工業）、QQQ（那斯達克 100）、SOXQ（費城半導體） |
 | 加密貨幣 | Binance、CoinGecko |
 | 評級與目標價 | Yahoo Finance |
+| 美債殖利率、美元指數、VIX、美元兌新台幣 | Yahoo Finance |
+| 三大法人、成交值、櫃買指數 | 證交所、櫃買中心 |
+| 臺股期貨未平倉 | 期貨交易所 |
+| 加密貨幣市值、市占率、資金費率、類別 | CoinGecko |
+| 恐懼與貪婪指數 | Alternative.me |
+| 行事曆 | Forex Factory（經濟數據）、聯準會（FOMC）、Yahoo Finance（財報日） |
+| 消息標題 | 鉅亨網、聯準會，只列標題與連結 |
 
+- **比特幣現貨 ETF 淨流量與全網爆倉量沒有自動抓。** 公布這些數字的 Farside、SoSoValue、CoinGlass 不提供免費的自動存取，找到的其他免費來源和公布的數字對不起來，所以改成手動填。
+- **美股資料可能落後一個交易日。** 每日更新如果在美股收盤（台北時間清晨 4 或 5 點）之前執行，看到的是前一個交易日。寫早報前可以手動執行一次更新。
+- **比特幣市占率的歷史從 1.5.0 上線後逐日累積**，剛開始看不到長期變化。
+- **經濟數據行事曆只涵蓋本週**，來源不提供下週的檔案。
+- **消息依標題關鍵字挑選**，可能漏掉重要新聞，也可能收進不重要的。
+- **美元兌新台幣是國際報價**，和台北外匯市場的收盤略有差距。
 - **台股個股的銀行評級很少。** 免費公開來源只提供台股的整體共識，不列機構名稱。只有同時在美國掛牌的公司（目前是台積電）查得到個別銀行的評級，而且目標價是美元計價的美國存託憑證價格。
 - **加密貨幣沒有銀行評級。**
 - **目標價常落後股價。** 急跌後差距會很大，不代表上漲空間。

@@ -96,20 +96,20 @@ def update():
         except SystemExit as e:
             return e.code, out.getvalue()
 
-    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000)}
+    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000), 'macro': body(6, 9000)}
     code, _ = day(one)
     docs = store.read('market')
-    check('the first run stores every market', code == 0 and seen['first'] == list(cloud.MARKETS) and all(publish.join(docs, m) == one[m] for m in one), (code, sorted(docs)))
+    check('the first run stores every market', code == 0 and seen['first'] == list(publish.MARKETS) and all(publish.join(docs, m) == one[m] for m in one), (code, sorted(docs)))
     check('a large market is cut into parts', docs['tw-0']['n'] >= 2 and all(len(d['gz']) <= publish.PART for d in docs.values()), docs['tw-0']['n'])
     code, text = day(one)
     check('the next run gets the last files back', seen['first'] == [] and seen['had'] == one)
-    check('an unchanged market is not written again', code == 0 and text.count('unchanged') == 4 and store.read('market')['tw-0']['at'] == docs['tw-0']['at'], text)
+    check('an unchanged market is not written again', code == 0 and text.count('unchanged') == len(publish.MARKETS) and store.read('market')['tw-0']['at'] == docs['tw-0']['at'], text)
     two = dict(one, tw=body(5, 30000), us='Yahoo answered 429')
     code, text = day(two)
     docs = store.read('market')
     check('a smaller file leaves no old part behind', [k for k in docs if k.startswith('tw-')] == ['tw-0'] and publish.join(docs, 'tw') == two['tw'], sorted(docs))
     check('a market that failed keeps its data and the run says so', publish.join(docs, 'us') == one['us'] and 'us' in str(code) and 'us: NOT updated' in text, (code, text))
-    code, text = day(dict.fromkeys(cloud.MARKETS, 'no network'))
+    code, text = day(dict.fromkeys(publish.MARKETS, 'no network'))
     check('a run without any market changes nothing', store.read('market') == docs and code != 0, code)
     store.commit({'market/us-0': dict(docs['us-0'], gz=b'broken')})
     check('a damaged copy is noticed', publish.join(store.read('market'), 'us') is None)

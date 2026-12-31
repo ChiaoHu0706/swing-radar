@@ -1,13 +1,13 @@
-﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json and summary.json to -OutDir.
+﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json and summary.json to -OutDir.
 # Each market stands alone: one that fails or does not pass its checks is reported with ok=false and must not be published. The files of the last good run move to last-good\, where a gap can be filled from.
 # Sources: TWSE / TPEx open data, Yahoo Finance chart API, SSGA (SPY, DIA) and Invesco (QQQ, SOXQ) holdings, Binance, CoinGecko. Reads classes.json and keeps index-weights.json beside this script. -Only limits a test run to some markets.
 # The files carry no fetch time, so an unchanged market gives the same sha256 and need not be uploaded again.
 # Runs on Windows PowerShell 5.1 and on PowerShell 7 (Windows, Linux).
 # Only finished daily bars are kept. -LoadOnly defines the functions and stops, for tests.
-param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings'), [switch]$LoadOnly)
+param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings', 'macro'), [switch]$LoadOnly)
 
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings' -notcontains $m) { throw "-Only knows tw, us, crypto and ratings, not '$m'" } }
+foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings', 'macro' -notcontains $m) { throw "-Only knows tw, us, crypto, ratings and macro, not '$m'" } }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = 12
 Add-Type -AssemblyName System.IO.Compression, System.Net.Http
@@ -439,6 +439,13 @@ function ConvertFrom-Ratings($Json, [double]$Close, [DateTimeOffset]$Clock, $Spl
   }
   [pscustomobject]@{ fields = $o; calls = $calls }
 }
+function Get-YahooSession {
+  $client = New-Client
+  try { [void]$client.GetAsync('https://fc.yahoo.com/').Result } catch {}
+  $crumb = $client.GetStringAsync('https://query1.finance.yahoo.com/v1/test/getcrumb').Result
+  if (-not $crumb -or $crumb.Length -gt 40 -or $crumb -match '[<{ ]') { throw 'Yahoo gave no session key' }
+  @{ client = $client; crumb = $crumb }
+}
 function Update-Ratings {
   $warn = New-Object Collections.ArrayList
   # A market that failed today keeps its last good list, so the other one's ratings still get refreshed
@@ -448,10 +455,7 @@ function Update-Ratings {
     $script:closes[$m] = [ordered]@{}; foreach ($r in $old.Values) { if ($r.board -ne 'index') { $script:closes[$m][[string]$r.symbol] = [double]$r.c[-1]; if ($r.board -eq 'tpex') { $script:otcCodes[[string]$r.symbol] = 1 } } }
     [void]$warn.Add("$m names and prices from the last good file")
   }
-  $client = New-Client
-  try { [void]$client.GetAsync('https://fc.yahoo.com/').Result } catch {}
-  $crumb = $client.GetStringAsync('https://query1.finance.yahoo.com/v1/test/getcrumb').Result
-  if (-not $crumb -or $crumb.Length -gt 40 -or $crumb -match '[<{ ]') { throw 'Yahoo gave no session key' }
+  $y = Get-YahooSession; $client = $y.client; $crumb = $y.crumb
   $link = { param($s, $mods) 'https://query1.finance.yahoo.com/v10/finance/quoteSummary/{0}?modules={1}&crumb={2}' -f [Uri]::EscapeDataString($s), $mods, [Uri]::EscapeDataString($crumb) }
   $all = 'upgradeDowngradeHistory,recommendationTrend,financialData'; $jobs = New-Object Collections.ArrayList
   Read-Splits
@@ -488,6 +492,9 @@ function Update-Ratings {
   [ordered]@{ ok = $true; asOf = [int]$now.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd', $inv); rows = $rows.Count; namedCalls = $named; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
 }
 
+# ---------- Cross-market figures ----------
+. (Join-Path $PSScriptRoot 'macro.ps1')
+
 $script:closes = [ordered]@{}; $script:otcCodes = @{}; $script:splits = @{}
 if ($LoadOnly) { return }
 $keep = Join-Path $OutDir 'last-good'; if (-not (Test-Path $keep)) { New-Item -ItemType Directory -Path $keep -Force | Out-Null }
@@ -497,7 +504,7 @@ $cls = [IO.File]::ReadAllText($classFile, [Text.Encoding]::UTF8) | ConvertFrom-J
 $ixFine = Get-Index $cls.fine; $ixTheme = Get-Index $cls.theme; $ixGroup = Get-Index $cls.group; $ixCoin = Get-Index $cls.crypto
 $built = if ($cls.builtAt) { [DateTime]::ParseExact([string]$cls.builtAt, 'yyyy-MM-dd', $inv) } else { (Get-Item $classFile).LastWriteTimeUtc }
 $result = [ordered]@{ generatedAt = $stamp; classesAgeDays = [int]([DateTime]::UtcNow - $built).TotalDays; markets = [ordered]@{} }
-foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }))) {
+foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }))) {
   if ($Only -notcontains $m[0]) { continue }
   try { $result.markets[$m[0]] = & $m[1] } catch { $result.markets[$m[0]] = [ordered]@{ ok = $false; reason = $_.Exception.Message } }
   # written after every market, so a run that is stopped half-way still says what it got
