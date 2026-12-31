@@ -1,9 +1,10 @@
-# 每天更新 Firebase 版的資料。沒有設定 FIREBASE_PROJECT 時不會執行。
+# 每天更新 Firebase 版的資料三次，時間寫在 google/due.sh。沒有設定 FIREBASE_PROJECT 時不會執行。
 # 這個儲存庫是公開的，紀錄任何人都看得到：紀錄裡有專案 ID 與編號、筆數與日期，不印行情資料與名單。
 name: daily update
 on:
   schedule:
-    - cron: '47 17 * * *'
+    # 每小時問一次 google/due.sh，到了更新時間才抓資料。GitHub 的排程常常晚好幾個小時，只排三個時間會錯過
+    - cron: '47 * * * *'
       timezone: Asia/Taipei
   workflow_dispatch:
     inputs:
@@ -25,12 +26,21 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      run: ${{ steps.due.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # 手動執行時一定更新。shell: bash 讓判斷程式出錯時整個執行失敗，不會安靜地略過
+      - id: due
+        shell: bash
+        run: if [ "$GITHUB_EVENT_NAME" = schedule ]; then bash google/due.sh; else echo run=true; fi | tee -a "$GITHUB_OUTPUT"
+        env:
+          FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
       # 用 GitHub 的身分換一張一小時的通行證，不存任何金鑰；條件由 google/setup.sh 設定
       - id: google
+        if: ${{ steps.due.outputs.run == 'true' }}
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/${{ vars.FIREBASE_NUMBER }}/locations/global/workloadIdentityPools/github/providers/radar
@@ -40,6 +50,7 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - run: python3 google/publish.py
+        if: ${{ steps.due.outputs.run == 'true' }}
         env:
           FIREBASE_PROJECT: ${{ vars.FIREBASE_PROJECT }}
           GOOGLE_TOKEN: ${{ steps.google.outputs.access_token }}
@@ -58,7 +69,8 @@ jobs:
 
   # GitHub 會停掉 60 天沒有動靜的公開儲存庫的排程，所以每 40 天留一筆紀錄
   keep:
-    if: ${{ github.event_name == 'schedule' && vars.FIREBASE_PROJECT != '' }}
+    needs: update
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.update.outputs.run == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

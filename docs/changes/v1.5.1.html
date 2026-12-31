@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 1.5.1 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+a{color:var(--key)}
+.mute{color:var(--mute);font-size:15px}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 1.5.1</h1>
+<p>2027 年 1 月 1 日。Firebase 版的資料從每天更新一次，改成三次。</p>
+</div></header>
+<main>
+<h2>修改</h2>
+<ul>
+<li><b>清晨 05:20 之後</b>：美股已收盤，寫早報時看得到昨晚的美股。</li>
+<li><b>下午 16:20 之後</b>：台股收盤價、三大法人與期貨資料通常已公布。</li>
+<li><b>傍晚 17:40 之後</b>：補齊較晚公布的台股資料。這是原本就有的那一次。</li>
+<li><b>不容易錯過</b>：更新由 GitHub 執行，它的排程常常晚好幾個小時。現在每小時檢查一次，到了時間還沒更新就補上，更新過就不重複抓。</li>
+</ul>
+<h2>要注意</h2>
+<ul>
+<li>GitHub 不保證時間，仍然可能晚。寫之前請看頁面上的日期。</li>
+<li>下午那次，交易所的部分資料可能還是前一個交易日，傍晚會補齊。</li>
+<li>GitHub 的 Actions 頁面會看到每小時一筆紀錄，大多數只是檢查，沒有抓資料。</li>
+<li class="mute">頁面的內容與操作沒有改變，Claude 版維持原樣。</li>
+</ul>
+</main>
+</body>
+</html>

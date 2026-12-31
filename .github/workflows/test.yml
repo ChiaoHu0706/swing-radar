@@ -19,4 +19,5 @@ jobs:
           persist-credentials: false
       - run: npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-radar "python3 google/test_google.py"
       - run: bash google/test_setup.sh
+      - run: bash google/test_due.sh
       - run: bash google/assemble.sh && ls dist
