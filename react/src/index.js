@@ -10,7 +10,7 @@ import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.10.0';
+const VERSION = '2.12.0';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -38,7 +38,9 @@ const HOLDS = [5, 10, 20]; // 候選成績在幾個交易日後結算，和 dail
 
 const MARKETS = { tw: '台股', us: '美股', crypto: '加密貨幣' };
 const UNITS = { tw: '元', us: '美元', crypto: '美元' };
-const DATASETS = { ...MARKETS, ratings: '法人評級', macro: '總經、籌碼、處置股與行事曆', wide: '熱門股以外的台股' };
+const DATASETS = { ...MARKETS, ratings: '法人評級', macro: '總經、籌碼、處置股與行事曆', wide: '熱門股以外的台股', coins: '熱門幣以外的加密貨幣' };
+const WHOLE = { tw: 'all', crypto: 'coins' }; // 這兩個市場分「全部」和「熱門」，這是全部的大盤概況叫什麼。熱門以外的日線點開才下載
+const HOT = { tw: '熱門股', crypto: '熱門幣' };
 const INDEXES = {
   dow: { symbol: '^DJI', weight: 'dow', name: '道瓊工業' },
   sp500: { symbol: '^GSPC', weight: 'weight', name: 'S&P 500' },
@@ -47,8 +49,8 @@ const INDEXES = {
 };
 const DIMENSIONS = { sector: '族群', themes: '題材', group: '集團' };
 const SORTS = { score: '分數', chg: '今日漲跌', ret20: '20 日漲跌', rs60: '60 日相對強弱', volr: '量比', value: '成交值', weight: '權值' };
-const sortsIn = (market) => Object.entries(SORTS).filter(([key]) => key !== 'value' || market === 'tw'); // 只有台股算了成交值
-const THIN = 500; // 台股平均一天的成交值不到幾萬元，就標「量少」
+const sortsIn = (market) => Object.entries(SORTS).filter(([key]) => key !== 'value' || market !== 'us'); // 美股沒有算成交值
+const THIN = { tw: 500, crypto: 100 }; // 平均一天的成交值不到幾萬元（加密貨幣是美元），就標「量少」
 
 const PASS = 70;
 const STOP = 2; // 停損與目標各是幾倍 ATR
@@ -264,12 +266,13 @@ const analyse = (market, rows) => {
   return rows.filter((r) => r.board !== 'index').flatMap((r) => {
     const rating = rate(r, bench);
     if (!rating) return [];
+    if (market === 'crypto') rating.value = mean(r.v.slice(-20)) / 10; // 成交量已經是千美元，換成萬美元
     const { symbol, name, en = '', abbr = '', board, weight = null, dow = null, ndx = null, sox = null, sub = '', themes = '', group = '' } = r;
     return [{ key: `${market}:${symbol}`, market, symbol, name, en, abbr, board, weight, dow, ndx, sox, sub, themes, group, sector: r.sector || '未分類', spark: r.c.slice(-SPARK_BARS), ...rating }];
   });
 };
 
-// 一個市場的個股。台股的 hot 是只看熱門股；美股可以只看一個指數的成分股，權值換成占該指數的比重
+// 一個市場的個股。hot 是只看熱門的；美股可以只看一個指數的成分股，權值換成占該指數的比重
 const poolOf = (stocks, market, index, hot) => {
   const mine = stocks.filter((s) => s.market === market && !(hot && s.wide));
   if (market !== 'us' || !index) return mine;
@@ -292,7 +295,7 @@ const buildRegimes = (sets, stocks) => {
   for (const market of Object.keys(MARKETS)) {
     const bench = sets[market].find((r) => r.bench);
     if (bench) out[market] = regimeOf(bench, market === 'crypto' ? '比特幣' : bench.name, poolOf(stocks, market, '', true));
-    if (bench && stocks.some((s) => s.wide && s.market === market)) out.all = regimeOf(bench, bench.name, poolOf(stocks, market)); // 全部台股
+    if (bench && stocks.some((s) => s.wide && s.market === market)) out[WHOLE[market]] = regimeOf(bench, out[market].name, poolOf(stocks, market)); // 全部台股與全部加密貨幣
   }
   for (const [key, { symbol, name }] of Object.entries(INDEXES)) {
     const bench = sets.us.find((r) => r.symbol === symbol);
@@ -1018,30 +1021,31 @@ function buildChanges(sets, stocks) {
   }).sort(byScore);
 }
 
-/* ========== 模型：全部台股 ========== */
+/* ========== 模型：全部台股與全部加密貨幣 ========== */
 // 台股的日線整份下載的只有成交值與市值最大的約 200 檔（熱門股）。全部的普通股與存託憑證在 wide：一欄是一個項目的表，分數由 daily/wide.ps1 用同一套規則先算好。
 // 日線、籌碼與基本面一檔一份（bars/），用到才下載。這裡把熱門股以外的轉成和 analyse 相同的樣子，wide 表示明細要另外下載，more 是自訂條件用得到的籌碼與基本面
+// 加密貨幣（coins）的做法相同，熱門的是 40 種，表裡沒有籌碼與基本面
 const SPARK_LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
 const SPARK_AT = Object.fromEntries([...SPARK_LETTERS].map((letter, i) => [letter, i]));
-function buildWide(rows, tw, hot) {
+function buildWide(rows, main, hot, market = 'tw') {
   const [table, counts] = ['stocks', 'counts'].map((kind) => rows.find((r) => r.kind === kind));
-  const bench = tw.find((r) => r.bench);
+  const bench = main.find((r) => r.bench);
   if (!table || !counts || !bench) return { stocks: [], changes: [], counts: null };
-  const known = new Set(hot.filter((s) => s.market === 'tw').map((s) => s.symbol));
+  const known = new Set(hot.filter((s) => s.market === market).map((s) => s.symbol));
   const fresh = counts.day === last(bench.d); // 這份沒有跟上最新一天時，不能和熱門股的變化放在一起
   const stocks = [];
   const changes = [];
   table.code.forEach((symbol, i) => {
     if (known.has(symbol)) return;
-    const of = (key) => table[key][i];
+    const of = (key) => table[key]?.[i] ?? null;
     const [score, setup, close, atr, date, loan] = [of('score'), table.setups[of('setup')], of('close'), of('atr'), of('date'), of('loan')];
     const s = {
-      key: idOf({ market: 'tw', symbol }), market: 'tw', symbol, name: of('name'), en: '', abbr: of('abbr'), board: of('board'), weight: of('weight'), dow: null, ndx: null, sox: null,
+      key: idOf({ market, symbol }), market, symbol, name: of('name'), en: '', abbr: of('abbr'), board: of('board'), weight: of('weight'), dow: null, ndx: null, sox: null,
       sub: of('sub'), themes: of('themes'), group: of('group'), sector: of('sector') || '未分類', spark: Array.from(of('spark'), (letter) => SPARK_AT[letter]), value: of('value'),
       score, setup, hits: RULES.map((_, n) => Math.floor(of('hits') / 2 ** n) % 2 === 1), rsi: of('rsi'), volr: of('volr'), rs20: of('rs20'), rs60: of('rs60'), hi20: of('hi20'), lo20: of('lo20'), k: of('k'), d: of('kd'),
       candidate: isCandidate(score, setup), date, close, chg: of('chg'), ret20: of('ret20'), ma20: of('ma20'), ma60: of('ma60'), atrp: (100 * atr) / close, stop: close - STOP * atr, target: close + GOAL * atr,
       wide: true,
-      more: {
+      more: market !== 'tw' ? { chip: null, basics: null } : {
         // 融資表裡只有增減的百分比，當成 5 天前是 100 張，和熱門股就能用同一條算式
         chip: { foreign: { streak: of('foreign') }, trust: { streak: of('trust') }, total: { share: of('share') }, long: loan == null ? null : 100 + loan, longChg: loan },
         basics: { pe: of('pe'), pb: of('pb'), yield: of('yield'), sales: { yoy: of('yoy'), ytd: of('ytd') }, report: { eps: of('eps'), margin: of('margin') }, held: { big: of('big') } },
@@ -1597,10 +1601,11 @@ async function unpack(docs, name) {
   return (await gunzip(parts.map((p) => p.gz))).rows;
 }
 
-// 熱門股以外的台股，日線、籌碼與基本面一檔一份，用代號指定要哪幾檔。還沒有的不在結果裡
-async function downloadStocks(symbols) {
+// 熱門以外的台股與加密貨幣，明細一檔一份，用名稱指定要哪幾檔。還沒有的不在結果裡
+const fileOf = (key) => { const [market, symbol] = key.split(':'); return market === 'tw' ? symbol : `${market}-${symbol}`; };
+async function downloadStocks(names) {
   if (!PROJECT) throw new Error('還沒有設定專案 ID');
-  const { data } = await axios.post(`${DATABASE_URL}:batchGet`, { documents: symbols.map((symbol) => `${DOCUMENTS}/bars/${symbol}`) }, { timeout: 30000 });
+  const { data } = await axios.post(`${DATABASE_URL}:batchGet`, { documents: names.map((name) => `${DOCUMENTS}/bars/${name}`) }, { timeout: 30000 });
   return Object.fromEntries(await Promise.all(data.filter((x) => x.found).map(async ({ found }) => [found.name.split('/').pop(), await gunzip([field(found.fields.gz)])])));
 }
 
@@ -1781,15 +1786,16 @@ const loadRadar = createAsyncThunk('radar/load', async (_, { rejectWithValue }) 
     if (!docs.length) throw new Error('資料庫還沒有行情資料');
     const names = Object.keys(DATASETS);
     const results = await Promise.allSettled(names.map((n) => unpack(docs, n)));
-    const lost = names.filter((n, i) => results[i].status === 'rejected' && (n !== 'wide' || docs.some((d) => d.market === n))); // 全部台股還沒有第一份時，和以前一樣只有熱門股
+    const lost = names.filter((n, i) => results[i].status === 'rejected' && (!['wide', 'coins'].includes(n) || docs.some((d) => d.market === n))); // 全部的那一份還沒有時，和以前一樣只有熱門的
     if (Object.keys(MARKETS).every((m) => lost.includes(m))) throw new Error('行情資料無法讀取');
     const raw = Object.fromEntries(names.map((n, i) => [n, results[i].value || []]));
     const sets = Object.fromEntries(Object.keys(MARKETS).map((m) => [m, openBars(raw[m])]));
     const hot = Object.keys(MARKETS).flatMap((m) => analyse(m, sets[m]));
     const wide = buildWide(raw.wide, sets.tw, hot);
-    const stocks = [...hot, ...wide.stocks];
+    const coins = buildWide(raw.coins, sets.crypto, hot, 'crypto');
+    const stocks = [...hot, ...wide.stocks, ...coins.stocks];
     const benches = Object.fromEntries(Object.entries(sets).flatMap(([market, rows]) => rows.filter((r) => r.bench).map(({ symbol }) => [market, idOf({ market, symbol })])));
-    return { lost, stocks, benches, wide: wide.counts, regimes: buildRegimes(sets, stocks), ratings: buildRatings(raw.ratings), review: buildReview(raw.macro, sets, hot), closes: closesOf(sets), disposal: buildDisposal(raw.macro, taipeiDay()), changes: [...buildChanges(sets, hot), ...wide.changes].sort(byScore), dates: buildDates(raw.macro, raw.wide), chips: buildChips(raw.macro), basics: buildBasics(raw.macro), tracks: buildTracks(raw.macro), loadedAt: Date.now() };
+    return { lost, stocks, benches, wide: { tw: wide.counts, crypto: coins.counts }, regimes: buildRegimes(sets, stocks), ratings: buildRatings(raw.ratings), review: buildReview(raw.macro, sets, hot), closes: closesOf(sets), disposal: buildDisposal(raw.macro, taipeiDay()), changes: [...buildChanges(sets, hot), ...wide.changes, ...coins.changes].sort(byScore), dates: buildDates(raw.macro, raw.wide), chips: buildChips(raw.macro), basics: buildBasics(raw.macro), tracks: buildTracks(raw.macro), loadedAt: Date.now() };
   } catch (e) {
     return rejectWithValue(explain(e));
   }
@@ -1815,12 +1821,12 @@ const pastSlice = createSlice({
     .addCase(loadPast.rejected, (state, { payload }) => ({ ...state, status: 'failed', error: payload })),
 });
 
-// 熱門股以外的明細。status 是 loading、ready、failed、none（還沒有這一檔），或 old：清單重新載入過，舊的先留著顯示，換成新的為止
+// 熱門以外的明細。status 是 loading、ready、failed、none（還沒有這一檔），或 old：清單重新載入過，舊的先留著顯示，換成新的為止
 const loadStocks = createAsyncThunk('deep/load', async (keys, { getState, rejectWithValue }) => {
   try {
-    const files = await downloadStocks(keys.map((key) => key.split(':')[1]));
-    const upTo = getState().radar.wide?.day ?? Infinity;
-    return Object.fromEntries(keys.map((key) => { const file = files[key.split(':')[1]]; return [key, file ? { status: 'ready', ...detailOf(file, upTo) } : { status: 'none' }]; }));
+    const files = await downloadStocks(keys.map(fileOf));
+    const { wide } = getState().radar;
+    return Object.fromEntries(keys.map((key) => { const file = files[fileOf(key)]; return [key, file ? { status: 'ready', ...detailOf(file, wide[key.split(':')[0]]?.day ?? Infinity) } : { status: 'none' }]; }));
   } catch (e) {
     return rejectWithValue(explain(e));
   }
@@ -1852,7 +1858,7 @@ const refreshIfStale = () => (dispatch, getState) => {
 
 const radarSlice = createSlice({
   name: 'radar',
-  initialState: { status: 'idle', error: null, loadedAt: 0, lost: [], stocks: [], benches: {}, wide: null, regimes: {}, ratings: {}, review: null, closes: {}, disposal: { listed: null, stocks: {} }, changes: [], dates: buildDates([]), chips: {}, basics: {}, tracks: {} },
+  initialState: { status: 'idle', error: null, loadedAt: 0, lost: [], stocks: [], benches: {}, wide: {}, regimes: {}, ratings: {}, review: null, closes: {}, disposal: { listed: null, stocks: {} }, changes: [], dates: buildDates([]), chips: {}, basics: {}, tracks: {} },
   reducers: {},
   extraReducers: (builder) => {
     builder
@@ -2423,13 +2429,13 @@ const fillManual = (change) => (dispatch, getState) => {
 };
 
 
-// 畫面的偏好，每台裝置各自記。light 是滑鼠特效，wall 是用圖牆看波段選股的清單，hot 是台股只看熱門股，signs 是 K 線圖下面加了哪些指標，averages 是 K 線圖畫哪幾條均線
+// 畫面的偏好，每台裝置各自記。light 是滑鼠特效，wall 是用圖牆看波段選股的清單，hot 與 hotCoins 是台股與加密貨幣只看熱門的，signs 是 K 線圖下面加了哪些指標，averages 是 K 線圖畫哪幾條均線
 const viewSlice = createSlice({
   name: 'view',
   initialState: () => {
     const kept = readJson(VIEW_KEY);
     return {
-      light: kept?.light !== false, wall: kept?.wall === true, hot: kept?.hot === true, signs: Object.keys(SIGNS).filter((key) => [].concat(kept?.signs).includes(key)),
+      light: kept?.light !== false, wall: kept?.wall === true, hot: kept?.hot === true, hotCoins: kept?.hotCoins === true, signs: Object.keys(SIGNS).filter((key) => [].concat(kept?.signs).includes(key)),
       averages: AVERAGES.filter((n) => !Array.isArray(kept?.averages) || kept.averages.includes(n)),
     };
   },
@@ -2442,7 +2448,8 @@ const keepView = (patch) => (dispatch, getState) => {
   dispatch(setView(patch));
   writeStored(VIEW_KEY, JSON.stringify(getState().view));
 };
-const keepHot = (hot) => (dispatch) => { dispatch(keepView({ hot })); dispatch(setPage(1)); };
+const HOT_KEYS = { tw: 'hot', crypto: 'hotCoins' };
+const keepHot = (hot) => (dispatch, getState) => { dispatch(keepView({ [HOT_KEYS[getState().ui.market]]: hot })); dispatch(setPage(1)); };
 
 const store = configureStore({
   reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, seen: seenSlice.reducer, account: accountSlice.reducer, brief: briefSlice.reducer, extras: extrasSlice.reducer, past: pastSlice.reducer, deep: deepSlice.reducer, view: viewSlice.reducer, ui: uiSlice.reducer }),
@@ -2452,9 +2459,12 @@ const store = configureStore({
 
 const selectUi = (state) => state.ui;
 const selectRegimes = (state) => state.radar.regimes;
-// 目前看的範圍的大盤概況：美股可以只看一個指數，台股可以只看熱門股
-const selectRegime = ({ ui: { market, index }, view: { hot }, radar: { regimes } }) => (market === 'tw' && !hot && regimes.all) || regimes[index || market];
-const selectPool = createSelector([(s) => s.radar.stocks, (s) => s.ui.market, (s) => s.ui.index, (s) => s.view.hot], poolOf);
+// 目前看的範圍的大盤概況：美股可以只看一個指數，台股與加密貨幣可以只看熱門的
+const selectHot = ({ ui: { market }, view }) => view[HOT_KEYS[market]] === true;
+const selectRegime = (state) => { const { ui: { market, index }, radar: { regimes } } = state; return (!selectHot(state) && regimes[WHOLE[market]]) || regimes[index || market]; };
+const selectPool = createSelector([(s) => s.radar.stocks, (s) => s.ui.market, (s) => s.ui.index, selectHot], poolOf);
+// 這個市場有沒有熱門以外的。有的話，回測、輪動與每天的紀錄只算熱門的，要註明
+const hasMore = (state, market) => state.radar.regimes[WHOLE[market]] != null;
 // 一檔的日線與籌碼。熱門股以外的還沒下載時是 undefined
 const barsOf = (state, key) => state.radar.closes[key] ?? state.deep[key]?.bars;
 const heldOf = (state, s) => (s.wide ? state.deep[s.key]?.chips : state.radar.chips[s.symbol]);
@@ -2478,7 +2488,7 @@ const selectMore = createSelector([(s) => s.radar.chips, (s) => s.radar.closes, 
 const selectNoBasics = createSelector([(s) => s.radar.basics], (basics) => !Object.keys(basics).length);
 const selectRules = createSelector([(s) => s.ui.rules, (s) => s.ui.market], rulesFor);
 const passes = (s, rules, more) => meets(s, rules, rules.some(({ key }) => CONDITIONS[key].now) ? more(s) : null);
-// 回測用的過去資料，每個市場第一次用到時才算。台股只有熱門股有全部的日線
+// 回測用的過去資料，每個市場第一次用到時才算。台股與加密貨幣只有熱門的有全部的日線
 const selectHistories = createSelector([(s) => s.radar.stocks, (s) => s.radar.closes, (s) => s.radar.benches], (stocks, closes, benches) => {
   const known = {};
   return (market) => {
@@ -2565,8 +2575,8 @@ const selectChanges = createSelector([(s) => s.radar.changes, selectPool], (chan
 const selectTrends = createSelector([(s) => s.radar.closes, (s) => s.radar.benches], (closes, benches) =>
   Object.fromEntries(Object.entries(benches).map(([market, key]) => [market, { line: closes[key].c.slice(-SPARK_BARS - 1), chg: change(closes[key].c, SPARK_BARS) }])));
 // 畫面用得到現價的幣：頁首的比特幣、加密貨幣清單、自選股與打開中的個股
-const selectCoins = createSelector([(s) => s.radar.stocks, (s) => s.watch.list, (s) => s.ui.market, (s) => (s.ui.open || s.ui.full ? s.ui.picked : null)], (stocks, list, market, picked) =>
-  [...new Set(['BTC', ...[...(market === 'crypto' ? stocks : []), ...list, ...stocks.filter((s) => s.key === picked)].filter((s) => s.market === 'crypto').map((s) => s.symbol)])].join(','));
+const selectCoins = createSelector([(s) => s.radar.stocks, selectPool, (s) => s.watch.list, (s) => (s.ui.open || s.ui.full ? s.ui.picked : null)], (stocks, pool, list, picked) =>
+  [...new Set(['BTC', ...[...pool, ...list, ...stocks.filter((s) => s.key === picked)].filter((s) => s.market === 'crypto').map((s) => s.symbol)])].join(','));
 
 /* ========== 畫面：共用 ========== */
 const useMedia = (query) => {
@@ -3016,8 +3026,8 @@ const useDates = (stock) => {
   const dates = useSelector((s) => s.radar.dates);
   return stock.market === 'crypto' ? null : datesOf(stock, dates);
 };
-// 成交值，單位是萬元
-const worthText = (v) => (v == null ? '—' : hundredMillion(v * 1e4));
+// 成交值，單位是萬元，加密貨幣是萬美元
+const worthText = (v, market) => (v == null ? '—' : market === 'crypto' ? `${compact(v * 1e4)} 美元` : hundredMillion(v * 1e4));
 function Flags({ stock, value = stock.value }) {
   const dates = useDates(stock);
   const { next, result } = dates || {};
@@ -3026,7 +3036,7 @@ function Flags({ stock, value = stock.value }) {
       <BanTag stock={stock} />
       {next?.left <= NEAR && <Tag color="blue" style={{ color: 'inherit' }} title="除權息日">{dividendName(next)} {day(next.day)}</Tag>}
       {result?.left <= NEAR && <Tag color="blue" style={{ color: 'inherit' }} title={result.estimate ? '預估日期' : '財報或法說會'}>財報 {day(result.day)}</Tag>}
-      {stock.market === 'tw' && value < THIN && <Tag style={{ color: 'inherit' }} title={`近 20 日平均一天只成交 ${worthText(value)}，可能買不到或賣不掉`}>量少</Tag>}
+      {value < THIN[stock.market] && <Tag style={{ color: 'inherit' }} title={`近 20 日平均一天只成交 ${worthText(value, stock.market)}，可能買不到或賣不掉`}>量少</Tag>}
     </>
   );
 }
@@ -3170,27 +3180,35 @@ function Header() {
   );
 }
 
-// 台股要看全部還是只看熱門股
+// 台股與加密貨幣要看全部還是只看熱門的
+const SCOPES = {
+  tw: { label: '台股的範圍', all: '全部台股', whole: '證交所與櫃買中心的全部普通股與存託憑證', hot: '成交值與市值最大的約 200 檔，每天重新選', days: '個交易日' },
+  crypto: { label: '加密貨幣的範圍', all: '全部幣種', whole: '市值前 500 名中，在 Binance 一天成交 50 萬美元以上的幣種，不含穩定幣與股票代幣', hot: '市值前 150 名中，一天成交 300 萬美元以上的，最多 40 種，每天重新選', days: '天' },
+};
 function Scope() {
   const dispatch = useDispatch();
-  const hot = useSelector((s) => s.view.hot);
-  const wide = useSelector((s) => s.radar.wide);
-  const { all, tw } = useSelector(selectRegimes);
+  const { market } = useSelector(selectUi);
+  const hot = useSelector(selectHot);
+  const counts = useSelector((s) => s.radar.wide[market]);
+  const regimes = useSelector(selectRegimes);
+  const all = regimes[WHOLE[market]];
   if (!all) return null;
-  const left = wide.young + wide.stopped;
+  const words = SCOPES[market];
+  const left = counts.young + counts.stopped;
   const option = (value, label, { total }, title) => ({ value, label: <span title={title}>{label}<span className="n">{num(total, 0)}</span></span> });
   return (
-    <Segmented aria-label="台股的範圍" className="scope" value={hot} onChange={(v) => dispatch(keepHot(v))} options={[
-      option(false, '全部台股', all, `證交所與櫃買中心的全部普通股與存託憑證${left ? `。上市未滿 ${WARM_UP} 個交易日或停止交易的 ${left} 檔沒有分數，沒有列入` : ''}`),
-      option(true, '熱門股', tw, '成交值與市值最大的約 200 檔，每天重新選'),
+    <Segmented aria-label={words.label} className="scope" value={hot} onChange={(v) => dispatch(keepHot(v))} options={[
+      option(false, words.all, all, `${words.whole}${left ? `。上市未滿 ${WARM_UP} ${words.days}或停止交易的 ${left} ${market === 'tw' ? '檔' : '種'}沒有分數，沒有列入` : ''}`),
+      option(true, HOT[market], regimes[market], words.hot),
     ]} />
   );
 }
-// 全部台股還沒有補齊，或這次沒有跟上最新一天時才顯示
+// 全部的那一份還沒有補齊，或這次沒有跟上最新一天時才顯示
 function ScopeNote() {
-  const wide = useSelector((s) => s.radar.wide);
-  const { all, tw } = useSelector(selectRegimes);
-  const notes = all ? [wide.day < tw.date && `熱門股以外停在 ${day(wide.day)}，還沒有更新。`, wide.waiting > 0 && `還有 ${num(wide.waiting, 0)} 檔台股分批下載中，每次更新會多幾百檔。`].filter(Boolean) : [];
+  const { market } = useSelector(selectUi);
+  const counts = useSelector((s) => s.radar.wide[market]);
+  const regimes = useSelector(selectRegimes);
+  const notes = regimes[WHOLE[market]] ? [counts.day < regimes[market].date && `${HOT[market]}以外停在 ${day(counts.day)}，還沒有更新。`, counts.waiting > 0 && `還有 ${num(counts.waiting, 0)} 檔台股分批下載中，每次更新會多幾百檔。`].filter(Boolean) : [];
   return notes.length > 0 && <p className="muted small">{notes.join('')}</p>;
 }
 
@@ -3216,10 +3234,10 @@ function Regime({ children }) {
           <Segmented aria-label="美股指數" value={index} onChange={(v) => dispatch(setIndex(v))} options={[{ value: '', label: '全部美股' }, ...Object.entries(INDEXES).map(([value, { name }]) => ({ value, label: name }))]} />
         </div>
       )}
-      {market === 'tw' && <Scope />}
+      {WHOLE[market] && <Scope />}
       {r ? <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : <p className="muted">這個市場目前沒有資料。</p>}
       {children}
-      {market === 'tw' && <ScopeNote />}
+      {WHOLE[market] && <ScopeNote />}
     </Card>
   );
 }
@@ -3432,7 +3450,7 @@ function RuleValues({ stock: s }) {
 const SORT_NOTES = {
   ret20: (s) => <Move value={s.ret20} digits={1} />,
   volr: (s) => num(s.volr),
-  value: (s) => worthText(s.value),
+  value: (s) => worthText(s.value, s.market),
   weight: (s) => (s.weight == null ? '—' : `${s.board === 'tpex' ? '上櫃 ' : ''}${num(s.weight)}%`),
 };
 function StockRow({ stock: s }) {
@@ -3986,11 +4004,11 @@ function TurnRow({ row: r, cap, dim }) {
 }
 function Rotation({ dim }) {
   const { market } = useSelector(selectUi);
-  const hot = useSelector(selectPool).some((s) => s.wide); // 看全部台股時，輪動還是只有熱門股
+  const hot = useSelector(selectPool).some((s) => s.wide); // 看全部時，輪動還是只有熱門的
   const { ends, rows } = useSelector(selectRotation)(dim);
   const [all, setAll] = useState(false);
-  const whole = hot ? '熱門股' : '全部個股';
-  if (rows.length < 2) return <p className="muted small rest">{hot && '這裡只算熱門股。'}有 {CREW} 檔以上的{DIMENSIONS[dim]}太少，不能比較名次。</p>;
+  const whole = hot ? HOT[market] : '全部個股';
+  if (rows.length < 2) return <p className="muted small rest">{hot && `這裡只算${whole}。`}有 {CREW} 檔以上的{DIMENSIONS[dim]}太少，不能比較名次。</p>;
   const sizes = rows.flatMap((r) => r.weeks).filter((v) => v != null).map(Math.abs).sort((a, b) => a - b);
   const cap = Math.max(1, sizes[Math.floor(sizes.length * 0.9)]); // 顏色最深的是最大的那一成
   const up = rows.filter((r) => r.turn > 0);
@@ -4001,7 +4019,7 @@ function Rotation({ dim }) {
   const rest = rows.length - cut(up).length - cut(down).length;
   return (
     <>
-      <p className="muted small rest">每一格是那一週各族群漲跌幅的中位數，減掉{whole}的中位數，單位是百分點。{hot && '這裡只算熱門股，因為其他台股沒有整批下載日線。'}紅色是比較強，綠色是比較弱。一週是 {market === 'crypto' ? '7 天' : '5 個交易日'}，日期是那一週的最後一天。點一列看成分股。</p>
+      <p className="muted small rest">每一格是那一週各族群漲跌幅的中位數，減掉{whole}的中位數，單位是百分點。{hot && `這裡只算${whole}，因為其他的沒有整批下載日線。`}紅色是比較強，綠色是比較弱。一週是 {market === 'crypto' ? '7 天' : '5 個交易日'}，日期是那一週的最後一天。點一列看成分股。</p>
       {[['轉強', cut(up)], ['轉弱', cut(down)], ['名次不變', all ? same : []]].map(([title, list]) => list.length > 0 && <List key={title} dataSource={list} rowKey="name" header={head(title)} renderItem={(r) => <TurnRow row={r} cap={cap} dim={dim} />} className="turns" />)}
       {(all || rest > 0) && <Button className="gap" onClick={() => setAll(!all)}>{all ? '只看變化最大的' : `看全部 ${rows.length} 個`}</Button>}
       <p className="muted small gap">名次依 4 週漲跌幅的中位數排，只列有 {CREW} 檔以上的{DIMENSIONS[dim]}。升降是這段期間的結果，不代表之後會延續。</p>
@@ -4357,8 +4375,8 @@ function Backtest() {
   const saved = useSelector((s) => s.extras.screens);
   const closes = useSelector((s) => s.radar.closes);
   const total = useSelector((s) => s.radar.regimes[market]?.total ?? 0);
-  const hot = useSelector((s) => market === 'tw' && s.radar.regimes.all != null); // 台股只有熱門股有整批的日線
-  const whole = hot ? '熱門股' : '全部';
+  const hot = useSelector((s) => hasMore(s, market)); // 只有熱門的有整批的日線
+  const whole = hot ? HOT[market] : '全部';
   const history = useSelector(selectHistories)(market);
   const past = useSelector((s) => s.past);
   const [exit, setExit] = useState(false); // 照停損與目標出場，還是持有固定的天數
@@ -4456,7 +4474,7 @@ function Backtest() {
         {split && <li>強和弱的日子各自和同一天的平均比，所以比的是規則在那種日子有沒有用，不是大盤本身的漲跌。</li>}
         {chips && past.days.length > 0 && <li>法人與融資在收盤後才公布，所以每一天只用到前一個交易日的籌碼。籌碼紀錄從 {fullDay(past.days[0])} 開始，更早的日子不算。</li>}
         <li>試的條件越多，越容易碰巧找到一組看起來有效的。</li>
-        {hot && <li>台股只用熱門股回測，因為其他個股的日線是一檔一檔點開才下載，沒有整批放在這一頁。</li>}
+        {hot && <li>{MARKETS[market]}只用{HOT[market]}回測，因為其他的日線點開才下載，沒有整批放在這一頁。</li>}
         <li>名單是用現在追蹤的個股往回算，已經下市或退出名單的不在裡面，所以兩邊的平均都會偏高。差距受的影響比較小。</li>
         <li>沒有計入股利、手續費與稅{exit && '，除息當天的下跌也可能算成碰到停損'}。處置股、基本面與除權息日沒有留下過去的資料，不能回測。過去的成績不代表之後也會一樣。</li>
       </ul>
@@ -4480,7 +4498,7 @@ function GuideList() {
   const dispatch = useDispatch();
   const { market, setup } = useSelector((s) => s.ui.guide);
   const histories = useSelector(selectHistories);
-  const hot = useSelector((s) => market === 'tw' && s.radar.regimes.all != null);
+  const hot = useSelector((s) => hasMore(s, market));
   const [tests, setTests] = useState(null); // 先顯示文字，成績算好再補上
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -4507,7 +4525,7 @@ function GuideList() {
           </li>
         ))}
       </ul>
-      <p className="muted small">ATR 是平均每天的波動幅度，月線是 20 日均線，季線是 60 日均線。候選股是型態可列入、分數又在 {PASS} 分以上的個股。這裡的過去成績{hot && '只用熱門股計算，'}不看分數，也不代表之後會一樣。</p>
+      <p className="muted small">ATR 是平均每天的波動幅度，月線是 20 日均線，季線是 60 日均線。候選股是型態可列入、分數又在 {PASS} 分以上的個股。這裡的過去成績{hot && `只用${HOT[market]}計算，`}不看分數，也不代表之後會一樣。</p>
       <Button icon={<Icon name="rewind" />} onClick={() => dispatch(showTests(market))}>看規則回測</Button>
     </div>
   );
@@ -4536,7 +4554,7 @@ function Track() {
   const { market } = useSelector(selectUi);
   const days = useSelector((s) => s.radar.tracks[market]) || [];
   const lost = useSelector((s) => s.radar.lost.includes('macro'));
-  const hot = useSelector((s) => market === 'tw' && s.radar.regimes.all != null);
+  const hot = useSelector((s) => hasMore(s, market));
   const summary = trackSummary(days);
   const index = INDEX_NAMES[market];
   let lead = '還沒有紀錄。每日更新第一次執行後，就會從那一天開始記。';
@@ -4580,7 +4598,7 @@ function Track() {
       )}
       <ul className="muted small notes">
         <li>每天更新後，把當天的候選名單與收盤記下來，之後不再改動，滿 {HOLDS.join('、')} 個交易日就和{index}比較一次。</li>
-        {hot && <li>台股記的是熱門股裡的候選，不是全部台股。</li>}
+        {hot && <li>{MARKETS[market]}記的是{HOT[market]}裡的候選，不是全部。</li>}
         <li>紀錄從這個功能上線那天開始，不會往前補，因為事後重做的名單會用到今天的股票池。之後大跌或離開股票池的個股也算在內。</li>
         <li>沒有計入股利、手續費與稅。過去的成績不代表之後也會一樣。</li>
       </ul>

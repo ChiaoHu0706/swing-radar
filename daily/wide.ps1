@@ -275,3 +275,46 @@ function Update-Wide {
   $path = Join-Path $OutDir 'wide.json'; [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
   [ordered]@{ ok = $true; asOf = $asOf; rows = $n; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); bars = $bars0; barsSha256 = (Get-FileHash $bars0 -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
 }
+
+# ---------- More coins ----------
+# The coins beside the 40 of crypto.json: among the 500 largest, traded for half a million dollars in 24 hours on Binance. In the form of wide.json, and the page treats them the same way:
+#   coins.json      the list with the scores, without the columns only Taiwan has
+#   coinbars.json   one line a coin, stored as bars/crypto-<symbol>
+# Binance gives all the bars with every run, so nothing of the last run is needed but the names.
+$coinLeast = 5e5
+# Prices of coins can have five zeros behind the point
+function ConvertTo-CoinList($List) { '[' + (@(foreach ($x in $List) { if ([double]::IsNaN($x)) { 'null' } else { $x.ToString('G10', $inv) } }) -join ',') + ']' }
+function Update-Coins {
+  $warn = New-Object Collections.ArrayList; $fail = New-Object Collections.ArrayList
+  $pool = Read-Bars 'crypto'; if (-not $pool -or -not $pool['bench']) { throw 'the bars of Bitcoin are missing' }; $bd = $pool['bench'].d; $bc = $pool['bench'].c; $asOf = $bd[-1]
+  $lists = Read-CoinLists; Start-Sleep -Seconds 3; $more = Get-Json 'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=2' 20000
+  $was = @{}; $old = (Get-LastGood 'coins')['stocks']; if ($old) { foreach ($c in $old.code) { $was[[string]$c] = 1 } }
+  $skip = Select-HotCoins $lists; foreach ($s in $pool.Keys) { if (-not $skip.Contains($s)) { $skip[$s] = 1 } }
+  $seen = Select-Coins (@($lists.coins) + @(foreach ($c in $more) { $c })) $lists 200 $coinLeast $skip $was
+  foreach ($s in @($seen.Keys)) { if ($s -match '[/\\"\s]' -or $s -match '^\.') { $seen.Remove($s) } }   # cannot be the name of a document
+  $items = @(Read-Coins $seen $lists.total $fail); if ($fail.Count -gt 0.1 * $seen.Count) { throw "no bars of $($fail.Count) of $($seen.Count) coins" }; if ($fail.Count) { [void]$warn.Add('no bars: ' + ($fail -join ' ')) }
+
+  $words = [ordered]@{}; foreach ($k in 'code', 'name', 'abbr', 'board', 'sector', 'sub', 'themes', 'group', 'spark') { $words[$k] = New-Object Collections.Generic.List[string] }
+  $cols = [ordered]@{}; foreach ($k in @('date', 'close', 'weight', 'was', 'wasSetup', 'value') + @($wideRate.Keys)) { $cols[$k] = New-Object Collections.Generic.List[double] }
+  $young = 0; $stopped = 0; $lines = New-Object Collections.Generic.List[string]
+  foreach ($x in $items) {
+    Remove-After $x.bars ([string]$asOf); $n = $x.bars.d.Count; if (-not $n -or [int]$x.bars.d[$n - 1] -ne $asOf) { $stopped++; continue }; if ($n -le 70) { $young++; continue }
+    $f = New-Object WideStock $x.meta.symbol; $f.Take($x.bars.d, $x.bars.o, $x.bars.h, $x.bars.l, $x.bars.c, $x.bars.v, 1, [int[]]@($asOf), $Bars); $i = $f.Count - 1
+    $d = $f.Days(''); $h = $f.List('h'); $l = $f.List('l'); $c = $f.List('c'); $v = $f.List('v')
+    $r = [SwingScore]::Rate($d, $h, $l, $c, $v, $bd, $bc, $i); if (-not $r) { $stopped++; continue }
+    $w = [SwingScore]::Rate($d, $h, $l, $c, $v, $bd, $bc, $i - 1); $turned = $w -and ($r[2] -ne $w[2] -or ($r[2] -and $r[1] -ne $w[1]))
+    $q = @($x.meta.symbol, $x.meta.name, '', 'crypto', $x.meta.sector, '', $x.meta.themes, '', $f.Spark(60)); $n = 0; foreach ($k in $words.Keys) { $words[$k].Add($q[$n++]) }
+    $cols.date.Add($asOf); $cols.close.Add($c[$i]); $cols.weight.Add([Math]::Round($x.meta.weight, 6)); $cols.was.Add($(if ($turned) { $w[0] } else { [double]::NaN })); $cols.wasSetup.Add($(if ($turned) { $w[1] } else { [double]::NaN }))
+    $sum = 0.0; for ($j = $i - 19; $j -le $i; $j++) { $sum += $v[$j] }; $cols.value.Add([Math]::Round($sum / 200, 1))   # mean of 20 days in US$10,000, the bars have thousands
+    foreach ($k in $wideRate.Keys) { $cols[$k].Add($r[$wideRate[$k][0]]) }
+    $lines.Add((Get-RowJson ([ordered]@{ symbol = 'crypto-' + $x.meta.symbol }) $x.bars))
+  }
+  $n = $lines.Count; if ($n -lt 30 -or $n -lt 0.5 * $was.Count) { throw "only $n more coins have a score, the last good file has $($was.Count)" }
+  $counts = [ordered]@{ symbol = 'counts'; kind = 'counts'; market = 'crypto'; day = $asOf; before = $bd[-2]; listed = $seen.Count; rated = $n; waiting = 0; young = $young; stopped = $stopped }
+  $parts = @('"symbol":"stocks","kind":"stocks","market":"crypto","setups":' + (ConvertTo-JsonList $wideSetups)) + @(foreach ($k in $words.Keys) { '"' + $k + '":' + (ConvertTo-JsonList $words[$k].ToArray()) }) + @(foreach ($k in $cols.Keys) { '"' + $k + '":' + (ConvertTo-CoinList $cols[$k]) })
+  $meta = '{"label":' + (ConvertTo-JsonText '更多幣種') + ',"value":' + (ConvertTo-JsonText '市值前 500 名中，在 Binance 有 USDT 交易對且 24 小時成交 50 萬美元以上的幣種，排除穩定幣、包裝代幣、黃金代幣與股票代幣。上市未滿 70 天的沒有分數，不列入') + '}'
+  $text = '{"rows":[' + "`n{" + ($parts -join ',') + "},`n" + (ConvertTo-RowJson $counts) + "`n" + '],"meta":[' + $meta + ']}'; [void]($text | ConvertFrom-Json)
+  $utf8 = New-Object Text.UTF8Encoding $false; $bars0 = Join-Path $OutDir 'coinbars.json'; [IO.File]::WriteAllText($bars0, '{"rows":[' + "`n" + ($lines -join ",`n") + "`n]}", $utf8)
+  $path = Join-Path $OutDir 'coins.json'; [IO.File]::WriteAllText($path, $text, $utf8)
+  [ordered]@{ ok = $true; asOf = $asOf; rows = $n; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); bars = $bars0; barsSha256 = (Get-FileHash $bars0 -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
+}

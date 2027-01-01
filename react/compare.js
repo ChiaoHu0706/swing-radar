@@ -763,6 +763,32 @@ expect('全部台股 今天的變化', turns([...app.buildChanges({ tw: opened.t
 expect('全部台股 變化的種類', ['in', 'out', 'setup'].every((kind) => nation.changes.some((x) => x.kind === kind)), true);
 expect('全部台股 停在前一天', app.buildWide([sheet, tally(days.at(-2))], opened.tw, inside).changes.length, 0);
 expect('沒有全部台股的資料', [app.buildWide([], opened.tw, inside), app.buildWide([sheet], opened.tw, inside), app.buildWide([sheet, tally(days.at(-1))], [], inside)].map((x) => [x.stocks.length, x.counts].join()).join('|'), '0,|0,|0,');
+// 全部加密貨幣的做法相同，表裡沒有只有台股才有的欄位。成交量已經是千美元，成交值是 20 天的平均，單位是萬美元
+const coinsAll = got.filter((s) => s.market === 'crypto');
+const [hotCoins, moreCoins] = [coinsAll.filter((_, i) => i % 3 === 0), coinsAll.filter((_, i) => i % 3)];
+const coinRow = new Map(opened.crypto.map((r) => [r.symbol, r]));
+const btc = opened.crypto.find((r) => r.bench);
+const coinColumn = (of) => coinsAll.map((s) => of(s) ?? null);
+const coinWas = (s) => { const row = coinRow.get(s.symbol); const was = app.rate(row, btc, row.c.length - 2); return was && (was.candidate !== s.candidate || (s.candidate && was.setup !== s.setup)) ? was : null; };
+const coinSheet = {
+  kind: 'stocks', market: 'crypto', setups,
+  ...Object.fromEntries(['name', 'abbr', 'board', 'sub', 'themes', 'group', 'date', 'close', 'weight', 'score', 'rsi', 'k', 'volr', 'rs20', 'rs60', 'hi20', 'lo20', 'ma20', 'ma60', 'chg', 'ret20', 'value'].map((k) => [k, coinColumn((s) => s[k])])),
+  code: coinColumn((s) => s.symbol), sector: coinColumn((s) => (s.sector === '未分類' ? '' : s.sector)), spark: coinColumn((s) => sketch(s.spark)), setup: coinColumn((s) => setups.indexOf(s.setup)),
+  hits: coinColumn((s) => s.hits.reduce((sum, yes, i) => sum + (yes ? 2 ** i : 0), 0)), kd: coinColumn((s) => s.d), atr: coinColumn((s) => (s.atrp * s.close) / 100),
+  was: coinColumn((s) => coinWas(s)?.score), wasSetup: coinColumn((s) => { const was = coinWas(s); return was && setups.indexOf(was.setup); }),
+};
+const figureOf = (key, s) => app.CONDITIONS[key].of(s, app.moreOf(s, full)) ?? null;
+const market2 = app.buildWide([coinSheet, { ...tally(btc.d.at(-1)), before: btc.d.at(-2) }], opened.crypto, hotCoins, 'crypto');
+expect('全部加密貨幣 檔數', [market2.stocks.length, moreCoins.length > 0].join(), [moreCoins.length, true].join());
+for (const s of market2.stocks) {
+  const old = mine.get(s.key);
+  for (const k of Object.keys(old)) if (!['spark', 'en'].includes(k)) expect(`全部加密貨幣 ${s.symbol} ${k}`, Array.isArray(s[k]) ? s[k].join() : s[k], Array.isArray(old[k]) ? old[k].join() : old[k]);
+}
+for (const s of coinsAll) expect(`加密貨幣成交值 ${s.symbol}`, s.value, coinRow.get(s.symbol).v.slice(-20).reduce((sum, v) => sum + v, 0) / 20 / 10);
+expect('全部加密貨幣 今天的變化', turns([...app.buildChanges({ crypto: opened.crypto }, hotCoins), ...market2.changes]), turns(app.buildChanges({ crypto: opened.crypto }, coinsAll)));
+const both2 = app.buildRegimes(opened, [...got.filter((s) => s.market !== 'crypto'), ...hotCoins, ...market2.stocks]);
+expect('大盤概況 全部加密貨幣', json([both2.coins, both2.all ?? null]), json([regimes.crypto, null]));
+expect('加密貨幣沒有籌碼與基本面', Object.keys(app.CONDITIONS).filter((k) => app.CONDITIONS[k].now).every((k) => market2.stocks.every((s) => figureOf(k, s) == null)), true);
 // 自訂條件：籌碼與基本面用表裡的數字，每一項都要和一檔一檔算的相同
 const figure = (key, s) => app.CONDITIONS[key].of(s, app.moreOf(s, full)) ?? null;
 for (const key of Object.keys(app.CONDITIONS).filter((k) => k !== 'quiet')) {

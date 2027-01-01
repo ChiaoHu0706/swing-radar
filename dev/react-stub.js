@@ -1,6 +1,6 @@
 // 本機預覽 React 版（dev/react.html）時，代替 axios 與 Firebase 登入元件：行情讀 data/，登入與帳號裡的清單都是假的，不連 Google。加密貨幣現價是真的。
 // 用法：/react/ 直接看；?fail=market 讓讀取失敗，?fail=quota 額度用完，?fail=us 讓美股少一段，?fail=macro 讓總經與籌碼整份缺少，?fail=history 讀不到一年份的籌碼，?empty 還沒有資料
-// 全部台股：?fail=wide 還沒有這份資料，?fail=broken 這份少一段，?fail=bars 點開的明細讀不到，?slow=2000 明細慢 2 秒才到
+// 全部台股與更多幣種：?fail=wide、?fail=coins 還沒有這份資料，?fail=broken 這份少一段，?fail=bars 點開的明細讀不到，?slow=2000 明細慢 2 秒才到
 // 按「用 Google 登入同步」就以 ?user= 的名字登入（預設 demo），「雲端」存在這個瀏覽器的 dev-cloud。?fail=auth 登入元件載不到，?fail=popup 登入視窗被擋，?fail=sync 存取被拒絕，?fail=extras 只有自訂條件與股數被拒絕
 // 開著的頁面可以改 devFail：另外還有 'offline' 連不上資料庫，'race' 寫入前被別的裝置搶先一次，'old' 登入太久，登入紀錄刪不掉
 import axios, { AxiosError } from 'axios-real';
@@ -25,15 +25,16 @@ async function market(place) {
   if (window.devFail === 'market') return null;
   if (window.devFail === 'quota') return { status: 429, data: {} };
   const wide = window.devFail !== 'wide' && (await fetch('/data/wide.json', { method: 'HEAD' })).ok;
-  const all = (await Promise.all(['tw', 'us', 'crypto', 'ratings', 'macro', ...(wide ? ['wide'] : [])].filter((m) => window.devFail !== m || m === 'us').map(partsOf))).flat().reverse();
+  const coins = window.devFail !== 'coins' && (await fetch('/data/coins.json', { method: 'HEAD' })).ok;
+  const all = (await Promise.all(['tw', 'us', 'crypto', 'ratings', 'macro', ...(wide ? ['wide'] : []), ...(coins ? ['coins'] : [])].filter((m) => window.devFail !== m || m === 'us').map(partsOf))).flat().reverse();
   if (window.devFail === 'broken') all.find(({ document: { fields: f } }) => f.market.stringValue === 'wide').document.fields.n.integerValue = '2';
   return { status: 200, data: window.devFail === 'us' ? all.filter(({ document: { fields: f } }) => !(f.market.stringValue === 'us' && f.i.integerValue === '1')) : all };
 }
-// 熱門股以外的明細。data/bars.json 一行一檔，第一次要用時讀一次
+// 熱門以外的明細。data/bars.json 與 data/coinbars.json 一行一檔，第一次要用時讀一次
 let lines = null;
 async function single(names) {
   if (window.devFail === 'bars') return null;
-  lines ||= fetch('/data/bars.json').then((r) => r.text()).then((text) => new Map(text.split('\n').filter((x) => x.startsWith('{"symbol"')).map((x) => [x.slice(11, x.indexOf('"', 11)), x.replace(/,$/, '')])));
+  lines ||= Promise.all(['bars', 'coinbars'].map((name) => fetch(`/data/${name}.json`).then((r) => (r.ok ? r.text() : '')))).then((texts) => new Map(texts.join('\n').split('\n').filter((x) => x.startsWith('{"symbol"')).map((x) => [x.slice(11, x.indexOf('"', 11)), x.replace(/,$/, '')])));
   const all = await lines;
   await wait(Number(query.get('slow')) || 0);
   return {

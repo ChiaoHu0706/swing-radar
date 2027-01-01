@@ -255,6 +255,33 @@ Test-That 'without Yahoo the list goes on with the exchanges' ($r.ok -and $b.row
 $why = Get-Why { Update-Wide }; Test-That 'a list that has lost a tenth of its stocks is refused, and the files of the last run stay' ($why -match 'only 160 stocks have a score' -and -not (Test-Path (Join-Path $work 'wide.json')) -and -not (Test-Path (Join-Path $work 'bars.json')) -and (Test-Path (Join-Path (Join-Path $work 'last-good') 'bars.json'))) $why
 foreach ($q in $real.parts.Keys) { Set-Item "function:$q" $real.parts[$q] }; $script:facts = @{}; $script:dayMaps = @{}; $old = [ordered]@{}
 
+# The coins beside the pool, with the real bars of the pool under other names: CoinGecko and Binance are made up
+foreach ($m in 'crypto', 'coins', 'coinbars') { foreach ($p in $work, (Join-Path $work 'last-good')) { Remove-Item (Join-Path $p "$m.json") -Force -ErrorAction Ignore } }; Copy-Item (Join-Path $Data 'crypto.json') (Join-Path $work 'crypto.json'); $script:lastGood = @{}; $script:coinLists = $null
+$pool = Read-Bars 'crypto'; $clock = $now; $ixCoin = @{ X2 = @('layer-1') }; $btc = $pool['BTC'].row; $eth = $pool['ETH'].row; foreach ($q in 'Get-Json', 'Get-Batch') { $real.parts[$q] = (Get-Item "function:$q").ScriptBlock }
+$ms = { param($d) [DateTimeOffset]::ParseExact("$d +00:00", 'yyyyMMdd zzz', $inv).ToUnixTimeMilliseconds() }; $now = [DateTimeOffset]::ParseExact("$($btc.d[-1]) +00:00", 'yyyyMMdd zzz', $inv).AddDays(1.5)
+$klines = { param($row, $n, $drop = 0, $k = 1) $c = $row.d.Count; '[' + (@(for ($i = $c - $n; $i -lt $c - $drop; $i++) { '[' + (& $ms $row.d[$i]) + ',"' + ((@(foreach ($x in 'o', 'h', 'l', 'c') { ($k * [double]$row.$x[$i]).ToString('R', $inv) })) -join '","') + '","1",0,"' + (1000 * [double]$row.v[$i]).ToString('R', $inv) + '"]' }) -join ',') + ']' }
+$fake = { param($s, $price, $name = "n$s") [pscustomobject]@{ symbol = $s.ToLower(); name = $name; current_price = $price; high_24h = $price * 1.1; low_24h = $price; market_cap = 1e9 } }
+$extras = @(1..40 | ForEach-Object { "X$_" }); $hots = @($pool.Keys | Where-Object { $_ -ne 'bench' }); $volumes = @{ THIN = 4e5; SLIM = 2e5; MIXED = 9e6; GOLDY = 9e6; NVDAB = 9e6; YOUNG = 9e6; HALT = 9e6; PEG = 9e6 }; foreach ($s in $hots) { $volumes[$s] = 9e6 }; foreach ($s in $extras) { $volumes[$s] = 6e5 }
+function Get-Json([string]$Url, [int]$WaitMs) {
+  if ($Url -like '*global*') { return [pscustomobject]@{ data = [pscustomobject]@{ total_market_cap = [pscustomobject]@{ usd = 1e12 } } } }
+  if ($Url -like '*ticker*') { return @(foreach ($s in $volumes.Keys) { [pscustomobject]@{ symbol = $s + 'USDT'; quoteVolume = $volumes[$s].ToString($inv); lastPrice = '2' } }) }
+  if ($Url -like '*page=1') { return @(foreach ($s in $hots) { & $fake $s 2 }) + @(foreach ($s in $extras[0..19]) { & $fake $s 2 }) }
+  @(foreach ($s in $extras[20..39] + 'THIN', 'SLIM', 'YOUNG', 'HALT') { & $fake $s 2 }) + @((& $fake 'MIXED' 3), (& $fake 'GOLDY' 2 'Some Gold'), (& $fake 'NVDAB' 2 'NVIDIA (bStocks Tokenized Stock)'), [pscustomobject]@{ symbol = 'peg'; name = 'Peg'; current_price = 1; high_24h = 1; low_24h = 1; market_cap = 1e9 })
+}
+$tiny = 1e-9; $answer = & $klines $eth 200; $calls = New-Object Collections.ArrayList
+function Get-Batch($Urls) { $o = @{}; foreach ($u in $Urls) { [void]$calls.Add($u); $o[$u] = if ($u -match '=YOUNGUSDT') { & $klines $eth 30 } elseif ($u -match '=HALTUSDT') { & $klines $eth 200 2 } elseif ($u -match '=X1USDT') { & $klines $eth 200 0 $tiny } else { $answer } }; $o }
+function Start-Sleep {}
+$r = Update-Coins; $j = [IO.File]::ReadAllText($r.file, [Text.Encoding]::UTF8) | ConvertFrom-Json; $s = $j.rows[0]; $c = $j.rows[1]; $i = [Array]::IndexOf($s.code, 'X2'); $low = [Array]::IndexOf($s.code, 'X1'); $n = $eth.d.Count
+Test-That 'more coins: neither the pool nor what trades little, is pegged, gold, a stock or another coin of that name' ($r.ok -and ($s.code -join ',') -eq ($extras -join ',') -and $calls.Count -eq 42 -and $c.young -eq 1 -and $c.stopped -eq 1 -and $c.rated -eq 40 -and $c.day -eq $btc.d[-1]) "$($s.code -join ',') $($c | ConvertTo-Json -Compress)"
+$want = [SwingScore]::Rate([int[]]$eth.d[($n - 200)..($n - 1)], [double[]]$eth.h[($n - 200)..($n - 1)], [double[]]$eth.l[($n - 200)..($n - 1)], [double[]]$eth.c[($n - 200)..($n - 1)], [double[]]$eth.v[($n - 200)..($n - 1)], $pool['bench'].d, $pool['bench'].c, 199)
+Test-That 'their score is the one the pool gets' ($s.score[$i] -eq $want[0] -and $s.setup[$i] -eq $want[1] -and [Math]::Abs($s.ma60[$i] / $want[13] - 1) -lt 1e-8 -and $s.spark[$i].Length -eq 60 -and $s.weight[$i] -eq 0.1 -and $s.sector[$i] -eq '公鏈 L1') "$($s.score[$i]) of $($want[0])"
+Test-That 'a price far below a cent keeps its digits' ($s.close[$low] -gt 0 -and [Math]::Abs($s.close[$low] / ($tiny * [double]$eth.c[-1]) - 1) -lt 1e-3 -and [Math]::Abs($s.atr[$low] / ($tiny * $want[14]) - 1) -lt 1e-2) "$($s.close[$low]) $($s.atr[$low])"
+$lines = @(([IO.File]::ReadAllText($r.bars, [Text.Encoding]::UTF8) | ConvertFrom-Json).rows); Test-That 'every one of them has its bars' ($lines.Count -eq 40 -and $lines[1].symbol -eq 'crypto-X2' -and $lines[1].d.Count -eq 200 -and $lines[1].c[-1] -eq $eth.c[-1]) "$($lines.Count) $($lines[1].symbol)"
+$t = [IO.File]::ReadAllText($r.file, [Text.Encoding]::UTF8).Replace('"X40"', '"THIN"').Replace('"X39"', '"SLIM"'); [IO.File]::WriteAllText((Join-Path $work 'last-good/coins.json'), $t); Remove-Item $r.file; $script:lastGood = @{}; $r = Update-Coins; $s = ([IO.File]::ReadAllText($r.file, [Text.Encoding]::UTF8) | ConvertFrom-Json).rows[0]
+Test-That 'one that was listed stays until it falls below half of the limit' ($s.code -contains 'THIN' -and $s.code -notcontains 'SLIM' -and $s.code.Count -eq 41) "$($s.code.Count)"
+function Get-Batch($Urls) { $o = @{}; foreach ($u in @($Urls)[0..29]) { $o[$u] = $answer }; $o }; $why = Get-Why { Update-Coins }; Test-That 'too many coins without an answer refuse the file' ($why -match '^no bars of \d+ of \d+ coins') $why
+foreach ($q in 'Get-Json', 'Get-Batch') { Set-Item "function:$q" $real.parts[$q] }; $now = $clock; $script:coinLists = $null; $script:lastGood = @{}
+
 # The record of the candidates, with the real bars of Taiwan. Lists of earlier days: one name still in the pool, one that has left it and cannot be found
 foreach ($m in 'tw', 'us', 'crypto') { foreach ($p in $work, (Join-Path $work 'last-good')) { Remove-Item (Join-Path $p "$m.json") -Force -ErrorAction Ignore } }
 Copy-Item (Join-Path $Data 'tw.json') (Join-Path $work 'tw.json'); $script:lastGood = @{}

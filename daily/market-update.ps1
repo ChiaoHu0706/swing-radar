@@ -1,13 +1,13 @@
-﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json, history.json, wide.json with bars.json, and summary.json to -OutDir.
+﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json, history.json, wide.json with bars.json, coins.json with coinbars.json, and summary.json to -OutDir.
 # Each market stands alone: one that fails or does not pass its checks is reported with ok=false and must not be published. The files of the last good run move to last-good\, where a gap can be filled from.
 # Sources: TWSE / TPEx open data, Yahoo Finance chart API, SSGA (SPY, DIA) and Invesco (QQQ, SOXQ) holdings, Binance, CoinGecko. Reads classes.json and keeps index-weights.json beside this script. -Only limits a test run to some markets.
 # The files carry no fetch time, so an unchanged market gives the same sha256 and need not be uploaded again.
 # Runs on Windows PowerShell 5.1 and on PowerShell 7 (Windows, Linux).
 # Only finished daily bars are kept. -LoadOnly defines the functions and stops, for tests.
-param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings', 'macro', 'history', 'wide'), [switch]$LoadOnly)
+param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'coins', 'ratings', 'macro', 'history', 'wide'), [switch]$LoadOnly)
 
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings', 'macro', 'history', 'wide' -notcontains $m) { throw "-Only knows tw, us, crypto, ratings, macro, history and wide, not '$m'" } }
+foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'coins', 'ratings', 'macro', 'history', 'wide' -notcontains $m) { throw "-Only knows tw, us, crypto, coins, ratings, macro, history and wide, not '$m'" } }
 $watch = [Diagnostics.Stopwatch]::StartNew()
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = 12
@@ -385,34 +385,49 @@ function Update-Us {
 }
 
 # ---------- Crypto ----------
-function Update-Crypto {
-  $warn = New-Object Collections.ArrayList; $items = New-Object Collections.ArrayList
+# What CoinGecko and Binance list right now, read once for both lists of coins
+function Read-CoinLists {
+  if ($script:coinLists) { return $script:coinLists }
   $total = [double](Get-Json 'https://api.coingecko.com/api/v3/global' 20000).data.total_market_cap.usd; Start-Sleep -Seconds 2
-  $cg = Get-Json 'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=150&page=1' 20000
+  $cg = Get-Json 'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1' 20000
   $vol = @{}; $px = @{}; foreach ($t in (Get-Json 'https://data-api.binance.vision/api/v3/ticker/24hr')) { if ($t.symbol.EndsWith('USDT')) { $vol[$t.symbol] = [double]::Parse($t.quoteVolume, $inv); $px[$t.symbol] = [double]::Parse($t.lastPrice, $inv) } }
-  $seen = [ordered]@{}
-  foreach ($c in $cg) {
-    if ($seen.Count -ge 40) { break }
-    $sym = $c.symbol.ToUpper(); $pair = $sym + 'USDT'
+  $script:coinLists = @{ total = $total; coins = @(foreach ($c in $cg) { $c }); vol = $vol; px = $px }; $script:coinLists
+}
+# The first -Most coins that trade for at least -Least dollars in 24 hours. Those in -Listed stay until they fall below half of it, so a coin near the limit does not come and go every day
+function Select-Coins($Coins, $Lists, [int]$Most, [double]$Least, $Skip = @{}, $Listed = @{}) {
+  $seen = [ordered]@{}; $vol = $Lists.vol; $px = $Lists.px
+  foreach ($c in $Coins) {
+    if ($seen.Count -ge $Most) { break }
+    $sym = $c.symbol.ToUpper(); $pair = $sym + 'USDT'; $need = if ($Listed.ContainsKey($sym)) { $Least / 2 } else { $Least }
     $pegged = [Math]::Abs([double]$c.current_price - 1) -lt 0.03 -and ([double]$c.high_24h - [double]$c.low_24h) -lt 0.02
-    if ($pegged -or $seen.Contains($sym) -or -not $vol.ContainsKey($pair) -or $vol[$pair] -lt 3e6 -or $c.name -match 'Wrapped|Staked|Gold|USD|Euro') { continue }
+    if ($pegged -or $seen.Contains($sym) -or $Skip.Contains($sym) -or -not $vol.ContainsKey($pair) -or $vol[$pair] -lt $need -or $c.name -match 'Wrapped|Staked|Gold|USD|Euro|Tokenized') { continue }
     # same ticker, different coin: skip when the two prices disagree
-    if ([Math]::Abs($px[$pair] / [double]$c.current_price - 1) -gt 0.05) { continue }
+    if (-not ([double]$c.current_price -gt 0) -or [Math]::Abs($px[$pair] / [double]$c.current_price - 1) -gt 0.05) { continue }
     $seen[$sym] = $c
   }
-  $link = @{}; foreach ($s in $seen.Keys) { $link[$s] = "https://data-api.binance.vision/api/v3/klines?symbol=$([Uri]::EscapeDataString($s + 'USDT'))&interval=1d&limit=$($Bars + 1)" }
-  $got = Get-Batch @($link.Values); $today = [DateTimeOffset]::new($now.UtcDateTime.Date, [TimeSpan]::Zero).ToUnixTimeMilliseconds(); $fail = @()
-  foreach ($s in $seen.Keys) {
+  $seen
+}
+# The pool of crypto.json
+function Select-HotCoins($Lists) { Select-Coins @($Lists.coins | Select-Object -First 150) $Lists 40 3e6 }
+# Daily bars and description of the given coins. Returns the items, and the coins without an answer in -Fail
+function Read-Coins($Seen, [double]$Total, $Fail) {
+  $link = @{}; foreach ($s in $Seen.Keys) { $link[$s] = "https://data-api.binance.vision/api/v3/klines?symbol=$([Uri]::EscapeDataString($s + 'USDT'))&interval=1d&limit=$($Bars + 1)" }
+  $got = Get-Batch @($link.Values); $today = [DateTimeOffset]::new($now.UtcDateTime.Date, [TimeSpan]::Zero).ToUnixTimeMilliseconds()
+  foreach ($s in $Seen.Keys) {
     try {
       $lists = New-Bars
       foreach ($x in ($got[$link[$s]] | ConvertFrom-Json)) { if ([long]$x[0] -lt $today) { $lists.d.Add([DateTimeOffset]::FromUnixTimeMilliseconds([long]$x[0]).ToString('yyyyMMdd', $inv)); $lists.o.Add((Format-Coin $x[1])); $lists.h.Add((Format-Coin $x[2])); $lists.l.Add((Format-Coin $x[3])); $lists.c.Add((Format-Coin $x[4])); $lists.v.Add([Math]::Round([double]::Parse($x[7], $inv) / 1000).ToString('0', $inv)) } }
       if (-not $lists.d.Count) { throw 'no finished bars' }
       $tags = @(); if ($ixCoin.ContainsKey($s)) { $tags = @($ixCoin[$s] | ForEach-Object { $coin[$_] }) }
-      [void]$items.Add(@{ meta = [ordered]@{ symbol = $s; name = [string]$seen[$s].name; board = 'crypto'; bench = ($s -eq 'BTC'); weight = 100 * [double]$seen[$s].market_cap / $total; sector = $(if ($tags) { $tags[0] } else { '其他' }); sub = ''; themes = ($tags -join $sep); group = '' }; bars = $lists })
-    } catch { $fail += $s }
+      @{ meta = [ordered]@{ symbol = $s; name = [string]$Seen[$s].name; board = 'crypto'; bench = ($s -eq 'BTC'); weight = 100 * [double]$Seen[$s].market_cap / $Total; sector = $(if ($tags) { $tags[0] } else { '其他' }); sub = ''; themes = ($tags -join $sep); group = '' }; bars = $lists }
+    } catch { [void]$Fail.Add($s) }
   }
+}
+function Update-Crypto {
+  $warn = New-Object Collections.ArrayList; $fail = New-Object Collections.ArrayList
+  $lists = Read-CoinLists; $seen = Select-HotCoins $lists; $items = @(Read-Coins $seen $lists.total $fail)
   if ($fail.Count) { [void]$warn.Add('no bars: ' + ($fail -join ' ')) }
-  Save-Market 'crypto' $items @(@('權值占比', '個別市值 ÷ 加密貨幣總市值，抓取當下的 CoinGecko 數字'), @('幣種池', '市值前 150 名中，在 Binance 有 USDT 交易對且 24 小時成交 300 萬美元以上的幣種，依市值取最多 40 種，排除穩定幣、包裝代幣與黃金代幣'), @('分類來源', 'CoinGecko 類別'), @('日線', 'Binance 現貨，以 UTC 換日，成交量單位為千 USDT；未收盤的當日日線不列入')) @{ minRows = 20; maxAgeDays = 2; want = $seen.Count; top = @($seen.Keys | Select-Object -First 3); long = 0.7 } $warn
+  Save-Market 'crypto' $items @(@('權值占比', '個別市值 ÷ 加密貨幣總市值，抓取當下的 CoinGecko 數字'), @('幣種池', '市值前 150 名中，在 Binance 有 USDT 交易對且 24 小時成交 300 萬美元以上的幣種，依市值取最多 40 種，排除穩定幣、包裝代幣、黃金代幣與股票代幣'), @('分類來源', 'CoinGecko 類別'), @('日線', 'Binance 現貨，以 UTC 換日，成交量單位為千 USDT；未收盤的當日日線不列入')) @{ minRows = 20; maxAgeDays = 2; want = $seen.Count; top = @($seen.Keys | Select-Object -First 3); long = 0.7 } $warn
 }
 
 # ---------- Analyst ratings ----------
@@ -515,7 +530,7 @@ function Update-Ratings {
 # ---------- Every stock of Taiwan ----------
 . (Join-Path $PSScriptRoot 'wide.ps1')
 
-$script:twLists = $null; $script:facts = @{}; $script:dayMaps = @{}
+$script:twLists = $null; $script:coinLists = $null; $script:facts = @{}; $script:dayMaps = @{}
 $script:closes = [ordered]@{}; $script:otcCodes = @{}; $script:splits = @{}; $script:divs = @{}; $script:exNext = @{}
 if ($LoadOnly) { return }
 $keep = Join-Path $OutDir 'last-good'; if (-not (Test-Path $keep)) { New-Item -ItemType Directory -Path $keep -Force | Out-Null }
@@ -525,7 +540,7 @@ $cls = [IO.File]::ReadAllText($classFile, [Text.Encoding]::UTF8) | ConvertFrom-J
 $ixFine = Get-Index $cls.fine; $ixTheme = Get-Index $cls.theme; $ixGroup = Get-Index $cls.group; $ixCoin = Get-Index $cls.crypto
 $built = if ($cls.builtAt) { [DateTime]::ParseExact([string]$cls.builtAt, 'yyyy-MM-dd', $inv) } else { (Get-Item $classFile).LastWriteTimeUtc }
 $result = [ordered]@{ generatedAt = $stamp; classesAgeDays = [int]([DateTime]::UtcNow - $built).TotalDays; markets = [ordered]@{} }
-foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }), @('history', { Update-History }), @('wide', { Update-Wide }))) {
+foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('coins', { Update-Coins }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }), @('history', { Update-History }), @('wide', { Update-Wide }))) {
   if ($Only -notcontains $m[0]) { continue }
   try { $result.markets[$m[0]] = & $m[1] } catch { $result.markets[$m[0]] = [ordered]@{ ok = $false; reason = $_.Exception.Message } }
   # written after every market, so a run that is stopped half-way still says what it got

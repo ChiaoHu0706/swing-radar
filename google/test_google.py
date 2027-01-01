@@ -138,14 +138,14 @@ def update():
     store, seen = publish.Store(PROJECT, 'owner', HOST), {}
     commit = publish.Store.commit
 
-    def day(answers, age=1, single=bars(c1101=10, c2330=2000), refuse=False):
+    def day(answers, age=1, single=bars(c1101=10, c2330=2000), refuse=False, coins=b''):
         """One run with made-up answers: {market: file content, or the reason it failed}, and the file of the single stocks."""
         seen.update(wrote=[], gone=[], steps=0)
 
         def fetch(only, first):
             path = cloud.DATA / 'bars.json'
             seen.update(first=list(first), had={m: (cloud.DATA / (m + '.json')).read_bytes() for m in only if (cloud.DATA / (m + '.json')).exists()}, bars=path.read_bytes() if path.exists() else None)
-            good = {m: ({'asOf': 20261225, 'rows': 3, 'warnings': [], 'stocks': publish.lines(single)}, answers[m]) for m in only if isinstance(answers[m], bytes)}
+            good = {m: ({'asOf': 20261225, 'rows': 3, 'warnings': [], 'stocks': publish.lines(coins if m == 'coins' else single)}, answers[m]) for m in only if isinstance(answers[m], bytes)}
             return good, {m: answers[m] for m in only if m not in good}, age
 
         def noted(self, put, drop=()):
@@ -166,7 +166,7 @@ def update():
         except SystemExit as e:
             return e.code, out.getvalue()
 
-    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000), 'wide': body(9, 200000)}
+    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'coins': body(12, 20000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000), 'wide': body(9, 200000)}
     code, _ = day(one)
     docs = publish.stored(store)
     check('the first run stores every market', code == 0 and seen['first'] == list(publish.MARKETS) and all(publish.join(docs, m) == one[m] for m in one), (code, sorted(docs)))
@@ -180,6 +180,13 @@ def update():
     check('only the stocks that changed are written', seen['wrote'] == ['1101', '6488'] and b'[11]' in publish.stored_bars(store)['1101'].encode(), seen['wrote'])
     day(one, single=bars(c1101=11, c6488=500))
     check('one that is gone from the lists is removed', (seen['wrote'], seen['gone']) == ([], ['2330']) and sorted(store.read('bars')) == ['1101', '6488'], (seen['wrote'], seen['gone']))
+    day(one, single=bars(c1101=11, c6488=500), coins=bars(**{'ccrypto-ABC': 1, 'ccrypto-幣': 2}))
+    check('coins are stored beside the stocks', seen['wrote'] == ['crypto-ABC', 'crypto-幣'] and seen['gone'] == [] and sorted(store.read('bars')) == ['1101', '6488', 'crypto-ABC', 'crypto-幣'], (seen['wrote'], seen['gone']))
+    day(one, single=bars(c1101=11, c6488=500), coins=bars(**{'ccrypto-ABC': 1}))
+    check('a coin that leaves takes no stock with it, and the stocks are read back without the coins', (seen['wrote'], seen['gone']) == ([], ['crypto-幣']) and seen['bars'] == bars(c1101=11, c6488=500), (seen['wrote'], seen['gone'], seen['bars']))
+    day(dict(one, coins='CoinGecko answered 429'), single=bars(c1101=11, c6488=500))
+    check('without the list of coins their bars stay', seen['gone'] == [] and 'crypto-ABC' in store.read('bars'), seen['gone'])
+    day(one, single=bars(c1101=11, c6488=500))
     store.commit({'bars/1101': {'gz': b'broken'}})
     code, text = day(one, single=bars(c1101=11, c6488=500))
     check('a damaged one is fetched and stored again', code == 0 and 'bars/1101: the stored copy is damaged' in text and seen['bars'] == bars(c6488=500) and seen['wrote'] == ['1101'], (text, seen['bars'], seen['wrote']))
