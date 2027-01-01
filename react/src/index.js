@@ -10,7 +10,7 @@ import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.9.0';
+const VERSION = '2.9.1';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -772,14 +772,17 @@ function weeklyOf(bars) {
   weeks.set(bars, w);
   return w;
 }
+// K 線圖的均線是幾天，週線是幾週。20 天是月線，60 天是季線。日線合成的週線只有 80 根左右，所以不畫 60 週
+const AVERAGES = [5, 10, 20, 60];
+const averagesIn = (span) => (span === WEEKLY ? [5, 10, 20] : AVERAGES);
 // K 線圖要畫的最後幾根。均線用全部的資料算，所以最左邊那幾根也有值
-function candlesOf(bars, count, fast = 20, slow = 60) {
+function candlesOf(bars, count, lengths = AVERAGES) {
   const cut = (a) => a.slice(-count);
   const { d, o, h, l, c, v } = bars;
-  return { d: cut(d), o: cut(o), h: cut(h), l: cut(l), c: cut(c), v: cut(v), fast: cut(sma(c, fast)), slow: cut(sma(c, slow)), chg: cut(c.map((x, i) => (i ? 100 * (x / c[i - 1] - 1) : null))) };
+  return { d: cut(d), o: cut(o), h: cut(h), l: cut(l), c: cut(c), v: cut(v), ma: Object.fromEntries(lengths.map((n) => [n, cut(sma(c, n))])), chg: cut(c.map((x, i) => (i ? 100 * (x / c[i - 1] - 1) : null))) };
 }
-// 依期間用日線或週線。日線的均線是月線與季線，週線用全部的資料，均線是 10 週與 20 週
-const chartOf = (bars, span, market) => (span === WEEKLY ? { ...candlesOf(weeklyOf(bars), Infinity, 10, 20), from: weeklyOf(bars).from } : candlesOf(bars, spanBars(span, market)));
+// 依期間用日線或週線，週線用全部的資料
+const chartOf = (bars, span, market) => (span === WEEKLY ? { ...candlesOf(weeklyOf(bars), Infinity, averagesIn(span)), from: weeklyOf(bars).from } : candlesOf(bars, spanBars(span, market)));
 // K 線圖下面可以加的指標。前 warm 根的資料還不夠，所以不畫。marks 是參考線，沒有 range 的就依數值決定上下限
 const SIGNS = {
   rsi: { name: 'RSI', title: 'RSI 14', warm: 14, range: [0, 100], marks: [70, 30], lines: (x) => [['', x.rsi]] },
@@ -2321,12 +2324,15 @@ const fillManual = (change) => (dispatch, getState) => {
 };
 
 
-// 畫面的偏好，每台裝置各自記。light 是滑鼠特效，wall 是用圖牆看波段選股的清單，signs 是 K 線圖下面加了哪些指標
+// 畫面的偏好，每台裝置各自記。light 是滑鼠特效，wall 是用圖牆看波段選股的清單，signs 是 K 線圖下面加了哪些指標，averages 是 K 線圖畫哪幾條均線
 const viewSlice = createSlice({
   name: 'view',
   initialState: () => {
     const kept = readJson(VIEW_KEY);
-    return { light: kept?.light !== false, wall: kept?.wall === true, signs: Object.keys(SIGNS).filter((key) => [].concat(kept?.signs).includes(key)) };
+    return {
+      light: kept?.light !== false, wall: kept?.wall === true, signs: Object.keys(SIGNS).filter((key) => [].concat(kept?.signs).includes(key)),
+      averages: AVERAGES.filter((n) => !Array.isArray(kept?.averages) || kept.averages.includes(n)),
+    };
   },
   reducers: {
     setView: (state, { payload }) => { Object.assign(state, payload); },
@@ -2527,7 +2533,10 @@ function useCursor(count, cells = false) {
 }
 
 /* ========== 畫面：K 線圖 ========== */
-const averagesOf = (span) => [['fast', span === WEEKLY ? '10 週線' : '月線', '--line-ma20'], ['slow', span === WEEKLY ? '20 週線' : '季線', '--line-ma60']];
+const averageName = (n, span) => (span === WEEKLY ? `${n} 週線` : { 20: '月線', 60: '季線' }[n] || `${n} 日線`);
+const averageColor = (n) => `var(--line-ma${n})`;
+const averagePaths = (k, lengths, x, y) => lengths.map((n) => ({ n, d: linePath(k.ma[n], x, y) })).reverse(); // 天數少的最後畫，疊在最上面
+const Averages = ({ lines }) => lines.map(({ n, d }) => <path key={n} className="average" d={d} style={{ stroke: averageColor(n) }} />);
 const SIGN_COLORS = ['--line-close', '--line-ma20'];
 const signText = (pane, v) => (v == null ? '—' : v.toLocaleString('zh-TW', pane.columns ? { maximumSignificantDigits: 4 } : { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−'));
 const VOLUMES = { tw: ['張', 1], us: ['股', 1], crypto: ['美元', 1000] }; // 單位，以及資料裡的 1 是多少
@@ -2561,11 +2570,25 @@ const SpanPicker = ({ label, weekly }) => {
   const options = Object.entries(SPANS).map(([value, [text]]) => ({ value, label: text }));
   return <Segmented aria-label={label} value={span === WEEKLY && !weekly ? 'year' : span} onChange={(v) => dispatch(setSpan(v))} options={weekly ? [...options, { value: WEEKLY, label: '週 K' }] : options} />;
 };
+const flipped = (all, on, key) => all.filter((x) => on.includes(x) !== (x === key));
+// 均線的圖例，也是開關：顏色、名稱，以及指到那天的數值
+function AveragePicker({ span, ma, at }) {
+  const dispatch = useDispatch();
+  const shown = useSelector((s) => s.view.averages);
+  return (
+    <div className="k-lines" role="group" aria-label="K 線圖上的均線">
+      {averagesIn(span).map((n) => {
+        const on = shown.includes(n);
+        return <button key={n} type="button" className="pill" aria-pressed={on} title={`${n} ${span === WEEKLY ? '週' : '日'}均線，按一下${on ? '收起' : '畫出來'}`} onClick={() => dispatch(keepView({ averages: flipped(AVERAGES, shown, n) }))}><i style={{ background: averageColor(n) }} /><span>{averageName(n, span)}</span> <b>{price(ma[n][at])}</b></button>;
+      })}
+    </div>
+  );
+}
 // 要在 K 線圖下面加哪些指標，可以一起開
 function SignPicker() {
   const dispatch = useDispatch();
   const signs = useSelector((s) => s.view.signs);
-  const flip = (key) => dispatch(keepView({ signs: Object.keys(SIGNS).filter((x) => signs.includes(x) !== (x === key)) }));
+  const flip = (key) => dispatch(keepView({ signs: flipped(Object.keys(SIGNS), signs, key) }));
   return <div className="k-signs" role="group" aria-label="K 線圖下面加上指標">{Object.entries(SIGNS).map(([key, { name }]) => <button key={key} type="button" className="pill" aria-pressed={signs.includes(key)} title={signs.includes(key) ? `收起 ${name}` : `在下面加上 ${name}`} onClick={() => flip(key)}>{name}</button>)}</div>;
 }
 // 一格指標。柱是正的紅、負的綠，線的名稱與指到那天的數值由標題顯示
@@ -2600,7 +2623,7 @@ function MoreChips({ shown }) {
 // 主圖是 K 棒、均線與停損目標，下面是成交量，台股再加法人買賣超，最後是自己加的指標。單位不同，所以各畫一格，時間對齊
 function CandleChart({ stock: s, extra }) {
   const { span } = useSelector(selectUi);
-  const signs = useSelector((x) => x.view.signs);
+  const { signs, averages } = useSelector((x) => x.view);
   const weekly = span === WEEKLY;
   const bars = useSelector((x) => x.radar.closes[s.key]);
   const held = useSelector((x) => (s.market === 'tw' ? x.radar.chips[s.symbol] : undefined));
@@ -2617,25 +2640,23 @@ function CandleChart({ stock: s, extra }) {
   const { at, active, events } = useCursor(count, true);
   const x = (i) => (100 * (i + 0.5)) / count;
   const panes = useMemo(() => signs.map((key) => signOf(weekly ? weeklyOf(bars) : bars, key, count)), [signs, weekly, bars, count]);
-  const averages = averagesOf(span);
   const levels = useMemo(() => [['目標參考', s.target], ['停損參考', s.stop]].filter(([, v]) => v > 0), [s]);
   const art = useMemo(() => {
-    const { lo, hi, y } = scaleOf([...k.h, ...k.l, ...k.fast, ...k.slow, ...levels.map(([, v]) => v)], count);
+    const drawn = averagesIn(span).filter((n) => averages.includes(n)); // 收起來的均線不影響圖的上下限
+    const { lo, hi, y } = scaleOf([...k.h, ...k.l, ...drawn.flatMap((n) => k.ma[n]), ...levels.map(([, v]) => v)], count);
     const { x: mid, w, most, sides } = candlePaths(k, y);
     const totals = (nets || []).map((r) => r?.total ?? 0);
     const net = { hi: Math.max(0, ...totals), lo: Math.min(0, ...totals), up: '', down: '' };
     const level = (v) => (100 * (net.hi - v)) / (net.hi - net.lo || 1);
     totals.forEach((v, i) => { if (v) net[v > 0 ? 'up' : 'down'] += cellPath(mid(i), w, level(v), level(0)); });
-    return { y, w, most, sides, net: { ...net, zero: level(0) }, ticks: ticksOf(lo, hi, 7), fast: linePath(k.fast, mid, y), slow: linePath(k.slow, mid, y), times: dateTicks(k.d) };
-  }, [k, nets, levels, count]);
+    return { y, w, most, sides, net: { ...net, zero: level(0) }, ticks: ticksOf(lo, hi, 7), lines: averagePaths(k, drawn, mid, y), times: dateTicks(k.d) };
+  }, [k, nets, levels, count, span, averages]);
   const [unit, scale] = VOLUMES[s.market];
   const volume = (v) => (s.market === 'tw' ? num(v, 0) : compact(v * scale));
   const net = nets?.[at];
   const gaps = (dates?.past || []).map((p) => ({ ...p, i: k.d.findIndex((d) => d >= p.day) })).filter((p) => p.i > 0);
   const facts = [
-    ['開盤', price(k.o[at])], ['最高', price(k.h[at])], ['最低', price(k.l[at])],
-    ...averages.map(([key, label, color]) => [label, price(k[key][at]), color]),
-    [`成交量（${unit}）`, volume(k.v[at])],
+    ['開盤', price(k.o[at])], ['最高', price(k.h[at])], ['最低', price(k.l[at])], [`成交量（${unit}）`, volume(k.v[at])],
     ...(nets ? [['外資', 'foreign'], ['投信', 'trust'], ['自營商', 'dealer']].map(([label, key]) => [label, net ? <Move value={net[key]} digits={0} unit="" /> : '—']) : []),
   ];
   const spoken = `${weekly ? `${fullDay(k.from[at])} 到 ${day(k.d[at])} 這週` : fullDay(k.d[at])}，開 ${price(k.o[at])}、高 ${price(k.h[at])}、低 ${price(k.l[at])}、收 ${price(k.c[at])}，成交量 ${volume(k.v[at])} ${unit}${net ? `，法人 ${signed(net.total, 0, ' 張')}` : ''}${panes.map((p) => `，${p.title}${p.lines.map((line) => ` ${line.name} ${signText(p, line.values[at])}`).join('')}`).join('')}`;
@@ -2650,15 +2671,16 @@ function CandleChart({ stock: s, extra }) {
         {extra}
       </div>
       <figcaption>
-        {facts.map(([label, value, color]) => <span key={label}><small>{color && <i style={{ background: `var(${color})` }} />}{label}</small>{value}</span>)}
+        {facts.map(([label, value]) => <span key={label}><small>{label}</small>{value}</span>)}
       </figcaption>
+      <AveragePicker span={span} ma={k.ma} at={at} />
       <div className="k-body" style={{ '--rows': (nets ? 2 : 1) + panes.length }}>
         <div className="k-plots" role="slider" tabIndex={0} aria-label={`K 線圖，用左右鍵看每${weekly ? '週' : '天'}的數值`} aria-valuemin={0} aria-valuemax={count - 1} aria-valuenow={at} aria-valuetext={spoken} {...events}>
           <div className="plot">
             <Canvas>
               {art.ticks.map((v) => <line key={v} className="grid" x1="0" x2="100" y1={art.y(v)} y2={art.y(v)} />)}
               <Candles sides={art.sides} />
-              {[...averages].reverse().map(([key, , color]) => <path key={key} d={art[key]} style={{ stroke: `var(${color})` }} />)}
+              <Averages lines={art.lines} />
               {levels.map(([label, v]) => <line key={label} className="level" x1="0" x2="100" y1={art.y(v)} y2={art.y(v)} />)}
             </Canvas>
             {levels.map(([label, v]) => <span key={label} className="k-level" style={{ top: `${art.y(v)}%` }}>{label} {price(v)}</span>)}
@@ -3277,7 +3299,8 @@ function StockRow({ stock: s }) {
   );
 }
 
-// 圖牆的一格：名稱、收盤、K 棒與均線、成交量、型態與分數。點了和清單一樣在右側預覽
+// 圖牆的一格：名稱、收盤、K 棒與均線、成交量、型態與分數。點了和清單一樣在右側預覽。圖很小，均線只畫天數最多的兩條
+const tileAverages = (span) => averagesIn(span).slice(-2);
 const TILE_NOTES = { ...SORT_NOTES, rs60: (s) => <Move value={s.rs60} digits={1} unit="" /> };
 function Tile({ stock: s }) {
   const dispatch = useDispatch();
@@ -3286,16 +3309,17 @@ function Tile({ stock: s }) {
   const bars = useSelector((x) => x.radar.closes[s.key]);
   const art = useMemo(() => {
     const k = chartOf(bars, span, s.market);
-    const { y } = scaleOf([...k.h, ...k.l, ...k.fast, ...k.slow], k.d.length);
+    const drawn = tileAverages(span);
+    const { y } = scaleOf([...k.h, ...k.l, ...drawn.flatMap((n) => k.ma[n])], k.d.length);
     const { x, sides } = candlePaths(k, y);
-    return { sides, averages: averagesOf(span).map(([key, , color]) => ({ key, color, d: linePath(k[key], x, y) })) };
+    return { sides, lines: averagePaths(k, drawn, x, y) };
   }, [bars, span, s.market]);
   return (
     <li className="tile">
       <button type="button" aria-current={shown || undefined} onClick={() => dispatch(openStock(s.key))}>
         <span className="tile-name"><b>{s.name}</b> <span className="muted">{s.symbol}</span></span>
         <span className="tile-price"><span className="sr">收盤 </span><b>{price(s.close)}</b><Move label="漲跌" value={s.chg} /></span>
-        <span className="plot"><Canvas><Candles sides={art.sides} />{[...art.averages].reverse().map((a) => <path key={a.key} d={a.d} style={{ stroke: `var(${a.color})` }} />)}</Canvas></span>
+        <span className="plot"><Canvas><Candles sides={art.sides} /><Averages lines={art.lines} /></Canvas></span>
         <span className="plot low"><Volumes sides={art.sides} /></span>
         <span className="tile-foot"><Setup name={s.setup} /><Flags stock={s} />{TILE_NOTES[sort] && <small className="muted">{SORTS[sort]} {TILE_NOTES[sort](s)}</small>}<span><b>{s.score}</b><small className="muted"> 分</small></span></span>
         <RuleValues stock={s} />
@@ -3309,7 +3333,7 @@ function WallBar() {
   return (
     <div className="wall-bar">
       <SpanPicker label="圖牆的期間" weekly />
-      <span className="muted small">紅漲綠跌，{averagesOf(span).map(([key, label, color]) => <span key={key}><i style={{ background: `var(${color})` }} />{label}</span>)}，下方是成交量</span>
+      <span className="muted small">紅漲綠跌，{tileAverages(span).map((n) => <span key={n}><i style={{ background: averageColor(n) }} />{averageName(n, span)}</span>)}，下方是成交量</span>
     </div>
   );
 }
@@ -4915,7 +4939,7 @@ function MouseLight({ dark }) {
 
 /* ========== 主題與樣式 ========== */
 const styles = (t, dark) => `
-:root{color-scheme:${dark ? 'dark' : 'light'};--up:${dark ? '#f0696c' : '#c92a31'};--down:${dark ? '#3fbf7c' : '#0a7f3f'};--line-close:${dark ? '#5a9cf0' : '#1c64c4'};--line-ma20:${dark ? '#d9822b' : '#d9730d'};--line-ma60:${dark ? '#a478e8' : '#8a4fd0'};--star:${dark ? '#ffb020' : '#a86500'};--vs-1:${dark ? '#5a9cf0' : '#1c64c4'};--vs-2:${dark ? '#ee4499' : '#cc0077'};--vs-3:${dark ? '#bb9900' : '#999900'};--vs-4:${dark ? '#aa4400' : '#884400'};--card:${t.colorBgContainer};--picked:${t.colorPrimaryBg};--muted:${t.colorTextSecondary};--line:${t.colorBorderSecondary};--fill:${t.colorFillSecondary};--hover:${t.colorFillQuaternary};--accent:${t.colorPrimary};--on-picked:${dark ? '#b9d6fb' : t.colorPrimary};--edge:${t.colorBorder}}
+:root{color-scheme:${dark ? 'dark' : 'light'};--up:${dark ? '#f0696c' : '#c92a31'};--down:${dark ? '#3fbf7c' : '#0a7f3f'};--line-close:${dark ? '#5a9cf0' : '#1c64c4'};--line-ma5:${dark ? '#3cbcdc' : '#0e9ab5'};--line-ma10:${dark ? '#e8edf6' : '#3f4d69'};--line-ma20:${dark ? '#d9822b' : '#d9730d'};--line-ma60:${dark ? '#a478e8' : '#8a4fd0'};--star:${dark ? '#ffb020' : '#a86500'};--vs-1:${dark ? '#5a9cf0' : '#1c64c4'};--vs-2:${dark ? '#ee4499' : '#cc0077'};--vs-3:${dark ? '#bb9900' : '#999900'};--vs-4:${dark ? '#aa4400' : '#884400'};--card:${t.colorBgContainer};--picked:${t.colorPrimaryBg};--muted:${t.colorTextSecondary};--line:${t.colorBorderSecondary};--fill:${t.colorFillSecondary};--hover:${t.colorFillQuaternary};--accent:${t.colorPrimary};--on-picked:${dark ? '#b9d6fb' : t.colorPrimary};--edge:${t.colorBorder}}
 *{box-sizing:border-box}
 body{margin:0;background:${t.colorBgLayout};color:${t.colorText};font:${t.fontSize}px/1.5 ${t.fontFamily}}
 button{font:inherit;color:inherit}
@@ -5257,17 +5281,23 @@ button .heats>span{padding-block:6px;border-radius:4px}
 .score-parts li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;padding:3px 0;font-variant-numeric:tabular-nums}
 .chart{margin:0}
 .chart figcaption{display:flex;flex-wrap:wrap;gap:4px 16px;margin-bottom:8px;font-variant-numeric:tabular-nums}
-.chart figcaption i{display:inline-block;width:12px;height:3px;margin-right:6px;border-radius:2px;vertical-align:middle}
 .candles{display:grid;gap:12px}
-.candles figcaption{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px 12px;margin:0}
+.candles figcaption{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px 12px;margin:0}
 .candles figcaption small{display:block;color:var(--muted);font-size:12px;white-space:nowrap}
 .k-top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-variant-numeric:tabular-nums}
 .k-now{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .k-top .ant-segmented-item-label{padding-inline:8px}
 .k-signs{display:flex;gap:6px;margin-left:auto}
 .k-signs .pill{padding-inline:10px}
+.k-lines{display:grid;grid-template-columns:repeat(4,minmax(0,160px));gap:8px;font-variant-numeric:tabular-nums}
+.k-lines .pill{justify-content:center;gap:5px;padding-inline:6px;font-weight:400}
+.k-lines .pill[aria-pressed=true]{color:inherit}
+.k-lines .pill[aria-pressed=false]{color:var(--muted)}
+.k-lines .pill[aria-pressed=false] i{opacity:.35}
+.k-lines .pill[aria-pressed=false] b{font-weight:400}
+.k-lines i{flex:none;width:12px;height:3px;border-radius:2px}
 .k-body{--main:300px;--sub:64px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px}
-.page .k-body{--sub:clamp(52px,8vh,76px);--main:clamp(260px,calc(100vh - 210px - var(--rows)*(var(--sub) + 26px)),440px)}
+.page .k-body{--sub:clamp(52px,8vh,76px);--main:clamp(260px,calc(100vh - 254px - var(--rows)*(var(--sub) + 26px)),440px)}
 .k-plots,.k-axes{position:relative;display:grid;grid-template-rows:var(--main);grid-auto-rows:26px var(--sub)}
 .k-plots{touch-action:pan-y;cursor:crosshair}
 .k-plots>small{align-self:end;padding-bottom:4px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -5294,7 +5324,7 @@ button .heats>span{padding-block:6px;border-radius:4px}
 .tile .plot.low{height:26px}
 .plot svg{display:block;width:100%;height:100%;overflow:visible}
 .plot path{fill:none;stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-.tile .plot path:not(.wick){stroke-width:1.5}
+.plot path.average{stroke-width:1.5}
 .plot .grid{stroke:var(--line);vector-effect:non-scaling-stroke}
 .plot .cursor{position:absolute;inset-block:0;width:1px;background:var(--muted);pointer-events:none}
 .chart figcaption .vs-name i,.vs-table th i{display:inline-block;width:14px;height:0;margin-right:6px;border-top:3px solid currentColor;border-radius:0;vertical-align:middle}
@@ -5330,8 +5360,7 @@ footer p{margin:0 0 8px}
 .markets .trend{display:grid;grid-area:1/2/3/3;grid-template-rows:20px 28px;justify-items:end;align-items:center;gap:0}
 .markets .trend .spark{width:100%;max-width:140px;height:24px}
 .page-top{display:grid;grid-template-columns:minmax(0,1fr) 320px}
-.page-top .k-body{--main:clamp(240px,calc(100vh - 388px - var(--rows)*(var(--sub) + 26px)),560px)}
-.page-top .candles figcaption{grid-template-columns:repeat(auto-fill,minmax(80px,1fr))}
+.page-top .k-body{--main:clamp(240px,calc(100vh - 420px - var(--rows)*(var(--sub) + 26px)),560px)}
 #stock-facts .ant-card-body,#stock-facts .detail{height:100%}
 #stock-facts .facts{grid-template-columns:minmax(0,1fr);gap:0;height:100%;max-height:780px}
 #stock-facts .facts>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-block:6px;border-top:1px solid var(--line)}
@@ -5366,7 +5395,7 @@ footer p{margin:0 0 8px}
 .plot{height:240px}
 .page .plot{height:260px}
 .k-body,.page .k-body{--main:250px;--sub:60px}
-.candles figcaption{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+.candles figcaption{grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:8px}
 .k-top{gap:8px}
 .k-top .ant-segmented,.k-now{flex:0 0 100%}
 .k-top .ant-segmented-group{width:100%}
@@ -5503,6 +5532,11 @@ footer p{margin:0 0 8px}
 .glance>div{grid-template-columns:minmax(0,1fr)}
 .map{height:700px}
 .row.flow{grid-template-columns:44px repeat(3,minmax(0,1fr)) minmax(0,1.15fr);gap:4px}
+}
+@media (max-width:650px){
+.k-lines{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.k-lines .pill{flex-wrap:wrap;gap:0 4px;padding:4px 2px;border-radius:12px;font-size:12px;line-height:1.45}
+.k-lines b{flex:0 0 100%}
 }
 @media (max-width:409px),(min-width:761px) and (max-width:899px){.markets .points{display:none}}
 @media (max-width:400px){

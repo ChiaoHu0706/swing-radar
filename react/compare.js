@@ -400,9 +400,15 @@ const rich = { ...nothing, basics };
 expect('基本面條件', [[{ key: 'pe', max: 20 }], [{ key: 'yoy', min: 10 }, { key: 'margin', min: 12 }], [{ key: 'eps', max: 0 }], [{ key: 'yield', max: 0 }], [{ key: 'big', min: 40 }], [{ key: 'ytd', min: 30 }]].map((rules) => passing(rules, 'tw', rich).split(',').sort().join('+')).join(), 'tw0,tw0,tw1,tw2,tw0+tw1,');
 
 /* ---------- K 線圖 ---------- */
+const lastOf = (ma) => Object.entries(ma).map(([n, line]) => `${n} ${line.at(-1)?.toFixed(6)}`).join('、');
+const averagesOn = (c, lengths) => lastOf(Object.fromEntries(lengths.map((n) => [n, [c.slice(-n).reduce((a, b) => a + b, 0) / n]])));
 for (const s of got.filter((x) => x.market === 'tw').slice(0, 20)) {
   const k = app.candlesOf(closes[s.key], 60);
-  expect(`K 線 ${s.key}`, [k.d.length, k.d.at(-1), k.c.at(-1), k.fast.at(-1), k.slow.at(-1)].join(), [Math.min(60, closes[s.key].d.length), s.date, s.close, s.ma20, s.ma60].join());
+  expect(`K 線 ${s.key}`, [k.d.length, k.d.at(-1), k.c.at(-1)].join(), [Math.min(60, closes[s.key].d.length), s.date, s.close].join());
+  // 5、10、20、60 日線和 Claude 版的線圖相同，最左邊那一根也有值
+  const old = want.find((w) => w.market === 'tw' && w.symbol === s.symbol);
+  expect(`均線 ${s.key}`, lastOf(k.ma), lastOf({ 5: [old.ma5], 10: [old.ma10], 20: [old.ma20], 60: [old.ma60] }));
+  expect(`均線最左邊 ${s.key}`, Object.values(k.ma).map((line) => line.length === k.d.length && line[0] != null).join(), 'true,true,true,true');
   expect(`K 線漲跌 ${s.key}`, k.chg.at(-1), s.chg);
   // 指標副圖最後一天要和評分用的數值相同，資料不夠的前幾根是空的
   const panes = Object.fromEntries(Object.keys(app.SIGNS).map((key) => [key, app.signOf(closes[s.key], key, 60)]));
@@ -421,7 +427,7 @@ for (const s of got.filter((x) => x.market === 'tw').slice(0, 20)) {
   const bar = closes[s.key];
   const wanted = [...byWeek.values()].map((list) => [bar.d[list[0]], bar.d[list.at(-1)], bar.o[list[0]], Math.max(...list.map((i) => bar.h[i])), Math.min(...list.map((i) => bar.l[i])), bar.c[list.at(-1)], list.reduce((sum, i) => sum + bar.v[i], 0)].join());
   expect(`週線 ${s.key}`, weekly.d.map((_, i) => [weekly.from[i], weekly.d[i], weekly.o[i], weekly.h[i], weekly.l[i], weekly.c[i], weekly.v[i]].join()).join('|'), wanted.join('|'));
-  expect(`週線均線 ${s.key}`, Number(weekly.fast.at(-1).toFixed(6)), Number((weekly.c.slice(-10).reduce((a, b) => a + b, 0) / 10).toFixed(6)));
+  expect(`週線均線 ${s.key}`, lastOf(weekly.ma), averagesOn(weekly.c, [5, 10, 20]));
 }
 expect('日期刻度', app.dateTicks(days.slice(-20)).map((t) => t.i).join(), '4,9,14,19');
 expect('月份刻度', app.dateTicks(days).map((t) => t.text).join(), '3 月,5 月,7 月,9 月');

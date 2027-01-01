@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.9.1 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--blue:#1c64c4;--pick:#e6f0fc;--up:#c92a31;--down:#0a7f3f;--l5:#0e9ab5;--l10:#3f4d69;--l20:#d9730d;--l60:#8a4fd0}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--blue:#7fb2f5;--pick:#1c3350;--up:#f0696c;--down:#3fbf7c;--l5:#3cbcdc;--l10:#e8edf6;--l20:#d9822b;--l60:#a478e8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:20%;font-weight:650}
+td:last-child{background:var(--soft)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0 4px}
+figure{display:flex;flex-direction:column;margin:0;padding:14px;border:1px solid var(--line);border-radius:10px}
+figcaption{margin-bottom:10px;font-weight:650}
+svg{display:block;width:100%;height:auto;margin-top:auto}
+.ma{fill:none;stroke-width:1.5;stroke-linejoin:round}
+.wick{stroke:currentColor;stroke-width:1}
+.body{fill:currentColor}
+.up{color:var(--up)}.down{color:var(--down)}
+.names{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}
+.names span{display:inline-flex;align-items:center;gap:5px;padding:3px 0;white-space:nowrap}
+.names.on span{padding:3px 10px;border:1px solid var(--blue);border-radius:14px;background:var(--pick)}
+.names i{width:12px;height:3px;border-radius:2px}
+.small{margin:0;font-size:14px;color:var(--mute)}
+@media (max-width:640px){.pair{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.9.1</h1>
+<p>2027 年 1 月 1 日。K 線圖的 5 日線和 10 日線回來了，四條均線可以各自收起。</p>
+</div></header>
+<main>
+<h2>發生了什麼事</h2>
+<p>最早的介面，線圖上有 5 日、10 日、20 日與 60 日線。網站在 2.0.0 換成現在的介面時，5 日線和 10 日線沒有搬過來，之後只剩月線（20 日）和季線（60 日）。這一版把它們加回來。</p>
+
+<div class="pair">
+<figure>
+<figcaption>修改前（2.9.0）</figcaption>
+<div class="names"><span><i style="background:var(--l20)"></i>月線 131</span>　<span><i style="background:var(--l60)"></i>季線 125.6</span></div>
+<svg viewBox="0 0 340 150" role="img" aria-label="修改前的 K 線圖，只有月線和季線">
+<g id="candles">
+<g class="up"><path class="wick" d="M10.1,63V77.3M26.5,59.2V65.9M42.9,63.8V68.1M59.3,62.5V72M75.7,60.9V71.3M108.5,80.7V91.6M116.7,72.3V80M124.9,66.3V81.4M165.9,83.1V90.7M182.3,74.8V89.5M190.5,63.3V76.8M198.7,57.8V71.7M206.9,51.8V67.1M215.1,46.6V53M223.3,46.6V50.5M239.7,40.5V56.4M247.9,32.3V51.8M288.9,36.1V49.1M297.1,29.9V38.2M313.5,16.3V32.8M329.9,8V24.3"/><path class="body" d="M7.5,64h5.2V71.6h-5.2zM23.9,59.3h5.2V65.9h-5.2zM40.3,65.5h5.2V66.7h-5.2zM56.7,64.8h5.2V69.7h-5.2zM73.1,64.9h5.2V70.5h-5.2zM105.9,81.4h5.2V86.7h-5.2zM114.1,76h5.2V79.2h-5.2zM122.3,70.6h5.2V76.5h-5.2zM163.3,85.3h5.2V87.6h-5.2zM179.7,77.6h5.2V86.4h-5.2zM187.9,68.9h5.2V76.4h-5.2zM196.1,59.3h5.2V70h-5.2zM204.3,52.2h5.2V61.9h-5.2zM212.5,50.9h5.2V52.9h-5.2zM220.7,47.1h5.2V48.3h-5.2zM237.1,46.1h5.2V52.1h-5.2zM245.3,38.6h5.2V46.8h-5.2zM286.3,38.8h5.2V47.4h-5.2zM294.5,30.4h5.2V36.3h-5.2zM310.9,20.4h5.2V31.4h-5.2zM327.3,9.9h5.2V21.8h-5.2z"/></g>
+<g class="down"><path class="wick" d="M18.3,60.4V73M34.7,55.9V70.7M51.1,63.4V75M67.5,59.3V72M83.9,60.4V65.9M92.1,66.7V82.3M100.3,72.6V89.9M133.1,67.2V82.7M141.3,72.3V80.2M149.5,73.2V87.4M157.7,80.6V92.9M174.1,81.8V89.4M231.5,42.4V53.4M256.1,40.8V44.3M264.3,40.7V55.4M272.5,45.6V50.6M280.7,42.5V54.2M305.3,25.1V38.9M321.7,15.7V27.8"/><path class="body" d="M15.7,66.9h5.2V68.5h-5.2zM32.1,59.2h5.2V66.8h-5.2zM48.5,63.7h5.2V69.1h-5.2zM64.9,62.4h5.2V69.2h-5.2zM81.3,64.6h5.2V65.4h-5.2zM89.5,67.4h5.2V77h-5.2zM97.7,75.9h5.2V87.4h-5.2zM130.5,69.6h5.2V76.3h-5.2zM138.7,75.6h5.2V76.9h-5.2zM146.9,75.7h5.2V82.3h-5.2zM155.1,84.7h5.2V88.1h-5.2zM171.5,82.6h5.2V86.3h-5.2zM228.9,46.9h5.2V51.6h-5.2zM253.5,40.9h5.2V43.8h-5.2zM261.7,46.8h5.2V51h-5.2zM269.9,49.7h5.2V50.5h-5.2zM278.1,47.6h5.2V49.1h-5.2zM302.7,28.1h5.2V33.2h-5.2zM319.1,18.5h5.2V23.2h-5.2z"/></g>
+</g>
+<g id="slow">
+<path class="ma" style="stroke:var(--l60)" d="M10.1,142L18.3,139.8L26.5,137.3L34.7,134.9L42.9,132.4L51.1,130L59.3,127.7L67.5,125.5L75.7,123.3L83.9,121.1L92.1,119.3L100.3,117.7L108.5,116.2L116.7,114.5L124.9,112.8L133.1,111.3L141.3,109.8L149.5,108.6L157.7,107.3L165.9,105.9L174.1,104.6L182.3,103.2L190.5,101.9L198.7,100.5L206.9,99L215.1,97.3L223.3,95.6L231.5,94.1L239.7,92.5L247.9,90.8L256.1,89L264.3,87.5L272.5,85.9L280.7,84.5L288.9,82.9L297.1,81.2L305.3,79.5L313.5,77.7L321.7,75.9L329.9,73.8"/>
+<path class="ma" style="stroke:var(--l20)" d="M10.1,98.1L18.3,94.9L26.5,91.3L34.7,88.2L42.9,85.3L51.1,83.1L59.3,80.6L67.5,78.4L75.7,76.6L83.9,75.2L92.1,74.8L100.3,74.6L108.5,74.2L116.7,73.2L124.9,72.3L133.1,72.2L141.3,72.1L149.5,71.9L157.7,72.3L165.9,72.9L174.1,74L182.3,74.5L190.5,75L198.7,74.6L206.9,73.9L215.1,73L223.3,72.1L231.5,71.3L239.7,70.3L247.9,69L256.1,67.3L264.3,65.5L272.5,64L280.7,62.6L288.9,61L297.1,58.7L305.3,56.6L313.5,53.5L321.7,50.2L329.9,46.4"/>
+</g>
+</svg>
+</figure>
+<figure>
+<figcaption>修改後（2.9.1）</figcaption>
+<div class="names on"><span><i style="background:var(--l5)"></i>5 日線 135.6</span><span><i style="background:var(--l10)"></i>10 日線 133.3</span><span><i style="background:var(--l20)"></i>月線 131</span><span><i style="background:var(--l60)"></i>季線 125.6</span></div>
+<svg viewBox="0 0 340 150" role="img" aria-label="修改後的 K 線圖，有 5 日線、10 日線、月線和季線">
+<use href="#candles"/><use href="#slow"/>
+<path class="ma" style="stroke:var(--l10)" d="M10.1,82.6L18.3,80.3L26.5,77.2L34.7,74.3L42.9,72.1L51.1,71.1L59.3,69.7L67.5,68.1L75.7,66.5L83.9,65.7L92.1,67L100.3,68.9L108.5,71.1L116.7,72.1L124.9,72.6L133.1,73.3L141.3,74.5L149.5,75.8L157.7,78.1L165.9,80.1L174.1,81.1L182.3,80.1L190.5,78.8L198.7,77.2L206.9,75.3L215.1,72.8L223.3,69.8L231.5,66.7L239.7,62.5L247.9,57.9L256.1,53.6L264.3,50.9L272.5,49.1L280.7,48.1L288.9,46.8L297.1,44.7L305.3,43.3L313.5,40.2L321.7,37.9L329.9,35"/>
+<path class="ma" style="stroke:var(--l5)" d="M10.1,76.3L18.3,74.4L26.5,69.1L34.7,66.3L42.9,64.8L51.1,65.8L59.3,65.1L67.5,67.1L75.7,66.7L83.9,66.6L92.1,68.2L100.3,72.7L108.5,75.2L116.7,77.4L124.9,78.5L133.1,78.3L141.3,76.2L149.5,76.4L157.7,78.8L165.9,81.8L174.1,83.8L182.3,83.9L190.5,81.2L198.7,75.5L206.9,68.9L215.1,61.8L223.3,55.7L231.5,52.2L239.7,49.6L247.9,46.8L256.1,45.4L264.3,46.2L272.5,46L280.7,46.6L288.9,46.7L297.1,44L305.3,40.4L313.5,34.4L321.7,29.2L329.9,23.4"/>
+</svg>
+</figure>
+</div>
+<p class="small">示意圖，行情是舉例。</p>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.9.0）</th><th>修改後（2.9.1）</th></tr></thead>
+<tbody>
+<tr><th>K 線圖的均線</th><td data-k="修改前">月線、季線。</td><td data-k="修改後">5 日線、10 日線、月線、季線。右側預覽和整頁都有，數值和 Claude 版相同。</td></tr>
+<tr><th>收起均線</th><td data-k="修改前">不能收起。</td><td data-k="修改後">按圖上方的名稱，就能收起或再畫出來，會記在這台裝置。</td></tr>
+<tr><th>均線的數值</th><td data-k="修改前">和開盤、最高、最低排在一起。</td><td data-k="修改後">自己一排，就在圖的上方，跟著游標指到的那天變。</td></tr>
+<tr><th>週 K</th><td data-k="修改前">10 週線、20 週線。</td><td data-k="修改後">多了 5 週線。10 週線改成和 10 日線同色，20 週線和月線同色。</td></tr>
+</tbody>
+</table>
+
+<h2>要知道的事</h2>
+<ul>
+<li>圖牆的格子很小，所以和以前一樣只畫兩條：月線和季線，週 K 則是 10 週線和 20 週線。</li>
+<li>最早的介面還有 120 日線和 240 日線，預設是關的，這一版沒有加回來。</li>
+<li>Windows 桌面程式要重新打包並安裝，才會看到這一版的修改。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態與回測都沒有改。分數裡的「5 日 > 10 日 > 20 日線」本來就有在算，只是圖上沒有畫出來。</li>
+<li>行情資料和每天更新的時間沒有改。</li>
+</ul>
+</main>
+</body>
+</html>
