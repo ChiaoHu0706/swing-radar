@@ -1,5 +1,5 @@
 # 每次推送都在模擬的資料庫上檢查：誰看得到什麼（google/firestore.rules），以及每日更新怎麼存資料。不會碰到真的專案。
-# 另外檢查 react/ 的評分和 site/ 一致，並照發布的步驟把網站建置一次。
+# 另外檢查 react/ 的評分和 site/ 一致，並照發布的步驟把網站建置一次。桌面程式（desktop/）在 Windows 上打包、測試，再實際安裝、開啟與解除安裝。
 name: test
 on:
   push:
@@ -32,3 +32,17 @@ jobs:
       - run: node react/compare.js
       - run: GCLOUD_PROJECT=demo-radar bash google/assemble.sh
       - run: grep -q demo-radar dist/static/js/main.*.js
+
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: GCLOUD_PROJECT=demo-radar bash desktop/build.sh
+        shell: bash
+      - run: cd /tmp/swing-radar-desktop && node_modules/electron/dist/electron.exe test.js | tee test.log && grep -q 全部通過 test.log
+        shell: bash
+      - run: ./desktop/test-installer.ps1
+        shell: pwsh

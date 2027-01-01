@@ -1,6 +1,6 @@
 # 波段雷達 Swing Radar
 
-目前版本：2.4.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
+目前版本：2.5.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
 
 ## 用途
 
@@ -18,6 +18,7 @@
 - 候選成績：每天記下候選名單，滿 5、10、20 個交易日後和大盤比較（Firebase 版）
 - 加密貨幣現價，台股與美股附 Yahoo 盤中報價連結（Firebase 版）
 - 台股處置股警示（Firebase 版）
+- Windows 桌面程式，畫面與資料和 Firebase 版相同
 - 歷史回測與英文介面（Claude 版）
 - 每天自動更新
 
@@ -35,6 +36,8 @@
 | Claude | <https://claude.ai/artifact/ESPAQpBqYyo9w9juAfQ9Wh> | 預設只有擁有者，要給朋友看請在頁面上自行開啟分享 |
 
 能開頁面的人，也能讀到背後的資料檔。
+
+除了網站，也可以把 Firebase 版裝成 [Windows 桌面程式](#windows-桌面程式)。
 
 ### Firebase 版
 
@@ -80,6 +83,21 @@
 ### 看「候選成績」
 
 只有 Firebase 版的網站有這個分頁。每天更新後，把三個市場當天的候選名單與收盤記下來，之後不再改動，滿 5、10、20 個交易日就和大盤比較一次。紀錄從這個功能上線那天開始，不會往前補，因為事後重做的名單會用到今天的股票池。之後大跌或離開股票池的個股也算在內。沒有計入股利、手續費與稅。
+
+### Windows 桌面程式
+
+把 Firebase 版裝成電腦上的程式，有自己的視窗、圖示與開始功能表捷徑。五個分頁、個股整頁與計算方式都和網站相同，行情直接讀取同一個資料庫，所以要連上網路。
+
+1. 取得安裝檔 `Swing-Radar-Setup-<版號>.exe`，產生的方法見下面的[打包桌面程式](#打包桌面程式)。需要 64 位元的 Windows 10 以上。
+2. 按兩下安裝，不需要系統管理員權限，裝好會自動打開。安裝檔沒有購買數位簽章，從網路或通訊軟體收到的檔案，Windows 可能會顯示「已保護您的電腦」。確定檔案來源可信，再按「其他資訊 → 仍要執行」。
+3. 要移除時，到 Windows 的「設定 → 應用程式」解除安裝「波段雷達」。自選股與視窗大小會留在 `%APPDATA%\波段雷達`，不需要的話自己刪除。
+
+和瀏覽器不同的地方：
+
+- **自選股是分開的。** 沒有登入時，程式和網站各有一份清單。想看到同一份，兩邊都在「自選股」分頁用同一個 Google 帳號登入。
+- **Google 登入會打開瀏覽器。** Google 不允許在程式的視窗裡登入，所以按「用 Google 登入同步」後，會用瀏覽器打開網站的登入頁。登入完成後，瀏覽器會問要不要開啟波段雷達，選「開啟」就會回到程式。
+- 從選單或快捷鍵操作：上一頁 `Alt+←`、重新載入 `F5`、放大縮小 `Ctrl+=` 與 `Ctrl+-`、開新視窗 `Ctrl+N`、全螢幕 `F11`。
+- **不會自動更新。** 網站改版後，行情資料照常更新，但畫面停在安裝時的版本，要重新打包並安裝。頁尾看得到版號。
 
 ### Claude 版
 
@@ -323,6 +341,29 @@ node react/compare.js
 - Create React App 已停止維護，舊套件的安全提醒不會再修。這些是建置用的工具，不會出現在發布的網頁裡，但之後要換成其他建置工具才能繼續更新。
 - Ant Design 6 把 `List` 標為即將淘汰，主控台會有一行提醒，不影響使用。升到 7 版之前要先換掉。
 
+## 打包桌面程式
+
+`desktop/` 用 Electron 把 `react/` 建置的網頁包成 Windows 程式，所以改介面只要改 `react/src/index.js`，網站和程式會一起變。需要 Node.js 22.12 以上。在 Git Bash 執行：
+
+```bash
+GCLOUD_PROJECT=<專案 ID> bash desktop/build.sh
+```
+
+安裝檔在 `desktop/out/`，約 110 MB。第一次會從 npm 與 GitHub 下載 Electron 和打包工具，裝在系統的暫存資料夾，不會放進專案。
+
+**安裝檔裡有專案 ID**，拿到的人就知道網站的網址，所以 `desktop/out/` 不會上傳到 GitHub。
+
+改過 `desktop/` 或登入的程式後，先執行測試。它用模擬的網路跑真正的程式，不會碰到資料庫，最後一行是「全部通過」才算成功：
+
+```bash
+GCLOUD_PROJECT=demo-radar bash desktop/build.sh --stage
+cd /tmp/swing-radar-desktop && node_modules/electron/dist/electron.exe test.js
+```
+
+每次推送到 GitHub，也會在 Windows 主機上自動打包、測試，再實際安裝、開啟與解除安裝一次（`desktop/test-installer.ps1`）。
+
+登入的流程：程式產生一組一次性的金鑰，用瀏覽器打開網站的 `#app-login/<公鑰>`；使用者在那一頁登入 Google 後，網頁用公鑰加密 Google 給的通行碼，經由 `swing-radar://` 連結交還程式，程式解開後登入 Firebase。這一頁在網站上，所以改到登入時，網站也要重新發布。
+
 ## 架構（MVC）
 
 這是 Claude 版的頁面。它的檔案不能放在子資料夾，所以用檔名區分各層。
@@ -358,6 +399,16 @@ Firebase 版：
 | `google/test_google.py`、`google/test_setup.sh`、`google/test_due.sh` | 測試，由 GitHub 自動執行 |
 | `firebase.json`、`google/assemble.sh` | 發布設定，以及把 `react/` 建置到 `dist/` |
 
+桌面程式：
+
+| 檔案 | 負責什麼 |
+| --- | --- |
+| `desktop/main.js` | 視窗、選單、讀取打包的網頁，以及打開瀏覽器登入 |
+| `desktop/preload.js` | 開放給網頁的唯一一項功能：請瀏覽器登入 |
+| `desktop/package.json`、`desktop/installer.nsh`、`desktop/icon.png` | 打包設定與圖示 |
+| `desktop/build.sh` | 打包成安裝檔 |
+| `desktop/test.js`、`desktop/test-installer.ps1` | 測試，由 GitHub 自動執行 |
+
 其他資料夾：`daily/` 是每日更新的全部檔案（`cloud.py` 負責雲端的流程，`market-update.ps1` 負責抓取與檢查，`macro.ps1` 是其中每日覆盤的部分，`stocks.ps1` 是個股籌碼、除權息與候選紀錄，`task-prompt.md` 是排程指示的範本，另有分類表 `classes.json` 與指數成分股 `index-weights.json`），`dev/` 是預覽與打包工具，`data/` 是本機預覽用的資料，`docs/changes/` 是各版本的變更介紹。
 
 常見修改：
@@ -365,7 +416,8 @@ Firebase 版：
 - 改評分規則：`site/model-engine.js`、Firebase 版的 `react/src/index.js`，以及 `daily/stocks.ps1` 的 `SwingScore`（候選紀錄用，`test-update.ps1` 會提醒）；停損與目標是幾倍 ATR，前兩邊都是 `STOP` 與 `GOAL`
 - 改自選股、處置股與現價的計算：`site/model-watch.js`，以及 Firebase 版的 `react/src/index.js`
 - 改今天的變化、個股籌碼、除權息、部位試算與候選成績的計算：`site/model-stock.js`，以及 Firebase 版的 `react/src/index.js`
-- 改 Firebase 版的畫面與文字：`react/src/index.js`
+- 改 Firebase 版的畫面與文字：`react/src/index.js`。桌面程式用同一份，要重新打包才會更新
+- 改桌面程式的視窗與選單：`desktop/main.js`
 - 改 Claude 版的文字：固定文字在 `site/index.html`，其餘在 `site/i18n.js`
 - 改覆盤的 prompt：`react/src/index.js` 的 `composeBrief`，以及舊介面 `site/model-review.js` 的 `brief`，兩邊的內容要相同。行事曆的事件名稱也是兩邊各有一份 `EVENTS`
 - 改消息的關鍵字與行事曆收錄的數據：`daily/macro.ps1` 的 `$newsMacro`、`$newsTrade`、`$newsCoin`、`$watched`

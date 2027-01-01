@@ -79,15 +79,22 @@ const look = () => {
 addEventListener('storage', (e) => { if (e.key === 'dev-auth') look(); });
 const failWith = (code) => { throw Object.assign(new Error(code), { code }); };
 export const initializeApp = () => ({});
-export const initializeAuth = () => auth;
-export const [browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver] = [{}, {}, {}];
-export class GoogleAuthProvider { setCustomParameters() {} }
+export const initializeAuth = (_app, { persistence }) => (persistence === inMemoryPersistence ? {} : auth);
+export const [browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, inMemoryPersistence] = [{}, {}, {}, {}];
+export class GoogleAuthProvider {
+  setCustomParameters() {}
+  static credentialFromResult = (result) => result;
+  static credential = (_idToken, accessToken) => ({ accessToken });
+}
 export const onAuthStateChanged = (_, onUser) => { tell = onUser; setTimeout(look, 300); return () => { tell = () => {}; }; };
-export const signInWithPopup = async () => {
+// 桌面程式的登入頁 #app-login 只要通行碼，不會登入這個預覽
+export const signInWithPopup = async (by) => {
   await wait(300);
   if (window.devFail === 'popup') failWith('auth/popup-blocked');
+  if (by !== auth) return { accessToken: 'dev-token' };
   localStorage.setItem('dev-auth', query.get('user') || 'demo');
   look();
 };
+export const signInWithCredential = signInWithPopup;
 export const signOut = async () => { await wait(50); localStorage.removeItem('dev-auth'); look(); };
 export const deleteUser = async () => { if (window.devFail === 'old') failWith('auth/requires-recent-login'); await signOut(); };

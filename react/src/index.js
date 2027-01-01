@@ -10,7 +10,7 @@ import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -1131,6 +1131,51 @@ const latestPrices = async (coins, signal) => {
   }
 };
 
+/* ========== 資料：桌面程式的 Google 登入 ========== */
+// Google 不讓程式內嵌的視窗登入，所以桌面程式（desktop/）請系統的瀏覽器打開網站的 #app-login/<公鑰>，登入後把 Google 給的通行碼帶回程式。
+// 通行碼用程式當場產生的公鑰加密（ECDH、HKDF、AES-GCM），中途被別的程式攔到也讀不出來
+const DESKTOP = window.swingRadar ?? null; // 由 desktop/preload.js 提供，網站上是 null
+// 登入頁只在 Windows 開放，因為桌面程式只有 Windows 版。手機上的其他 App 可以搶用 swing-radar:// 這種連結，不能讓它們藉這一頁拿到通行碼
+const LOGIN_KEY = DESKTOP || !/Windows NT/.test(navigator.userAgent) ? null : window.location.hash.match(/^#app-login\/([\w-]{87})$/)?.[1];
+const CURVE = { name: 'ECDH', namedCurve: 'P-256' };
+const KEY_SIZE = 65;
+const IV_SIZE = 12;
+const toText = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+const toBytes = (text) => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (ch) => ch.charCodeAt(0));
+const newKeys = () => crypto.subtle.generateKey(CURVE, false, ['deriveBits']);
+const publicOf = async ({ publicKey }) => new Uint8Array(await crypto.subtle.exportKey('raw', publicKey));
+// 兩邊各用自己的私鑰和對方的公鑰，算出同一把鑰匙。info 是程式的公鑰接瀏覽器的公鑰
+const secretOf = async ({ privateKey }, theirs, info) => {
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', theirs, CURVE, false, []) }, privateKey, 256);
+  const base = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+};
+const seal = async (text, keyText) => {
+  const theirs = toBytes(keyText);
+  const keys = await newKeys();
+  const mine = await publicOf(keys);
+  const iv = crypto.getRandomValues(new Uint8Array(IV_SIZE));
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await secretOf(keys, theirs, new Uint8Array([...theirs, ...mine])), new TextEncoder().encode(text));
+  return toText([...mine, ...iv, ...new Uint8Array(sealed)]);
+};
+const unseal = async (sealedText, keys) => {
+  const bytes = toBytes(sealedText);
+  const theirs = bytes.slice(0, KEY_SIZE);
+  const key = await secretOf(keys, theirs, new Uint8Array([...await publicOf(keys), ...theirs]));
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(KEY_SIZE, KEY_SIZE + IV_SIZE) }, key, bytes.slice(KEY_SIZE + IV_SIZE)));
+};
+// 桌面程式這一邊：打開瀏覽器，等它帶著通行碼回來。登入成功以前都用同一組金鑰，在哪一個登入分頁完成都可以
+let loginKeys = null;
+const askBrowser = async () => {
+  loginKeys ??= newKeys();
+  const keys = await loginKeys;
+  const sealed = await DESKTOP.askBrowser(toText(await publicOf(keys)));
+  if (!sealed) throw Object.assign(new Error('cancelled'), { code: 'auth/user-cancelled' });
+  const token = await unseal(sealed, keys).catch(() => { throw Object.assign(new Error('mismatch'), { code: 'login-mismatch' }); });
+  loginKeys = null;
+  return token;
+};
+
 /* ========== 資料：Google 帳號與帳號裡的自選股 ========== */
 // 登入元件由 Google 提供，要登入時才載入，看行情用不到。每個帳號一份 watch/<uid>，內容是 {list: 清單的 JSON 文字, at: 時間}，誰能讀寫由 google/firestore.rules 決定
 let sdk = null;
@@ -1150,27 +1195,32 @@ const readMineOnline = async () => {
 };
 // 讀取之後被別的裝置改過時，資料庫會回這幾種錯誤
 const OUTDATED = ['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'ABORTED', 'NOT_FOUND'];
+const loadSdk = async () => {
+  const [{ data: config }, { initializeApp }, loaded] = await Promise.all([
+    axios.get('/__/firebase/init.json', { timeout: 15000 }),
+    import(/* webpackIgnore: true */ 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js'),
+    import(/* webpackIgnore: true */ 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js'),
+  ]);
+  sdk = loaded;
+  return initializeApp(config);
+};
+const askGoogle = (by) => {
+  const google = new sdk.GoogleAuthProvider();
+  google.setCustomParameters({ prompt: 'select_account' });
+  return sdk.signInWithPopup(by, google);
+};
 const cloud = {
   // onUser 在一開始、登入和登出時各叫一次，值是 {id, mail} 或 null
   async open(onUser) {
     if (!auth) {
-      const [{ data: config }, { initializeApp }, loaded] = await Promise.all([
-        axios.get('/__/firebase/init.json', { timeout: 15000 }),
-        import(/* webpackIgnore: true */ 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js'),
-        import(/* webpackIgnore: true */ 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js'),
-      ]);
-      sdk = loaded;
+      const firebase = await loadSdk();
       // localStorage 排第一：13.5 版在較慢的手機上用 IndexedDB 會逾時（firebase-js-sdk #10826、#10837）
-      auth = sdk.initializeAuth(initializeApp(config), { persistence: [sdk.browserLocalPersistence, sdk.browserSessionPersistence], popupRedirectResolver: sdk.browserPopupRedirectResolver });
+      auth = sdk.initializeAuth(firebase, { persistence: [sdk.browserLocalPersistence, sdk.browserSessionPersistence], popupRedirectResolver: sdk.browserPopupRedirectResolver });
     }
     stopListening?.();
     stopListening = sdk.onAuthStateChanged(auth, (user) => onUser(user ? { id: user.uid, mail: user.email || '' } : null));
   },
-  signIn() {
-    const google = new sdk.GoogleAuthProvider();
-    google.setCustomParameters({ prompt: 'select_account' });
-    return sdk.signInWithPopup(auth, google);
-  },
+  signIn: async () => (DESKTOP ? sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(null, await askBrowser())) : askGoogle(auth)),
   signOut: () => sdk.signOut(auth),
   // 還沒有資料時是 null
   load: async () => (await readMineOnline()).list,
@@ -1583,18 +1633,23 @@ const refreshAccount = () => (dispatch, getState) => {
   if (user && !document.hidden && (Date.now() - checkedAt > 60000 || readWaiting(user.id).length)) dispatch(retryAccount());
 };
 const CANCELLED = ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled'];
+let attempt = 0;
 const signIn = () => async (dispatch, getState) => {
   if (!getState().account.ready) {
     dispatch(openAccount());
     return;
   }
   dispatch(setAccount({ signing: true, error: '', note: '' }));
+  // 桌面程式不知道瀏覽器的分頁是不是關掉了，所以等待時可以再按一次，只有最後一次算數
+  attempt += 1;
+  const mine = attempt;
+  let error = '';
   try {
     await cloud.signIn();
   } catch (e) {
-    if (!CANCELLED.includes(e.code)) dispatch(setAccount({ error: codeOf(e) }));
+    if (!CANCELLED.includes(e.code)) error = codeOf(e);
   }
-  dispatch(setAccount({ signing: false }));
+  if (mine === attempt) dispatch(setAccount({ signing: false, error }));
 };
 // 還有修改沒送出時先試著送。送不出去就說明，再按一次才放棄
 const signOut = () => async (dispatch, getState) => {
@@ -2206,6 +2261,7 @@ function Screener() {
 // LINE、Facebook 等 App 內建的瀏覽器，Google 不讓登入
 const IN_APP = /\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
 const ACCOUNT_ERRORS = {
+  'login-mismatch': '那是之前打開的登入頁，已經不能用了。請再按一次「用 Google 登入同步」。',
   'auth/popup-blocked': '瀏覽器擋住了登入視窗。請允許這個網站開啟彈出視窗，再按一次。',
   'auth/network-request-failed': '連不上 Google，請檢查網路後再試一次。',
   'auth/unauthorized-domain': '這個網址還不能用 Google 登入，請通知網站管理者。',
@@ -2231,13 +2287,63 @@ function SignIn() {
       {a.note && <p>{ACCOUNT_NOTES[a.note]}</p>}
       <Flex wrap gap={12} align="center" justify="space-between">
         <span>想在手機和電腦看到同一份清單，可以用 Google 帳號登入。不登入也能照常使用。</span>
-        {!IN_APP && !a.user && <Button loading={a.signing || !ready} onClick={() => dispatch(signIn())}>{a.signing ? '等待 Google 登入…' : '用 Google 登入同步'}</Button>}
+        {!IN_APP && !a.user && <Button loading={(a.signing && !DESKTOP) || !ready} onClick={() => dispatch(signIn())}>{a.signing ? (DESKTOP ? '重新打開登入頁' : '等待 Google 登入…') : '用 Google 登入同步'}</Button>}
         {a.user && <span><Button size="small" onClick={() => dispatch(retryAccount())}>再試一次</Button> <Button type="link" size="small" onClick={() => dispatch(signOut())}>登出</Button></span>}
       </Flex>
+      {DESKTOP && a.signing && <p role="status">已經在瀏覽器打開登入頁。在那裡登入 Google 後，會自動回到這裡。</p>}
       {IN_APP && <p className="warn">Google 不允許在 App 內建的瀏覽器登入，請改用 Chrome 或 Safari 開啟這個網址。</p>}
       {a.error && <p className="warn">{ACCOUNT_ERRORS[a.error] || `沒有成功（${a.error}）。`}</p>}
       <p className="muted small">登入後會存到這個網站的資料庫：清單、加入時的價格與你填的成本，另外 Google 會提供你的信箱。只有你的帳號讀得到，但網站管理者在後台看得到。隨時可以停止同步並刪除。</p>
     </>
+  );
+}
+
+// 網站的 #app-login：替桌面程式登入。不保留登入狀態，也不會動到這個瀏覽器裡的自選股
+function AppLogin() {
+  const [state, setState] = useState({ step: 'wait' });
+  const by = useRef(null);
+  useEffect(() => {
+    let gone = false;
+    loadSdk().then((firebase) => {
+      if (gone) return;
+      by.current = sdk.initializeAuth(firebase, { persistence: sdk.inMemoryPersistence, popupRedirectResolver: sdk.browserPopupRedirectResolver });
+      setState({ step: 'ready' });
+    }).catch((e) => { if (!gone) setState({ step: 'lost', error: codeOf(e) }); });
+    return () => { gone = true; };
+  }, []);
+  const start = async () => {
+    setState({ step: 'busy' });
+    try {
+      const { accessToken } = sdk.GoogleAuthProvider.credentialFromResult(await askGoogle(by.current));
+      const link = `swing-radar://login/${await seal(accessToken, LOGIN_KEY)}`;
+      setState({ step: 'done', link });
+      window.location.href = link;
+    } catch (e) {
+      setState({ step: 'ready', error: CANCELLED.includes(e.code) ? '' : codeOf(e) });
+    }
+  };
+  const { step, error, link } = state;
+  return (
+    <main className="wrap app-login">
+      <Card title="登入波段雷達桌面程式">
+        {step === 'done' ? (
+          <>
+            <p role="status">Google 登入完成，正在回到波段雷達。瀏覽器問要不要開啟時，請選「開啟」。</p>
+            <Button type="primary" href={link}>回到波段雷達</Button>
+            <p className="muted small">程式裡顯示你的帳號後，就可以關掉這一頁。沒有顯示的話，請在程式的「自選股」再按一次「用 Google 登入同步」。</p>
+          </>
+        ) : (
+          <>
+            <p>用 Google 帳號登入後，桌面程式會和其他裝置看到同一份自選股。</p>
+            {IN_APP ? <p className="warn">Google 不允許在 App 內建的瀏覽器登入，請改用 Chrome 或 Edge 開啟這個網址。</p>
+              : step === 'lost' ? <Button onClick={() => window.location.reload()}>再試一次</Button>
+                : <Button type="primary" loading={step !== 'ready'} onClick={start}>{step === 'busy' ? '等待 Google 登入…' : '用 Google 登入'}</Button>}
+            {error && <p className="warn" role="alert">{ACCOUNT_ERRORS[error] || `沒有成功（${error}）。`}</p>}
+            <p className="muted small">請確認這一頁是你在波段雷達裡按了「用 Google 登入同步」才打開的。如果不是，請直接關掉。</p>
+          </>
+        )}
+      </Card>
+    </main>
   );
 }
 
@@ -2344,8 +2450,8 @@ function Watch() {
           <li>停損與目標在加入時就固定，不會跟著股價移動：從你的成本（沒填就用加入時的收盤）往下 {STOP} 倍、往上 {GOAL} 倍 ATR。下面的百分比是從現在的價格算起的距離。</li>
           <li>台股與美股用最新收盤比較，盤中碰到停損或目標不會顯示。加密貨幣有現價時用現價，漲跌是和 24 小時前比。損益沒有計入手續費與稅。</li>
           <li>「沒有資料」是今天不在股票池裡，回到股票池就會再顯示。「價格換算過」是加入後有股票分割或減資，請移除後重新加入。</li>
-          <li>沒有登入時，清單與成本只存在這個瀏覽器，不會上傳，清除瀏覽資料時會一起消失。</li>
-          <li>「有變化」的提示是每台裝置各自記的，要自己打開網頁來看，不會主動通知。</li>
+          <li>{DESKTOP ? '沒有登入時，清單與成本只存在這個程式裡，不會上傳，也不會出現在網站上。' : '沒有登入時，清單與成本只存在這個瀏覽器，不會上傳，清除瀏覽資料時會一起消失。'}</li>
+          <li>「有變化」的提示是每台裝置各自記的，要自己打開來看，不會主動通知。</li>
         </ul>
       )}
     </>
@@ -3248,6 +3354,8 @@ p{margin:0}
 .count{display:inline-block;min-width:18px;margin-left:6px;padding:0 5px;border-radius:9px;background:var(--accent);color:${dark ? '#000' : '#fff'};font-size:12px;line-height:18px;text-align:center}
 .account .ant-card-body{display:grid;gap:8px}
 .mail{overflow-wrap:anywhere}
+.app-login{max-width:560px;padding-block:clamp(24px,12vh,120px)}
+.app-login .ant-card-body{display:grid;gap:16px;justify-items:start}
 .push{margin-left:auto}
 .stack{display:grid;gap:12px}
 .stack h5.ant-typography{margin:0}
@@ -3520,7 +3628,7 @@ function Root() {
   return (
     <ConfigProvider locale={zhTW} theme={config}>
       <Styles dark={dark} />
-      <App />
+      {LOGIN_KEY ? <AppLogin /> : <App />}
     </ConfigProvider>
   );
 }

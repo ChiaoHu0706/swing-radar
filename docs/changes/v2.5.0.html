@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.5.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.5.0</h1>
+<p>2027 年 1 月 1 日。多了 Windows 桌面程式，畫面和資料都和網站相同。</p>
+</div></header>
+<main>
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.4.0）</th><th>修改後（2.5.0）</th></tr></thead>
+<tbody>
+<tr><th>開啟的方式</th><td data-k="修改前">只能用瀏覽器打開網站。</td><td data-k="修改後">也可以裝成 Windows 程式，從桌面或開始功能表打開。</td></tr>
+<tr><th>視窗</th><td data-k="修改前">和其他網頁混在瀏覽器分頁裡。</td><td data-k="修改後">有自己的視窗，記得上次的大小與位置，也可以開好幾個。</td></tr>
+<tr><th>Google 登入</th><td data-k="修改前">在網站上登入。</td><td data-k="修改後">程式會打開瀏覽器讓你登入，完成後自動回到程式。</td></tr>
+</tbody>
+</table>
+
+<h2>怎麼用</h2>
+<ul>
+<li>按兩下安裝檔 <code>Swing-Radar-Setup-2.5.0.exe</code>，裝好會自動打開。不需要系統管理員權限。</li>
+<li>安裝檔沒有購買數位簽章，Windows 可能會顯示「已保護您的電腦」。確定檔案來源可信，再按「其他資訊」與「仍要執行」。</li>
+<li>五個分頁、個股整頁、比較與覆盤 prompt 的用法都和網站相同。</li>
+<li>快捷鍵：上一頁 Alt＋←、重新載入 F5、放大縮小 Ctrl＋= 與 Ctrl＋−、開新視窗 Ctrl＋N、全螢幕 F11。</li>
+</ul>
+
+<h2>要知道的限制</h2>
+<ul>
+<li>沒有登入時，程式和網站的自選股是分開的兩份。兩邊用同一個 Google 帳號登入，就會看到同一份。</li>
+<li>行情資料和網站一起更新，但程式的畫面不會自動更新，網站改版後要重新打包並安裝。</li>
+<li>要連上網路才看得到行情。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>網站的畫面、分數與型態的算法都沒有改，只多了一個給桌面程式用的登入頁。</li>
+<li>每日更新、資料庫與存取規則都不用動。</li>
+</ul>
+</main>
+</body>
+</html>

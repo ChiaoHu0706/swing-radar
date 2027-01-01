@@ -1,0 +1,33 @@
+{
+  "name": "swing-radar-desktop",
+  "private": true,
+  "description": "波段雷達的 Windows 桌面程式",
+  "author": "swing-radar",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "swing-radar.desktop",
+    "productName": "波段雷達",
+    "files": ["main.js", "preload.js", "site.json", "icon.png", "web/**"],
+    "directories": { "buildResources": "." },
+    "electronLanguages": ["zh-TW", "en-US"],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "win": { "target": "nsis", "executableName": "SwingRadar", "icon": "icon.png" },
+    "nsis": {
+      "artifactName": "Swing-Radar-Setup-${version}.${ext}",
+      "shortcutName": "波段雷達",
+      "include": "installer.nsh",
+      "differentialPackage": false
+    }
+  }
+}

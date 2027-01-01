@@ -18,3 +18,6 @@ gha-creds-*.json
 
 # 本機工具設定
 /.claude/
+
+# desktop/ 打包好的安裝檔（裡面有 Firebase 專案 ID）
+/desktop/out/
