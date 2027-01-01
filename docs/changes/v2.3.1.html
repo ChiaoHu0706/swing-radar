@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.3.1 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.3.1</h1>
+<p>2027 年 1 月 1 日。個股整頁重新排版，重點數字移到最上面。</p>
+</div></header>
+<main>
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.3.0）</th><th>修改後（2.3.1）</th></tr></thead>
+<tbody>
+<tr><th>重點數字</th><td data-k="修改前">在走勢圖下面，要往下捲才看得到。表格拉得很寬，空白很多。</td><td data-k="修改後">停損、目標、相對強弱、RSI、財報日等排在走勢圖上面，一眼看完。</td></tr>
+<tr><th>最上面一列</th><td data-k="修改前">名稱、股價、自選股按鈕分成三列。</td><td data-k="修改後">電腦上併成一列，走勢圖往上移。</td></tr>
+<tr><th>評分明細</th><td data-k="修改前">14 條規則排成一長串。</td><td data-k="修改後">依趨勢、動能、量能、相對強弱分組，每組有小計與長條。</td></tr>
+<tr><th>下方的卡片</th><td data-k="修改前">左右兩欄長短不一。</td><td data-k="修改後">每一列兩張卡片等高：評分明細配部位試算，個股籌碼配法人評級。</td></tr>
+<tr><th>美股與加密貨幣</th><td data-k="修改前">沿用台股的排法，少了籌碼就空一塊。</td><td data-k="修改後">美股的法人評級改成整列、一次列 10 筆。加密貨幣不顯示空白的評級卡片。</td></tr>
+</tbody>
+</table>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>走勢圖在電腦上的寬度和高度不變，手機上仍然先看走勢圖。</li>
+<li>右側預覽的大小、整頁的網址與返回方式不變。預覽的指標表格只調整了順序。</li>
+<li>分數與型態的算法沒有改。</li>
+</ul>
+</main>
+</body>
+</html>

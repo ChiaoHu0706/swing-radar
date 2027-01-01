@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.4.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.4.0</h1>
+<p>2027 年 1 月 1 日。個股整頁可以把幾檔股票的走勢疊在一起比較。</p>
+</div></header>
+<main>
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.3.1）</th><th>修改後（2.4.0）</th></tr></thead>
+<tbody>
+<tr><th>比較個股</th><td data-k="修改前">一次只能看一檔，要來回切換。</td><td data-k="修改後">走勢圖按「＋ 比較」，最多疊 4 檔，台股和美股可以再加上大盤。</td></tr>
+<tr><th>比較的方式</th><td data-k="修改前">沒有。</td><td data-k="修改後">比漲跌幅，每一檔都從同一天的 0% 開始。股價差很多也看得出誰強。</td></tr>
+<tr><th>期間</th><td data-k="修改前">走勢圖固定 120 個交易日。</td><td data-k="修改後">比較時可以選 1 個月、3 個月、半年、1 年。沒有比較時和以前一樣。</td></tr>
+<tr><th>對照表</th><td data-k="修改前">沒有。</td><td data-k="修改後">各期間漲跌、分數、型態、RSI、平均每日波幅並排。</td></tr>
+<tr><th>網址</th><td data-k="修改前">只記得是哪一檔。</td><td data-k="修改後">比較的對象也記在網址裡，可以存成書籤。</td></tr>
+</tbody>
+</table>
+
+<h2>怎麼用</h2>
+<ul>
+<li>打開一檔的整頁，按走勢圖右上角的「＋ 比較」，輸入代號或名稱。同族群的股票會排在前面。</li>
+<li>滑鼠移到圖上，上方會顯示到那一天為止各檔的漲跌幅。</li>
+<li>按名稱旁的 ✕ 移除一檔，按「結束比較」回到原本的股價圖。</li>
+</ul>
+
+<h2>要知道的限制</h2>
+<ul>
+<li>只能和同一個市場的個股比，因為台股、美股與加密貨幣的交易日不同。</li>
+<li>用每日收盤價計算，沒有盤中走勢。</li>
+<li>股價沒有把配發的現金股利加回去，配息多的股票比較長的期間會顯得弱一點。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>右側預覽、分數與型態的算法都沒有改。</li>
+<li>每日更新與資料庫不用動，只要重新發布網頁。</li>
+</ul>
+</main>
+</body>
+</html>
