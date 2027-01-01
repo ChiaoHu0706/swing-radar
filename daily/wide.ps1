@@ -6,7 +6,7 @@
 $wideBatch = 700   # stocks fetched from Yahoo in one run at most
 $wideAgain = 60    # of these, the ones fetched again in turn, so that nothing wrong stays for long
 $wideDays = 7      # days of institutions and of margin one run catches up on at most
-$wideUntil = 780   # second of the run after which no more of these days are asked for
+$wideUntil = 600   # second of the run after which no more of these days are asked for
 $wideSetups = '無明確型態', '過熱', '空頭走勢', '帶量突破', '拉回月線', '多頭續強', '低檔轉強'   # the numbers SwingScore gives them
 
 # One line of bars.json. In C# because there are five million numbers; nothing newer than C# 5. NaN is a number nobody knows, null in the file.
@@ -115,8 +115,16 @@ public sealed class WideStock {
     int at = lists["d"].BinarySearch(day); if (at < 0 || !(x[3] > 0)) return; double o = x[0] / lists["o"][at], c = x[3] / lists["c"][at];
     if (Math.Abs(o - 1) > 0.02 && Math.Abs(o / c - 1) < 0.005) return; Put("", day, x, Count, false);
   }
-  // The last day among the newest ones on which the price moved further than the limit of 10% allows: new shares, less capital, or the first days on the market
-  public int Jump(int within) { var c = lists["c"]; for (int i = Count - 1; i > 0 && i >= Count - within; i--) if (Math.Abs(c[i] / c[i - 1] - 1) > 0.11) return (int)lists["d"][i]; return 0; }
+  // The last day among the newest ones on which the price moved further than "limit". In Taiwan nothing may move by more than 10%: new shares, less capital, or the first days on the market
+  public int Jump(int within, double limit) { var c = lists["c"]; for (int i = Count - 1; i > 0 && i >= Count - within; i--) if (Math.Abs(c[i] / c[i - 1] - 1) > limit) return (int)lists["d"][i]; return 0; }
+  public double Close { get { return Count == 0 ? double.NaN : lists["c"][Count - 1]; } }
+  // How many of these days it lacks since its first bar
+  public int Lacks(int[] days) { int n = 0; foreach (int d in days) if (d > First && !Has(d)) n++; return n; }
+  // The newest session out of a list of quotes. Late trades move the volume for hours, so a bar that is there only gives way to another close, or to a volume that is off by more than 3%
+  public void Quote(int day, double[] x, int keep) {
+    int at = lists["d"].BinarySearch(day); if (at >= 0 && Math.Abs(lists["c"][at] / x[3] - 1) < 0.0005 && Math.Abs(lists["v"][at] - x[4]) <= 0.03 * x[4]) return;
+    Put("", day, x, keep, false);
+  }
   static DateTime Date(int d) { return new DateTime(d / 10000, d / 100 % 100, d % 100); }
   // Whether the series was fetched long enough after such a day for Yahoo to have rescaled it
   public bool Settled(int day) { return day == 0 || (Got > 0 && (Date(Got) - Date(day)).TotalDays >= 7); }
@@ -126,18 +134,19 @@ public sealed class WideStock {
     var c = lists["c"]; int from = Math.Max(0, c.Count - count); double lo = double.MaxValue, hi = double.MinValue; for (int i = from; i < c.Count; i++) { lo = Math.Min(lo, c[i]); hi = Math.Max(hi, c[i]); }
     var b = new StringBuilder(); for (int i = from; i < c.Count; i++) b.Append(Letters[hi > lo ? (int)Math.Round(63 * (c[i] - lo) / (hi - lo)) : 0]); return b.ToString();
   }
+  // What was traded a day, mean of 20 sessions, in "per" of the currency
+  public double Turnover(double per) { List<double> c = lists["c"], v = lists["v"]; int n = Math.Min(20, Count); double sum = 0; for (int i = Count - n; i < Count; i++) sum += c[i] * v[i]; return n > 0 ? sum / (per * n) : 0; }
   static double Newest(List<double> list) { return list.Count == 0 ? double.NaN : list[list.Count - 1]; }
   // Sessions in a row with more bought (+) or more sold (-)
   static double Streak(List<double> list) { int n = list.Count, side = n == 0 ? 0 : Math.Sign(list[n - 1]), run = 0; while (side != 0 && run < n && Math.Sign(list[n - 1 - run]) == side) run++; return n == 0 ? double.NaN : side * run; }
   // 0 turnover of a day in NT$10,000, mean of 20, 1 and 2 streaks of foreign investors and trusts, 3 what all institutions bought in 5 days in percent of the volume, 4 margin loans against 5 days before in percent,
   // 5 price-earnings, 6 price-book, 7 yield, 8 and 9 revenue of the month and of the year against the year before in percent, 10 earnings per share, 11 operating margin, 12 part held in accounts of more than 400 lots
   public double[] Facts() {
-    List<double> c = lists["c"], v = lists["v"], days = lists["chip.d"], loans = lists["margin.long"], months = lists["revenue.d"], sales = lists["revenue.v"]; double turn = 0, lots = 0, volume = 0, loan = double.NaN, yoy = double.NaN;
-    int n = Math.Min(20, Count); for (int i = Count - n; i < Count; i++) turn += c[i] * v[i]; if (n > 0) turn /= 10 * n;
+    List<double> v = lists["v"], days = lists["chip.d"], loans = lists["margin.long"], months = lists["revenue.d"], sales = lists["revenue.v"]; double lots = 0, volume = 0, loan = double.NaN, yoy = double.NaN;
     for (int i = Math.Max(0, days.Count - 5); i < days.Count; i++) { lots += lists["chip.foreign"][i] + lists["chip.trust"][i] + lists["chip.dealer"][i]; int at = lists["d"].BinarySearch(days[i]); if (at >= 0) volume += v[at]; }
     int span = Math.Min(5, loans.Count - 1); if (span > 0) { double was = loans[loans.Count - 1 - span]; if (was != 0) loan = 100 * (Newest(loans) - was) / was; }
     if (months.Count > 0) { int at = months.BinarySearch(Newest(months) - 100); if (at >= 0 && sales[at] > 0) yoy = 100 * (Newest(sales) / sales[at] - 1); }
-    return new[] { turn, Streak(lists["chip.foreign"]), Streak(lists["chip.trust"]), days.Count > 0 && volume > 0 ? 100 * lots / volume : double.NaN, loan,
+    return new[] { Turnover(10), Streak(lists["chip.foreign"]), Streak(lists["chip.trust"]), days.Count > 0 && volume > 0 ? 100 * lots / volume : double.NaN, loan,
       Newest(lists["value.pe"]), Newest(lists["value.pb"]), Newest(lists["value.yield"]), yoy, Newest(lists["revenue.ytd"]), Newest(lists["eps.v"]), Newest(lists["eps.margin"]), Newest(lists["holders.big"]) };
   }
 }
@@ -174,7 +183,7 @@ function Update-WideBars($All, $Stocks, $Hot, [int[]]$Sessions, [int]$Today, $Wa
   $new = @(); $again = @(); $turn = @()
   foreach ($s in $Stocks.Values) {
     if ($Hot.Contains($s.code)) { continue }; $f = $All[$s.code]; $r = [int]$rights[$s.code]; if ($r -lt $from) { $r = 0 }
-    if (-not $f.Count) { $new += $s } elseif (-not $f.Settled($f.Jump(20)) -or -not $f.Settled($r)) { $again += $s } else { $turn += @{ code = $s.code; board = $s.board; got = $f.Got } }
+    if (-not $f.Count) { $new += $s } elseif (-not $f.Settled($f.Jump(20, 0.11)) -or -not $f.Settled($r)) { $again += $s } else { $turn += @{ code = $s.code; board = $s.board; got = $f.Got } }
   }
   $queue = @(@($again) + @($turn | Sort-Object { $_.got }, { $_.code } | Select-Object -First $wideAgain) + @($new | Sort-Object { -[double]$_.cap }, { $_.code }) | Select-Object -First $wideBatch)
   $url = @{}; foreach ($s in $queue) { $url[$s.code] = Get-YahooUrl (Get-YahooName 'tw' $s.code ($s.board -eq 'tpex')) }
@@ -316,5 +325,150 @@ function Update-Coins {
   $text = '{"rows":[' + "`n{" + ($parts -join ',') + "},`n" + (ConvertTo-RowJson $counts) + "`n" + '],"meta":[' + $meta + ']}'; [void]($text | ConvertFrom-Json)
   $utf8 = New-Object Text.UTF8Encoding $false; $bars0 = Join-Path $OutDir 'coinbars.json'; [IO.File]::WriteAllText($bars0, '{"rows":[' + "`n" + ($lines -join ",`n") + "`n]}", $utf8)
   $path = Join-Path $OutDir 'coins.json'; [IO.File]::WriteAllText($path, $text, $utf8)
+  [ordered]@{ ok = $true; asOf = $asOf; rows = $n; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); bars = $bars0; barsSha256 = (Get-FileHash $bars0 -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
+}
+
+
+# ---------- Every larger company of the United States ----------
+# About 2,400 that are worth a billion dollars or more, among them the pool of us.json. In the form of wide.json:
+#   uswide.json   the list with the scores, the ex-dividend days and the result dates
+#   usbars.json   one line a stock, stored as bars/us-<symbol>
+# A dozen pages of Yahoo's screener have the last session of all of them. So the bars themselves are asked for once, and after that only in turn or when something does not fit together.
+$usJoin = 1e9; $usStay = 7e8        # dollars a company is worth to join the list, and to stay on it
+$usTrade = 1e6                      # dollars traded on an average day to join, half of it to stay
+$usBatch = 1300; $usAgain = 100     # stocks whose bars one run fetches at most, and how many of them only in turn
+$usUntil = 720                      # second of the run after which it fetches no more
+$usFund = '\bFunds?\b|\bFd\b|\bTrust(,? Inc\.?)?(\||$)|\bTerm Trust\b|\bPhysical\b'   # asset managers with such a name are funds, or trusts that hold metal
+
+function Read-Spy { if (-not $script:spy) { $script:spy = Read-Ssga 'spy' }; $script:spy }
+# Every share on the American exchanges above the lower limit: its quote, and its sector and industry, both by symbol. Largest first, 250 a page
+function Read-UsLists {
+  $quotes = @{}; $kinds = @{}; $y = Get-YahooSession; $url = "https://query1.finance.yahoo.com/v1/finance/screener?crumb=$([Uri]::EscapeDataString($y.crumb))&lang=en-US&region=US&formatted=false"
+  $fields = 'longName,shortName,marketCap,regularMarketOpen,regularMarketDayHigh,regularMarketDayLow,regularMarketPrice,regularMarketPreviousClose,regularMarketVolume,regularMarketTime,averageDailyVolume3Month,earningsTimestamp,earningsTimestampStart,isEarningsDateEstimate,corporateActions'
+  $query = '{"operator":"AND","operands":[{"operator":"EQ","operands":["region","us"]},{"operator":"GT","operands":["intradaymarketcap",' + [long]$usStay + ']},{"operator":"OR","operands":[' + (@('NMS', 'NGM', 'NCM', 'NYQ', 'ASE', 'BTS' | ForEach-Object { '{"operator":"EQ","operands":["exchange","' + $_ + '"]}' }) -join ',') + ']}]}'
+  try {
+    foreach ($q in @(@("&fields=$fields", ''), @('&useRecordsResponse=true', ',"includeFields":["ticker","sector","industry"]'))) {
+      for ($from = 0; $from -eq 0 -or ($from -lt $total -and $from -lt 9000); $from += 250) {
+        $body = '{"size":250,"offset":' + $from + ',"sortField":"intradaymarketcap","sortType":"DESC","quoteType":"EQUITY","query":' + $query + ',"userId":"","userIdType":"guid"' + $q[1] + '}'
+        for ($try = 1; ; $try++) {
+          try { $a = $y.client.PostAsync($url + $q[0], (New-Object Net.Http.StringContent($body, [Text.Encoding]::UTF8, 'application/json'))).Result; $r = ([Text.Encoding]::UTF8.GetString($a.EnsureSuccessStatusCode().Content.ReadAsByteArrayAsync().Result) | ConvertFrom-Json).finance.result[0]; break }
+          catch { if ($try -eq 3) { throw "Yahoo's list of companies: $($_.Exception.Message)" }; Start-Sleep -Seconds (3 * $try) }
+        }
+        $total = [int]$r.total; foreach ($x in $r.quotes) { $quotes[[string]$x.symbol] = $x }; foreach ($x in $r.records) { $kinds[[string]$x.ticker] = @([string]$x.sector, [string]$x.industry) }
+      }
+    }
+  } finally { $y.client.Dispose() }
+  @{ quotes = $quotes; kinds = $kinds }
+}
+# The ones the page gets: ordinary shares and depositary receipts that somebody trades. The pool and the members of the S&P 500 always belong to them.
+# get_Keys() and not .Keys all along: in a table by symbols that would be the entry of Keysight, KEYS
+function Select-UsStocks($Lists, $Hot, $Weights, $Was, $Odd) {
+  $out = @{}; $away = [MidpointRounding]::AwayFromZero
+  foreach ($s in @($Hot.get_Keys()) + @($Lists.quotes.get_Keys())) {
+    if ($out.ContainsKey($s)) { continue }; $q = $Lists.quotes[$s]; $k = $Lists.kinds[$s]; $mine = $Hot[$s].row; $cap = [double]$q.marketCap; $price = [double]$q.regularMarketPrice
+    if (-not $mine -and -not $Weights.ContainsKey($s)) {
+      if ($s -cnotmatch '^[A-Z]{1,5}(-[A-Z])?$') { continue }   # longer ones are preferred shares, warrants and units
+      $stays = $Was.ContainsKey($s); if ($cap -lt $(if ($stays) { $usStay } else { $usJoin }) -or $price * [double]$q.averageDailyVolume3Month -lt $(if ($stays) { 0.5 * $usTrade } else { $usTrade })) { continue }
+      if ($k -and ($k[1] -eq 'Shell Companies' -or ($k[1] -eq 'Asset Management' -and "$($q.longName)|$($q.shortName)" -match $usFund -and $q.longName -notmatch 'Lending'))) { continue }
+    }
+    $x = @{ code = $s; key = "us-$s"; hot = [bool]$mine; cap = $cap; q = $q; day = 0; time = 0; was = [double]$q.regularMarketPreviousClose; bar = $null }
+    if ($mine) { $x.name = [string]$mine.name; $x.sector = [string]$mine.sector; $x.sub = [string]$mine.sub }
+    else {
+      $long = [string]$(if ($q.longName) { $q.longName } elseif ($q.shortName) { $q.shortName } else { $s }); $x.name = Get-PlainName $long; if (-not $x.name) { $x.name = $long }
+      $x.sector = ''; $x.sub = ''; if ($k) { if ($usSector.ContainsKey($k[0])) { $x.sector = $usSector[$k[0]] }; $x.sub = $k[1]; if ($usInd.ContainsKey($k[1])) { $x.sub = $usInd[$k[1]] } elseif ($k[1]) { [void]$Odd.Add($k[1]) } }
+    }
+    # The last session, with the decimals the bars have
+    if ($q.regularMarketTime) { $t = [long]$q.regularMarketTime + [long]$q.gmtOffSetMilliseconds / 1000; $x.day = [int][DateTimeOffset]::FromUnixTimeSeconds($t).ToString('yyyyMMdd', $inv); $x.time = $t % 86400 }
+    $b = @(foreach ($p in $q.regularMarketOpen, $q.regularMarketDayHigh, $q.regularMarketDayLow, $price) { if ([double]$p -ge 1) { [Math]::Round([double]$p, 2, $away) } else { [double]::Parse((Format-Price ([double]$p)), $inv) } })
+    if ($b[0] -gt 0 -and $b[1] -gt 0 -and $b[2] -gt 0 -and $b[3] -gt 0) { $x.bar = [double[]]@($b[0], [Math]::Max($b[1], [Math]::Max($b[0], $b[3])), [Math]::Min($b[2], [Math]::Min($b[0], $b[3])), $b[3], [double]$q.regularMarketVolume) }
+    $out[$s] = $x
+  }
+  $codes = [string[]]@($out.get_Keys()); [Array]::Sort($codes, [StringComparer]::Ordinal); $all = [ordered]@{}; foreach ($s in $codes) { $all[$s] = $out[$s] }; $all
+}
+# Adds the newest session from the list, then fetches the bars that are missing or have to be looked at again
+function Update-UsBars($All, $Stocks, [int[]]$Sessions, [int]$Today, $Warn) {
+  $end = $Sessions[-1]; $recent = [int[]]@($Sessions | Select-Object -Last 10); $fix = @(); $lack = @(); $turn = @(); $new = @(); $rest = @(foreach ($s in $Stocks.get_Values()) { if (-not $s.hot) { $s } })
+  # A quote is the close of that session only when it is of that day, and did not stop long before most of the others: then trade has been halted, or Yahoo is late. The bars will tell
+  $times = @(foreach ($s in $rest) { if ($s.day -eq $end) { $s.time } } ) | Sort-Object; $least = if ($times) { @($times)[[Math]::Floor(@($times).Count / 2)] - 1800 } else { 0 }
+  foreach ($s in $rest) {
+    $f = $All[$s.key]; $f.Cut($end); if ($s.day -ne $end -or $s.time -lt $least) { $s.bar = $null }; if (-not $f.Count) { $new += $s; continue }
+    # The close before is the one of the list, unless new shares have changed the scale or a dividend was taken off
+    $off = if ($s.bar -and $f.Last -eq $Sessions[-2] -and $s.was -gt 0) { [Math]::Abs($s.was / $f.Close - 1) } else { 0 }
+    if ($s.bar -and $off -lt 0.04) { $f.Quote($end, $s.bar, $Bars) }
+    if ($f.Got -lt $Today -and ($off -gt 0.004 -or -not $f.Settled($f.Jump(20, 0.25)))) { $fix += $s } elseif ($f.Lacks($recent)) { $lack += $s } else { $turn += $s }
+  }
+  $large = { param($list) $list | Sort-Object { -$_.cap }, { $_.code } }
+  $queue = @(@(& $large $fix) + @(& $large $lack) + @($turn | Sort-Object { $All[$_.key].Got }, { $_.code } | Select-Object -First $usAgain) + @(& $large $new) | Where-Object { $_ } | Select-Object -First $usBatch)
+  $open = New-Object Collections.Generic.HashSet[string]; foreach ($d in $Sessions) { [void]$open.Add([string]$d) }; $n = 0; $fail = @()
+  for ($i = 0; $i -lt $queue.Count; $i += 300) {
+    if ($watch.Elapsed.TotalSeconds -gt $usUntil) { [void]$Warn.Add("no time for the bars of $($queue.Count - $i) stocks"); break }
+    $part = @($queue[$i..([Math]::Min($i + 300, $queue.Count) - 1)]); try { $got = Get-Batch @($part | ForEach-Object { Get-YahooUrl $_.code }) } catch { [void]$Warn.Add($_.Exception.Message); break }
+    foreach ($s in $part) {
+      try {
+        $url = Get-YahooUrl $s.code; if (-not $got.ContainsKey($url)) { throw 'no answer' }; $y = ConvertFrom-Yahoo ($got[$url] | ConvertFrom-Json) $now; $b = $y.bars; Remove-PhantomBar $b $open
+        $f = $All[$s.key]; $f.Take($b.d, $b.o, $b.h, $b.l, $b.c, $b.v, 1, $Sessions, $Bars); $f.Got = $Today; $script:divs[$s.code] = $y.divs; if ($s.bar) { $f.Quote($end, $s.bar, $Bars) }; $n++
+      } catch { $fail += $s.code }
+    }
+  }
+  if ($fail.Count) { [void]$Warn.Add("no bars from Yahoo: $($fail.Count) ($(@($fail | Select-Object -First 10) -join ' '))") }
+  [void]$Warn.Add("$n stocks taken from Yahoo, $($fix.Count) because of new shares, a dividend or a jump, $($lack.Count) because a session was missing")
+}
+# Ex-dividend days: the ones that came with the bars, the ones the last file has, and what the list announces
+function Get-UsDividends($Stocks, $Was) {
+  $map = @{}; $ny = $now.ToOffset([TimeSpan]::FromHours(-5)); $from = [int]$ny.AddDays(-380).ToString('yyyyMMdd', $inv); $today = [int]$ny.ToString('yyyyMMdd', $inv)
+  $put = { param($Code, $Day, $Cash) $map["$Code $Day"] = @{ code = $Code; day = $Day; type = '息'; cash = $(if ($Cash -gt 0) { [double]$Cash } else { $null }); ref = $null } }
+  if ($Was) { for ($i = 0; $i -lt $Was.code.Count; $i++) { $c = [string]$Was.code[$i]; $d = [int]$Was.day[$i]; if ($d -ge $from -and $d -le $today -and $Stocks.Contains($c) -and -not $script:divs.ContainsKey($c)) { & $put $c $d $Was.cash[$i] } } }
+  foreach ($s in $Stocks.get_Values()) {
+    foreach ($x in $s.q.corporateActions) { if ($x.meta.eventType -eq 'DIVIDEND') { & $put $s.code ([int][DateTimeOffset]::FromUnixTimeMilliseconds([long]$x.meta.dateEpochMs).ToOffset([TimeSpan]::FromHours(-4)).ToString('yyyyMMdd', $inv)) (ConvertTo-Num $x.meta.amount) } }
+    foreach ($x in $script:divs[$s.code]) { if ($x -and [int]$x.day -ge $from) { & $put $s.code ([int]$x.day) $x.cash } }
+  }
+  New-Dividends 'us' $map
+}
+# The next result date of each within 60 days, as Get-MacroEarnings has it for the pool
+function Get-UsResults($Stocks) {
+  $from = $now.AddHours(-24).ToUnixTimeSeconds(); $to = $now.AddDays(60).ToUnixTimeSeconds(); $o = [ordered]@{ market = 'us'; code = @(); day = @(); estimate = @() }
+  foreach ($s in $Stocks.get_Values()) {
+    $t = @($s.q.earningsTimestamp, $s.q.earningsTimestampStart | Where-Object { $_ -and [long]$_ -ge $from -and [long]$_ -le $to } | Sort-Object)[0]; if (-not $t) { continue }
+    $o.code += $s.code; $o.day += [int][DateTimeOffset]::FromUnixTimeSeconds([long]$t - 18000).ToString('yyyyMMdd', $inv); $o.estimate += [int][bool]$s.q.isEarningsDateEstimate
+  }
+  New-Row 'results-us' 'results' $o
+}
+function Update-UsWide {
+  $warn = New-Object Collections.ArrayList; $today = [int]$now.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd', $inv)
+  $hot = Read-Bars 'us'; if (-not $hot -or -not $hot['bench']) { throw 'the S&P 500 is missing' }; $bd = $hot['bench'].d; $bc = $hot['bench'].c; $hot.Remove('bench')
+  $old = Get-LastGood 'uswide'; $list = $old['stocks']; $was = @{}; $weights = @{}; if ($list) { for ($i = 0; $i -lt $list.code.Count; $i++) { $was[[string]$list.code[$i]] = 1; if ($null -ne $list.weight[$i]) { $weights[[string]$list.code[$i]] = [double]$list.weight[$i] } } }
+  try { $weights = (Read-Spy).weights } catch { [void]$warn.Add("weights of the last run: $($_.Exception.Message)") }
+  $odd = New-Object Collections.Generic.SortedSet[string]; $stocks = Select-UsStocks (Read-UsLists) $hot $weights $was $odd; if ($odd.Count) { [void]$warn.Add('industries without a Chinese name: ' + ($odd -join '; ')) }
+  $path = Find-Newest 'usbars'; $all = if ($path) { [WideStock]::Load($path) } else { New-Object 'Collections.Generic.Dictionary[string,WideStock]' }
+  $had = @($all.Values | Where-Object { $_.Count -gt 70 }).Count; foreach ($s in $stocks.get_Values()) { if (-not $all.ContainsKey($s.key)) { $all[$s.key] = New-Object WideStock $s.key } }
+  # The pool has its bars already
+  foreach ($c in $hot.get_Keys()) { $r = $hot[$c].row; $f = $all["us-$c"]; $f.Take([string[]]$r.d, [string[]]$r.o, [string[]]$r.h, [string[]]$r.l, [string[]]$r.c, [string[]]$r.v, 1, $bd, $Bars); $f.Got = $today }
+  Update-UsBars $all $stocks $bd $today $warn
+
+  # The newest day that most of them have. A stock without it does not trade at the moment, one with fewer than 71 bars has no score yet
+  $rated = @(foreach ($s in $stocks.get_Values()) { if ($all[$s.key].Count -gt 70) { $s } }); if ($rated.Count -lt 150) { throw "only $($rated.Count) stocks have bars" }
+  $asOf = [int](@($rated | Group-Object { $all[$_.key].Last } | Sort-Object { -$_.Count }, { -[int]$_.Name })[0].Name); $before = $bd[[Array]::BinarySearch($bd, $asOf) - 1]
+  $words = [ordered]@{}; foreach ($k in 'code', 'name', 'board', 'sector', 'sub', 'themes', 'spark') { $words[$k] = New-Object Collections.Generic.List[string] }
+  $cols = [ordered]@{}; foreach ($k in @('date', 'close', 'weight', 'was', 'wasSetup', 'value') + @($wideRate.Keys)) { $cols[$k] = New-Object Collections.Generic.List[double] }
+  foreach ($s in $rated) {
+    $f = $all[$s.key]; if ($f.Last -lt $asOf) { continue }; $d = $f.Days(''); $h = $f.List('h'); $l = $f.List('l'); $c = $f.List('c'); $v = $f.List('v'); $i = $d.Length - 1
+    $r = [SwingScore]::Rate($d, $h, $l, $c, $v, $bd, $bc, $i); if (-not $r) { continue }
+    $w = [SwingScore]::Rate($d, $h, $l, $c, $v, $bd, $bc, $i - 1); $turned = $w -and ($r[2] -ne $w[2] -or ($r[2] -and $r[1] -ne $w[1]))
+    $member = $weights.ContainsKey($s.code); $q = @($s.code, $s.name, $(if ($member) { 'sp500' } else { 'other' }), $s.sector, $s.sub, $s.sub, $f.Spark(60)); $n = 0; foreach ($k in $words.Keys) { $words[$k].Add($q[$n++]) }
+    $cols.date.Add($asOf); $cols.close.Add($c[$i]); $cols.weight.Add($(if ($member) { $weights[$s.code] } else { [double]::NaN })); $cols.value.Add($f.Turnover(1e4))
+    $cols.was.Add($(if ($turned) { $w[0] } else { [double]::NaN })); $cols.wasSetup.Add($(if ($turned) { $w[1] } else { [double]::NaN })); foreach ($k in $wideRate.Keys) { $cols[$k].Add($r[$wideRate[$k][0]]) }
+  }
+  $n = $cols.close.Count; if ($n -lt 150 -or $n -lt 0.9 * $had) { throw "only $n stocks have a score, the last good file has bars of $had" }
+  $waiting = 0; $young = 0; foreach ($s in $stocks.get_Values()) { $i = $all[$s.key].Count; if (-not $i) { $waiting++ } elseif ($i -le 70) { $young++ } }
+  $counts = [ordered]@{ symbol = 'counts'; kind = 'counts'; market = 'us'; day = $asOf; before = $before; listed = $stocks.Count; rated = $n; waiting = $waiting; young = $young; stopped = $stocks.Count - $n - $waiting - $young }
+  if ($waiting) { [void]$warn.Add("$waiting of $($stocks.Count) stocks still have no bars, the next runs fetch them") }
+  $digits = @{ date = 0; close = 6; weight = 6; was = 0; wasSetup = 0; value = 1 }; foreach ($k in $wideRate.Keys) { $digits[$k] = $wideRate[$k][1] }
+  $parts = @('"symbol":"stocks","kind":"stocks","market":"us","setups":' + (ConvertTo-JsonList $wideSetups)) + @(foreach ($k in $words.Keys) { '"' + $k + '":' + (ConvertTo-JsonList $words[$k].ToArray()) }) + @(foreach ($k in $cols.Keys) { '"' + $k + '":[' + [WideStock]::Join($cols[$k], $digits[$k]) + ']' })
+  $meta = '{"label":' + (ConvertTo-JsonText '全部美股') + ',"value":' + (ConvertTo-JsonText '在美國掛牌、市值 10 億美元以上的公司與存託憑證，加上 S&P 500 的全部成分股。名單與每天的收盤行情來自 Yahoo Finance；不含 ETF、封閉型基金、特別股，以及平均一天成交不到 100 萬美元的。上市未滿 70 個交易日的沒有分數，不列入') + '}'
+  $text = '{"rows":[' + "`n" + ((('{' + ($parts -join ',') + '}'), (ConvertTo-RowJson $counts), (ConvertTo-RowJson (Get-UsDividends $stocks $old['dividend-us'])), (ConvertTo-RowJson (Get-UsResults $stocks))) -join ",`n") + "`n" + '],"meta":[' + $meta + ']}'; [void]($text | ConvertFrom-Json)
+  # A company that is no longer on the list stays for two months, in case the list was at fault
+  $least = [int]$now.AddDays(-60).ToString('yyyyMMdd', $inv); $codes = [string[]]@(foreach ($k in $all.Keys) { if ($stocks.Contains($k.Substring(3)) -or $all[$k].Last -ge $least) { $k } }); [Array]::Sort($codes, [StringComparer]::Ordinal)
+  $bars0 = Join-Path $OutDir 'usbars.json'; [WideStock]::Save("$bars0.new", [WideStock[]]@(foreach ($k in $codes) { $all[$k] })); Move-Item "$bars0.new" $bars0 -Force
+  $path = Join-Path $OutDir 'uswide.json'; [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
   [ordered]@{ ok = $true; asOf = $asOf; rows = $n; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); bars = $bars0; barsSha256 = (Get-FileHash $bars0 -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
 }

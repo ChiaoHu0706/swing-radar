@@ -79,7 +79,7 @@ function Get-MacroMargin { Read-Sessions 'margin' $marginKeys { param($d) Read-D
 # history.json is only loaded by the page when somebody tests a rule on these figures or looks at older days, so macro.json stays small.
 # The newest days are copied from macro.json. Older ones are fetched once, a few with every run and newest first, until the year is complete.
 # One row of days per kind, and one row per stock with a value for each of them. null is unknown: a stock that has joined the pool since that day was fetched.
-$yearDays = 250; $yearBatch = 15; $yearUntil = 600   # sessions kept, the most one run fetches of each kind, and the second of the run after which it fetches no more
+$yearDays = 250; $yearBatch = 15; $yearUntil = 780   # sessions kept, the most one run fetches of each kind, and the second of the run after which it fetches no more: this comes last, and the run is stopped after 900
 function Join-Year([string]$Kind, [string[]]$Keys, [int[]]$Year, $Was, $Near, [scriptblock]$Read, $Missing, $Warn) {
   $had = @{}; foreach ($r in $Was.Values) { if ($r.kind -eq $Kind) { $had[[string]$r.code] = $r } }
   $at = @{}; if ($Was["days-$Kind"]) { $i = 0; foreach ($d in $Was["days-$Kind"].d) { $at[[int]$d] = $i++ } }

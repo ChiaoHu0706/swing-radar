@@ -7,14 +7,16 @@
 # history/history-<i> a year of institutional and margin figures, apart from the others because the page reads all of market/ every time
 # bars/<code>         one stock of Taiwan, gzip: daily bars, institutions, margin and fundamentals. The page asks for it when somebody opens that stock
 # bars/crypto-<coin>  the daily bars of one coin beside the 40 of crypto
+# bars/us-<symbol>    the daily bars of one American company of uswide
 # updater/state       classification, index members and splits, for the next run
 import base64, datetime, gzip, hashlib, json, os, pathlib, subprocess, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'daily'))
 import cloud
 
-MARKETS = ('tw', 'us', 'crypto', 'coins', 'ratings', 'macro', 'history', 'wide')  # macro（總經、籌碼、行事曆）、history（一年份的籌碼）、wide（全部台股）與 coins（更多幣種）只有 Firebase 版有
-SINGLES = ('coins', 'wide')  # the lists whose stocks have documents of their own in bars/
+MARKETS = ('tw', 'us', 'crypto', 'coins', 'ratings', 'macro', 'wide', 'uswide', 'history')  # macro（總經、籌碼、行事曆）、history（一年份的籌碼）、wide（全部台股）、uswide（全部美股）與 coins（更多幣種）只有 Firebase 版有
+SINGLES = ('coins', 'wide', 'uswide')  # the lists whose stocks have documents of their own in bars/
+AGAIN = {'wide': 'bars', 'uswide': 'usbars'}  # the ones the next run needs back, in a file of this name. Binance gives all the bars of a coin every time
 PART = 900000
 MAX_COMMIT = 9500000  # Firestore takes at most 10 MiB in one request
 MAX_WRITES = 400      # and at most 500 documents; the rest is for the ones to delete
@@ -122,7 +124,9 @@ def stored_bars(store):
 
 def bars_of(market, docs):
     """The part of bars/ that belongs to one of the lists."""
-    return {k: v for k, v in docs.items() if k.startswith('crypto-') == (market == 'coins')}
+    def owner(code):
+        return 'coins' if code.startswith('crypto-') else 'uswide' if code.startswith('us-') else 'wide'
+    return {k: v for k, v in docs.items() if owner(k) == market}
 
 
 def save_bars(store, had, now):
@@ -169,7 +173,7 @@ def fetch(only, first):
         elif cloud.sha(body) != s['sha256']:
             bad[m] = 'the file is not the one that was checked'
         # without it, lost sessions are not filled, an older day is not noticed and the record of the candidates (macro) or the year of figures (history) would start over
-        elif m in ('tw', 'us', 'macro', 'history', 'wide') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
+        elif m in ('tw', 'us', 'macro', 'history', 'wide', 'uswide') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
             bad[m] = 'the last good file could not be read back'
         elif m in SINGLES and cloud.sha(pathlib.Path(s['bars']).read_bytes()) != s['barsSha256']:
             bad[m] = 'the file of the bars is not the one that was checked'
@@ -212,9 +216,10 @@ def main(pause=540):
         elif m in present:
             print(m + ': the stored copy is damaged')
     bars = stored_bars(store)
-    shares = bars_of('wide', bars)  # Binance gives all the bars of a coin every time, so only these are needed again
-    if shares:
-        (cloud.DATA / 'bars.json').write_text('{"rows":[\n' + ',\n'.join(shares.values()) + '\n]}', encoding='utf-8', newline='')
+    for m, name in AGAIN.items():
+        mine = bars_of(m, bars)
+        if mine:
+            (cloud.DATA / (name + '.json')).write_text('{"rows":[\n' + ',\n'.join(mine.values()) + '\n]}', encoding='utf-8', newline='')
 
     good, bad, age = fetch(list(MARKETS), first)
     if bad and pause:
@@ -224,8 +229,9 @@ def main(pause=540):
             # 只有已經移到 last-good 的檔案才能刪；否則那是唯一的好資料
             if (cloud.DATA / 'last-good' / (m + '.json')).exists():
                 (cloud.DATA / (m + '.json')).unlink(missing_ok=True)
-        # the list of every stock takes the index and the pool from tw, the one of more coins from crypto
-        more, bad, _ = fetch([m for m in MARKETS if m in bad or (m == 'wide' and 'tw' in bad) or (m == 'coins' and 'crypto' in bad)], first)
+        # a longer list takes the index and the pool from the market it belongs to
+        of = {'wide': 'tw', 'uswide': 'us', 'coins': 'crypto'}
+        more, bad, _ = fetch([m for m in MARKETS if m in bad or of.get(m) in bad], first)
         good.update(more)
         bad = {m: x for m, x in bad.items() if m not in good}
 
@@ -242,7 +248,7 @@ def main(pause=540):
                 new = cut(m, body, {'asOf': int(s['asOf']), 'rows': int(s['rows'])})
                 put.update(new)
                 drop += [p for p in (place(m) + '/' + k for k in old) if p not in new]
-            print('%s: ok, data to %s, %s rows, %s' % (m, s['asOf'], s['rows'], 'unchanged' if same else 'updated'))
+            print('%s: ok, data to %s, %s rows, %s, %s s' % (m, s['asOf'], s['rows'], 'unchanged' if same else 'updated', s.get('seconds', '?')))
             for w in s.get('warnings') or []:
                 print('   note: ' + w)
         size = sum(len(f['gz']) * 4 // 3 for f in put.values())
@@ -250,7 +256,7 @@ def main(pause=540):
             raise SystemExit('%d bytes are too many for one step, nothing was stored' % size)
         store.commit(put, drop)
 
-    # 2,000 stocks do not fit into one step. They go last, and their list after them, so that a failure in between costs the other markets nothing
+    # Thousands of stocks do not fit into one step. They go last, and their list after them, so that a failure in between costs the other markets nothing
     save([m for m in MARKETS if m not in SINGLES])
     before = save_state(store, before)
     for m in SINGLES:
@@ -268,7 +274,7 @@ def check():
     cloud.DATA.mkdir(exist_ok=True)
     good, bad, _ = fetch(list(MARKETS), list(MARKETS))
     for m, (s, body) in good.items():
-        print('%s: ok, data to %s, %s rows, %d KB' % (m, s['asOf'], s['rows'], len(body) // 1000))
+        print('%s: ok, data to %s, %s rows, %d KB, %s s' % (m, s['asOf'], s['rows'], len(body) // 1000, s.get('seconds', '?')))
         for w in s.get('warnings') or []:
             print('   note: ' + w)
     for m, reason in bad.items():

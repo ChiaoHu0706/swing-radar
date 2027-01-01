@@ -108,24 +108,25 @@ def fetching():
     cloud.DATA, cloud.install = here, lambda: None
     (here / 'last-good').mkdir()
 
-    def once(list_sha=None, bars_sha=None, kept=True):
-        (here / 'wide.json').write_bytes(b'{"rows":[]}')
+    def once(list_sha=None, bars_sha=None, kept=True, name='wide'):
+        (here / (name + '.json')).write_bytes(b'{"rows":[]}')
         (here / 'bars.json').write_bytes(bars(c1101=10, c2330=2000))
-        (here / 'last-good' / 'wide.json').unlink(missing_ok=True)
+        (here / 'last-good' / (name + '.json')).unlink(missing_ok=True)
         if kept:
-            (here / 'last-good' / 'wide.json').write_bytes(b'{}')
-        wide = {'ok': True, 'asOf': 20261225, 'rows': 2, 'file': str(here / 'wide.json'), 'sha256': list_sha or cloud.sha(b'{"rows":[]}'), 'bars': str(here / 'bars.json'), 'barsSha256': bars_sha or cloud.sha(bars(c1101=10, c2330=2000))}
+            (here / 'last-good' / (name + '.json')).write_bytes(b'{}')
+        wide = {'ok': True, 'asOf': 20261225, 'rows': 2, 'file': str(here / (name + '.json')), 'sha256': list_sha or cloud.sha(b'{"rows":[]}'), 'bars': str(here / 'bars.json'), 'barsSha256': bars_sha or cloud.sha(bars(c1101=10, c2330=2000))}
 
         def run(*_, **__):
-            (here / 'summary.json').write_text(json.dumps({'markets': {'wide': wide}}), encoding='utf-8')
+            (here / 'summary.json').write_text(json.dumps({'markets': {name: wide}}), encoding='utf-8')
             return types.SimpleNamespace(returncode=0, stdout='', stderr='')
         publish.subprocess = types.SimpleNamespace(run=run, TimeoutExpired=real[2].TimeoutExpired, SubprocessError=real[2].SubprocessError)
-        return publish.fetch(['wide'], [])
+        return publish.fetch([name], [])
     try:
         good, bad, _ = once()
         check('the list of every stock comes with the lines of the single ones', not bad and list(good['wide'][0]['stocks']) == ['1101', '2330'] and json.loads(good['wide'][0]['stocks']['2330'])['c'] == [2000], (good, bad))
-        got = [once(list_sha='x')[1], once(bars_sha='x')[1], once(kept=False)[1]]
-        check('and is refused when one of the two files is another one, or the last list was lost', all(list(b) == ['wide'] for b in got), got)
+        for name in ('wide', 'uswide'):
+            got = [once(list_sha='x', name=name)[1], once(bars_sha='x', name=name)[1], once(kept=False, name=name)[1]]
+            check('%s is refused when one of its two files is another one, or the last list was lost' % name, all(list(b) == [name] for b in got) and not once(name=name)[1], got)
     finally:
         cloud.DATA, cloud.install, publish.subprocess = real
 
@@ -138,14 +139,14 @@ def update():
     store, seen = publish.Store(PROJECT, 'owner', HOST), {}
     commit = publish.Store.commit
 
-    def day(answers, age=1, single=bars(c1101=10, c2330=2000), refuse=False, coins=b''):
+    def day(answers, age=1, single=bars(c1101=10, c2330=2000), refuse=False, coins=b'', us=b''):
         """One run with made-up answers: {market: file content, or the reason it failed}, and the file of the single stocks."""
         seen.update(wrote=[], gone=[], steps=0)
 
         def fetch(only, first):
-            path = cloud.DATA / 'bars.json'
-            seen.update(first=list(first), had={m: (cloud.DATA / (m + '.json')).read_bytes() for m in only if (cloud.DATA / (m + '.json')).exists()}, bars=path.read_bytes() if path.exists() else None)
-            good = {m: ({'asOf': 20261225, 'rows': 3, 'warnings': [], 'stocks': publish.lines(coins if m == 'coins' else single)}, answers[m]) for m in only if isinstance(answers[m], bytes)}
+            path, other = cloud.DATA / 'bars.json', cloud.DATA / 'usbars.json'
+            seen.update(first=list(first), had={m: (cloud.DATA / (m + '.json')).read_bytes() for m in only if (cloud.DATA / (m + '.json')).exists()}, bars=path.read_bytes() if path.exists() else None, usbars=other.read_bytes() if other.exists() else None)
+            good = {m: ({'asOf': 20261225, 'rows': 3, 'warnings': [], 'stocks': publish.lines({'coins': coins, 'uswide': us}.get(m, single))}, answers[m]) for m in only if isinstance(answers[m], bytes)}
             return good, {m: answers[m] for m in only if m not in good}, age
 
         def noted(self, put, drop=()):
@@ -166,7 +167,7 @@ def update():
         except SystemExit as e:
             return e.code, out.getvalue()
 
-    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'coins': body(12, 20000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000), 'wide': body(9, 200000)}
+    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'coins': body(12, 20000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000), 'wide': body(9, 200000), 'uswide': body(13, 30000)}
     code, _ = day(one)
     docs = publish.stored(store)
     check('the first run stores every market', code == 0 and seen['first'] == list(publish.MARKETS) and all(publish.join(docs, m) == one[m] for m in one), (code, sorted(docs)))
@@ -184,6 +185,14 @@ def update():
     check('coins are stored beside the stocks', seen['wrote'] == ['crypto-ABC', 'crypto-幣'] and seen['gone'] == [] and sorted(store.read('bars')) == ['1101', '6488', 'crypto-ABC', 'crypto-幣'], (seen['wrote'], seen['gone']))
     day(one, single=bars(c1101=11, c6488=500), coins=bars(**{'ccrypto-ABC': 1}))
     check('a coin that leaves takes no stock with it, and the stocks are read back without the coins', (seen['wrote'], seen['gone']) == ([], ['crypto-幣']) and seen['bars'] == bars(c1101=11, c6488=500), (seen['wrote'], seen['gone'], seen['bars']))
+    america = bars(**{'cus-AAPL': 1, 'cus-BRK-B': 2})
+    day(one, single=bars(c1101=11, c6488=500), coins=bars(**{'ccrypto-ABC': 1}), us=america)
+    check('so are American companies', (seen['wrote'], seen['gone']) == (['us-AAPL', 'us-BRK-B'], []) and sorted(store.read('bars')) == ['1101', '6488', 'crypto-ABC', 'us-AAPL', 'us-BRK-B'], (seen['wrote'], seen['gone']))
+    day(one, single=bars(c1101=11, c6488=500), coins=bars(**{'ccrypto-ABC': 1}), us=bars(**{'cus-AAPL': 1}))
+    check('each list gets its own back, and only takes away its own', (seen['bars'], seen['usbars']) == (bars(c1101=11, c6488=500), america) and (seen['wrote'], seen['gone']) == ([], ['us-BRK-B']), (seen['wrote'], seen['gone'], seen['usbars']))
+    day(dict(one, uswide='Yahoo answered 429'), single=bars(c1101=12, c6488=500), coins=bars(**{'ccrypto-ABC': 1}))
+    check('without their list the American ones stay', (seen['wrote'], seen['gone']) == (['1101'], []) and 'us-AAPL' in store.read('bars'), (seen['wrote'], seen['gone']))
+    day(one, single=bars(c1101=11, c6488=500), coins=bars(**{'ccrypto-ABC': 1}))
     day(dict(one, coins='CoinGecko answered 429'), single=bars(c1101=11, c6488=500))
     check('without the list of coins their bars stay', seen['gone'] == [] and 'crypto-ABC' in store.read('bars'), seen['gone'])
     day(one, single=bars(c1101=11, c6488=500))
