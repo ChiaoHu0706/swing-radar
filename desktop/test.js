@@ -53,7 +53,8 @@ export const signInWithPopup = async (by) => { if (!by.memory) throw Object.assi
 export const signInWithCredential = async (_, { id, accessToken }) => { if (globalThis.slow) await new Promise((r) => { globalThis.finish = r; }); if (id !== null || accessToken !== 'ya29.test_token-1') throw Object.assign(new Error('token'), { code: 'auth/wrong-token' }); auth.currentUser = { uid: 'u1', email: 'someone@example.com', getIdToken: async () => 'id-token' }; tell(auth.currentUser); };
 export const signOut = async () => { auth.currentUser = null; tell(null); };
 export const deleteUser = signOut;`;
-const account = { list: null, token: null };
+const account = { watch: null, extras: null, token: null }; // 帳號裡的兩份文件：自選股，以及自訂條件與股數
+const partOf = (place) => place.split('/').at(-2);
 const strange = [];
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' } });
 async function network(request) {
@@ -63,10 +64,12 @@ async function network(request) {
     if (pathname.endsWith(':runQuery')) return json(documents);
     account.token = request.headers.get('authorization');
     if (pathname.endsWith(':commit')) {
-      account.list = JSON.parse(await request.text()).writes[0].update.fields.list.stringValue;
+      const { name, fields } = JSON.parse(await request.text()).writes[0].update;
+      account[partOf(name)] = fields.list.stringValue;
       return json({});
     }
-    return account.list == null ? json({ error: { status: 'NOT_FOUND' } }, 404) : json({ fields: { list: { stringValue: account.list } }, updateTime: 't' });
+    const kept = account[partOf(pathname)];
+    return kept == null ? json({ error: { status: 'NOT_FOUND' } }, 404) : json({ fields: { list: { stringValue: kept } }, updateTime: 't' });
   }
   if (origin === 'https://www.gstatic.com') return new Response(SDK, { headers: { 'Content-Type': 'text/javascript', 'Access-Control-Allow-Origin': '*' } });
   if (origin === 'https://data-api.binance.vision') return json([{ symbol: 'BTCUSDT', openPrice: '100', lastPrice: '110', closeTime: Date.now() }]);
@@ -136,7 +139,7 @@ app.whenReady().then(async () => {
   errors.length = 0; // 上面故意做了會被擋下的事
 
   /* Google 登入 */
-  await run("localStorage.setItem('sw-watch', JSON.stringify([{ market: 'tw', symbol: '1103', name: '模擬 2', at: 20261231, price: 120, atr: 2, cost: null }])); window.location.reload()").catch(() => {});
+  await run("localStorage.setItem('sw-watch', JSON.stringify([{ market: 'tw', symbol: '1103', name: '模擬 2', at: 20261231, price: 120, atr: 2, cost: null }])); localStorage.setItem('sw-shares', JSON.stringify({ 'tw:1103': 3000 })); window.location.reload()").catch(() => {});
   await wait(500);
   await until('重新載入後還在', async () => (await text()).includes('波段候選'));
   await run("press('自選股', '[role=tab]')");
@@ -172,7 +175,8 @@ app.whenReady().then(async () => {
   check('看不懂的連結不理會', (await text()).includes('重新打開登入頁'));
   arrive(link);
   await until('登入完成', async () => (await text()).includes('someone@example.com'));
-  await until('裝置上的自選股併進帳號', () => account.list?.includes('1103') && account.token === 'Bearer id-token');
+  await until('裝置上的自選股併進帳號', () => account.watch?.includes('1103') && account.token === 'Bearer id-token');
+  await until('股數也併進帳號', () => JSON.parse(account.extras ?? '{}').shares?.['tw:1103'] === 3000 && !account.watch.includes('3000'));
   arrive(link);
   await wait(200);
   check('同一個連結不能用第二次', (await text()).includes('someone@example.com'));

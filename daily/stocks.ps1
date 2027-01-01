@@ -29,45 +29,94 @@ function Read-Sessions([string]$Kind, [string[]]$Keys, [scriptblock]$Read, [doub
     $f = Join-Days $had[$q.code] $Keys $new $chipDays; $f.Insert(0, 'code', $q.code); New-Row "$Kind-$($q.code)" $Kind $f
   }
 }
-# Net purchases in lots of 1,000 shares. A stock no institution traded is not on the list, which is a zero.
-function Get-MacroChips {
-  $lots = { param($s) [Math]::Round((ConvertTo-Num $s) / 1000) }
-  Read-Sessions 'chip' @('foreign', 'trust', 'dealer') {
-    param($d) $map = @{}
-    $a = Get-Json "https://www.twse.com.tw/rwd/zh/fund/T86?date=$d&selectType=ALLBUT0999&response=json" 5000; Start-Sleep -Seconds 3
-    if ($a.stat -ne 'OK' -or [string]$a.date -ne $d) { return }
-    $b = (Get-Json "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=$(Format-Slash $d)&response=json" 5000).tables[0]; Start-Sleep -Milliseconds 600
-    if (-not @($b.data).Count -or (ConvertFrom-RocDate $b.date) -ne $d) { return }
-    # column of the code, the foreign ones, trusts, dealers, total
-    foreach ($q in @(@($a.data, @(4, 7), 10, 11, 18), @($b.data, @(10), 13, 22, 23))) {
-      foreach ($r in $q[0]) {
-        $code = ([string]$r[0]).Trim(); if ($code -notmatch '^\d{4}$') { continue }
-        $f = 0.0; foreach ($i in $q[1]) { $f += ConvertTo-Num $r[$i] }; $t = ConvertTo-Num $r[$q[2]]; $e = ConvertTo-Num $r[$q[3]]
-        if ([Math]::Abs($f + $t + $e - (ConvertTo-Num $r[$q[4]])) -gt 1) { throw "the institutions of $code on $d do not add up" }
-        $map[$code] = @((& $lots $f), (& $lots $t), (& $lots $e))
-      }
+# One day of every stock as code -> values, or nothing when one of the exchanges does not have the day.
+# Net purchases in lots of 1,000 shares: foreign investors, trusts, dealers
+function Read-ChipDay([string]$d) {
+  $lots = { param($s) [int][Math]::Round((ConvertTo-Num $s) / 1000) }; $map = @{}   # [int] because PowerShell 7 writes a small sale as -0
+  $a = Get-Json "https://www.twse.com.tw/rwd/zh/fund/T86?date=$d&selectType=ALLBUT0999&response=json" 5000; Start-Sleep -Seconds 3
+  if ($a.stat -ne 'OK' -or [string]$a.date -ne $d) { return }
+  $b = (Get-Json "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=$(Format-Slash $d)&response=json" 5000).tables[0]; Start-Sleep -Milliseconds 600
+  if (-not @($b.data).Count -or (ConvertFrom-RocDate $b.date) -ne $d) { return }
+  # column of the code, the foreign ones, trusts, dealers, total
+  foreach ($q in @(@($a.data, @(4, 7), 10, 11, 18), @($b.data, @(10), 13, 22, 23))) {
+    foreach ($r in $q[0]) {
+      $code = ([string]$r[0]).Trim(); if ($code -notmatch '^\d{4}$') { continue }
+      $f = 0.0; foreach ($i in $q[1]) { $f += ConvertTo-Num $r[$i] }; $t = ConvertTo-Num $r[$q[2]]; $e = ConvertTo-Num $r[$q[3]]
+      if ([Math]::Abs($f + $t + $e - (ConvertTo-Num $r[$q[4]])) -gt 1) { throw "the institutions of $code on $d do not add up" }
+      $map[$code] = @((& $lots $f), (& $lots $t), (& $lots $e))
     }
-    $map
-  } 0
+  }
+  $map
 }
-# Balances of margin loans and short sales in lots. A stock that cannot be bought on margin is not on the list and gets no row.
-function Get-MacroMargin {
-  Read-Sessions 'margin' @('long', 'short') {
-    param($d) $map = @{}
-    $a = Get-Json "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=$d&selectType=STOCK&response=json" 5000; Start-Sleep -Seconds 3
-    if ($a.stat -ne 'OK' -or [string]$a.date -ne $d -or @($a.tables).Count -lt 2 -or -not @($a.tables[1].data).Count) { return }
-    $b = Get-Json "https://www.tpex.org.tw/www/zh-tw/margin/balance?date=$(Format-Slash $d)&response=json" 5000; Start-Sleep -Milliseconds 600
-    if ([string]$b.date -ne $d -or -not @($b.tables[0].data).Count) { return }
-    # code, balance before, bought, sold, repaid, balance today, short balance today
-    foreach ($q in @(@($a.tables[1].data, 5, 2, 3, 4, 6, 12), @($b.tables[0].data, 2, 3, 4, 5, 6, 14))) {
-      foreach ($r in $q[0]) {
-        $code = ([string]$r[0]).Trim(); if ($code -notmatch '^\d{4}$') { continue }; $v = @(foreach ($i in 1..6) { ConvertTo-Num $r[$q[$i]] })
-        if ($v[0] + $v[1] - $v[2] - $v[3] -ne $v[4]) { throw "the margin balance of $code on $d does not add up" }
-        $map[$code] = @($v[4], $v[5])
-      }
+# Balances of margin loans and short sales in lots
+function Read-MarginDay([string]$d) {
+  $map = @{}
+  $a = Get-Json "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=$d&selectType=STOCK&response=json" 5000; Start-Sleep -Seconds 3
+  if ($a.stat -ne 'OK' -or [string]$a.date -ne $d -or @($a.tables).Count -lt 2 -or -not @($a.tables[1].data).Count) { return }
+  $b = Get-Json "https://www.tpex.org.tw/www/zh-tw/margin/balance?date=$(Format-Slash $d)&response=json" 5000; Start-Sleep -Milliseconds 600
+  if ([string]$b.date -ne $d -or -not @($b.tables[0].data).Count) { return }
+  # code, balance before, bought, sold, repaid, balance today, short balance today
+  foreach ($q in @(@($a.tables[1].data, 5, 2, 3, 4, 6, 12), @($b.tables[0].data, 2, 3, 4, 5, 6, 14))) {
+    foreach ($r in $q[0]) {
+      $code = ([string]$r[0]).Trim(); if ($code -notmatch '^\d{4}$') { continue }; $v = @(foreach ($i in 1..6) { ConvertTo-Num $r[$q[$i]] })
+      if ($v[0] + $v[1] - $v[2] - $v[3] -ne $v[4]) { throw "the margin balance of $code on $d does not add up" }
+      $map[$code] = @($v[4], $v[5])
     }
-    $map
-  } ([double]::NaN)
+  }
+  $map
+}
+# A stock no institution traded is not on the list, which is a zero. One that cannot be bought on margin is not on the list either and gets no row.
+$chipKeys = 'foreign', 'trust', 'dealer'; $marginKeys = 'long', 'short'
+function Get-MacroChips { Read-Sessions 'chip' $chipKeys { param($d) Read-ChipDay $d } 0 }
+function Get-MacroMargin { Read-Sessions 'margin' $marginKeys { param($d) Read-MarginDay $d } ([double]::NaN) }
+
+# ---------- A year of the same figures, in a file of its own ----------
+# history.json is only loaded by the page when somebody tests a rule on these figures or looks at older days, so macro.json stays small.
+# The newest days are copied from macro.json. Older ones are fetched once, a few with every run and newest first, until the year is complete.
+# One row of days per kind, and one row per stock with a value for each of them. null is unknown: a stock that has joined the pool since that day was fetched.
+$yearDays = 250; $yearBatch = 15; $yearUntil = 600   # sessions kept, the most one run fetches of each kind, and the second of the run after which it fetches no more
+function Join-Year([string]$Kind, [string[]]$Keys, [int[]]$Year, $Was, $Near, [scriptblock]$Read, $Missing, $Warn) {
+  $had = @{}; foreach ($r in $Was.Values) { if ($r.kind -eq $Kind) { $had[[string]$r.code] = $r } }
+  $at = @{}; if ($Was["days-$Kind"]) { $i = 0; foreach ($d in $Was["days-$Kind"].d) { $at[[int]$d] = $i++ } }
+  $new = @{}; $recent = @{}; foreach ($r in $Near.Values) { if ($r.kind -eq $Kind) { $m = @{}; $i = 0; foreach ($d in $r.d) { $m[[int]$d] = $i++; $recent[[int]$d] = 1 }; $new[[string]$r.code] = @{ row = $r; at = $m } } }
+  $got = @{}; $failed = 0
+  foreach ($d in @($Year | Where-Object { -not $at.ContainsKey($_) -and -not $recent.ContainsKey($_) } | Sort-Object -Descending | Select-Object -First $yearBatch)) {
+    if ($watch.Elapsed.TotalSeconds -gt $yearUntil) { break }
+    # One bad day is stepped over, or the older ones would never be reached. Two in a row mean that the host refuses.
+    try { $x = & $Read ([string]$d); $failed = 0; if ($x) { $got[$d] = $x } } catch { [void]$Warn.Add("$Kind of $d could not be read: $($_.Exception.Message)"); if (++$failed -ge 2) { break } }
+  }
+  $days = @($Year | Where-Object { $at.ContainsKey($_) -or $recent.ContainsKey($_) -or $got.ContainsKey($_) }); if (-not $days.Count) { return }
+  New-Row "days-$Kind" 'days' ([ordered]@{ d = $days }); $n = $Keys.Count
+  foreach ($q in (Get-Pool 'tw')) {
+    $c = $q.code; $a = $had[$c]; $b = $new[$c]; $old0 = @{}; $new0 = @{}; $out = @{}; $any = $false
+    foreach ($k in $Keys) { $out[$k] = New-Object Collections.Generic.List[object]; if ($a) { $old0[$k] = @($a.$k) }; if ($b) { $new0[$k] = @($b.row.$k) } }
+    foreach ($d in $days) {
+      $i = if ($b) { $b.at[$d] } else { $null }
+      if ($null -ne $i) { foreach ($k in $Keys) { $out[$k].Add($new0[$k][$i]) }; $any = $true }
+      elseif ($got.ContainsKey($d)) { $v = $got[$d][$c]; for ($j = 0; $j -lt $n; $j++) { $out[$Keys[$j]].Add($(if ($v) { $v[$j] } else { $Missing })) }; if ($v) { $any = $true } }
+      elseif ($a -and $at.ContainsKey($d)) { $i = $at[$d]; foreach ($k in $Keys) { $out[$k].Add($old0[$k][$i]) }; $any = $true }
+      else { foreach ($k in $Keys) { $out[$k].Add($null) } }
+    }
+    if ($any) { $f = [ordered]@{ code = $c }; foreach ($k in $Keys) { $f[$k] = $out[$k] }; New-Row "$Kind-$c" $Kind $f }
+  }
+}
+# Fails only when there is nothing to write: a day that cannot be fetched is asked for again with the next run
+function Update-History {
+  $warn = New-Object Collections.ArrayList; $was = Get-LastGood 'history'; $script:lastGood.Remove('macro'); $near = Get-LastGood 'macro'   # the one this run has just written
+  $bars = Read-Bars 'tw'; if (-not $bars -or -not $bars['bench']) { throw 'the list of sessions is missing' }
+  $year = [int[]]@($bars['bench'].d | Select-Object -Last $yearDays)
+  $rows = @(Join-Year 'chip' $chipKeys $year $was $near { param($d) Read-ChipDay $d } 0 $warn) + @(Join-Year 'margin' $marginKeys $year $was $near { param($d) Read-MarginDay $d } $null $warn)
+  $count = @{}; $asOf = 0; foreach ($r in $rows) { if ($r.kind -eq 'days') { $count[$r.symbol] = $r.d.Count; $asOf = [Math]::Max($asOf, [int]$r.d[-1]) } }
+  if (-not $count['days-chip']) { throw 'no day could be read' }
+  if ($count['days-chip'] -lt $year.Count -or $count['days-margin'] -lt $year.Count) { [void]$warn.Add("$([int]$count['days-chip']) days of institutions and $([int]$count['days-margin']) of margin, $($year.Count) wanted") }
+  # Lists of whole numbers are joined directly: one call for each of 200,000 numbers would take half a minute
+  $lines = foreach ($r in $rows) {
+    '{' + (@(foreach ($k in $r.Keys) { $v = $r[$k]; '"' + $k + '":' + $(if ($v -is [string]) { ConvertTo-JsonText $v } else { '[' + (@(foreach ($x in $v) { if ($null -eq $x) { 'null' } else { [string]$x } }) -join ',') + ']' }) }) -join ',') + '}'
+  }
+  $meta = '{"label":' + (ConvertTo-JsonText '台股籌碼紀錄') + ',"value":' + (ConvertTo-JsonText '證交所與櫃買中心的三大法人買賣超、融資融券餘額，單位是張，最多一年') + '}'
+  $text = '{"rows":[' + "`n" + ($lines -join ",`n") + "`n" + '],"meta":[' + $meta + ']}'; [void]($text | ConvertFrom-Json)
+  $path = Join-Path $OutDir 'history.json'; [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
+  [ordered]@{ ok = $true; asOf = $asOf; rows = $rows.Count; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
 }
 
 # ---------- Ex-dividend days ----------

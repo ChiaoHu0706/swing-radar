@@ -1,13 +1,14 @@
-﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json and summary.json to -OutDir.
+﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json, history.json and summary.json to -OutDir.
 # Each market stands alone: one that fails or does not pass its checks is reported with ok=false and must not be published. The files of the last good run move to last-good\, where a gap can be filled from.
 # Sources: TWSE / TPEx open data, Yahoo Finance chart API, SSGA (SPY, DIA) and Invesco (QQQ, SOXQ) holdings, Binance, CoinGecko. Reads classes.json and keeps index-weights.json beside this script. -Only limits a test run to some markets.
 # The files carry no fetch time, so an unchanged market gives the same sha256 and need not be uploaded again.
 # Runs on Windows PowerShell 5.1 and on PowerShell 7 (Windows, Linux).
 # Only finished daily bars are kept. -LoadOnly defines the functions and stops, for tests.
-param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings', 'macro'), [switch]$LoadOnly)
+param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings', 'macro', 'history'), [switch]$LoadOnly)
 
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings', 'macro' -notcontains $m) { throw "-Only knows tw, us, crypto, ratings and macro, not '$m'" } }
+foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings', 'macro', 'history' -notcontains $m) { throw "-Only knows tw, us, crypto, ratings, macro and history, not '$m'" } }
+$watch = [Diagnostics.Stopwatch]::StartNew()
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = 12
 Add-Type -AssemblyName System.IO.Compression, System.Net.Http
@@ -507,7 +508,7 @@ $cls = [IO.File]::ReadAllText($classFile, [Text.Encoding]::UTF8) | ConvertFrom-J
 $ixFine = Get-Index $cls.fine; $ixTheme = Get-Index $cls.theme; $ixGroup = Get-Index $cls.group; $ixCoin = Get-Index $cls.crypto
 $built = if ($cls.builtAt) { [DateTime]::ParseExact([string]$cls.builtAt, 'yyyy-MM-dd', $inv) } else { (Get-Item $classFile).LastWriteTimeUtc }
 $result = [ordered]@{ generatedAt = $stamp; classesAgeDays = [int]([DateTime]::UtcNow - $built).TotalDays; markets = [ordered]@{} }
-foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }))) {
+foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }), @('history', { Update-History }))) {
   if ($Only -notcontains $m[0]) { continue }
   try { $result.markets[$m[0]] = & $m[1] } catch { $result.markets[$m[0]] = [ordered]@{ ok = $false; reason = $_.Exception.Message } }
   # written after every market, so a run that is stopped half-way still says what it got

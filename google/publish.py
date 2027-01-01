@@ -4,13 +4,14 @@
 #   python3 google/publish.py --check     only fetches and says how it went, stores nothing and needs no project
 #
 # market/<name>-<i>   one market, gzip, cut into parts because a document holds at most 1 MiB
+# history/history-<i> a year of institutional and margin figures, apart from the others because the page reads all of market/ every time
 # updater/state       classification, index members and splits, for the next run
 import base64, datetime, gzip, hashlib, json, os, pathlib, subprocess, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'daily'))
 import cloud
 
-MARKETS = cloud.MARKETS + ('macro',)  # macro（總經、籌碼、行事曆）只有 Firebase 版有
+MARKETS = cloud.MARKETS + ('macro', 'history')  # macro（總經、籌碼、行事曆）與 history（一年份的籌碼）只有 Firebase 版有
 PART = 900000
 MAX_COMMIT = 9500000  # Firestore takes at most 10 MiB in one request
 
@@ -69,12 +70,22 @@ def typed(v):
     return {'integerValue': str(v)} if isinstance(v, int) else {'stringValue': v}
 
 
+def place(market):
+    """The collection a market is kept in."""
+    return 'history' if market == 'history' else 'market'
+
+
+def stored(store):
+    """The documents of every market as {id: fields}."""
+    return {**store.read('market'), **store.read('history')}
+
+
 def cut(market, body, facts):
     """One market as documents. Every part carries the hash of the whole file, so a reader notices a mixture."""
     gz = gzip.compress(body, 9, mtime=0)
     pieces = [gz[i:i + PART] for i in range(0, len(gz), PART)]
     now = datetime.datetime.now(datetime.timezone.utc)
-    return {'market/%s-%d' % (market, i): dict(facts, market=market, i=i, n=len(pieces), sha=cloud.sha(body), at=now, gz=p) for i, p in enumerate(pieces)}
+    return {'%s/%s-%d' % (place(market), market, i): dict(facts, market=market, i=i, n=len(pieces), sha=cloud.sha(body), at=now, gz=p) for i, p in enumerate(pieces)}
 
 
 def join(docs, market):
@@ -115,8 +126,8 @@ def fetch(only, first):
             bad[m] = s['reason'] if s else 'not reached'
         elif cloud.sha(body) != s['sha256']:
             bad[m] = 'the file is not the one that was checked'
-        # without it, lost sessions are not filled, an older day is not noticed and the record of the candidates (macro) would start over
-        elif m in ('tw', 'us', 'macro') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
+        # without it, lost sessions are not filled, an older day is not noticed and the record of the candidates (macro) or the year of figures (history) would start over
+        elif m in ('tw', 'us', 'macro', 'history') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
             bad[m] = 'the last good file could not be read back'
         else:
             good[m] = (s, body)
@@ -141,7 +152,7 @@ def save_state(store, before):
 
 def main(pause=540):
     store = Store(os.environ['FIREBASE_PROJECT'], os.environ['GOOGLE_TOKEN'], os.environ.get('FIRESTORE_EMULATOR_HOST'))
-    docs, cloud_docs = store.read('market'), store.read('updater')
+    docs, cloud_docs = stored(store), store.read('updater')
     cloud.DATA.mkdir(exist_ok=True)
     before = json.loads(gzip.decompress(cloud_docs['state']['gz'])) if 'state' in cloud_docs else {}
     for k, p in cloud.STATE.items():
@@ -179,7 +190,7 @@ def main(pause=540):
         if not same:
             new = cut(m, body, {'asOf': int(s['asOf']), 'rows': int(s['rows'])})
             put.update(new)
-            drop += ['market/' + k for k in old if 'market/' + k not in new]
+            drop += [p for p in (place(m) + '/' + k for k in old) if p not in new]
         print('%s: ok, data to %s, %s rows, %s' % (m, s['asOf'], s['rows'], 'unchanged' if same else 'updated'))
         for w in s.get('warnings') or []:
             print('   note: ' + w)

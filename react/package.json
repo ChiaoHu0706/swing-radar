@@ -1,6 +1,6 @@
 {
   "name": "swing-radar-react",
-  "version": "2.8.1",
+  "version": "2.9.0",
   "private": true,
   "dependencies": {
     "@reduxjs/toolkit": "^2.17.0",

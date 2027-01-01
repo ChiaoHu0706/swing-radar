@@ -5,12 +5,12 @@ import { createRoot } from 'react-dom/client';
 import { Provider, useDispatch, useSelector } from 'react-redux';
 import { combineReducers, configureStore, createAsyncThunk, createSelector, createSlice } from '@reduxjs/toolkit';
 import axios from 'axios';
-import { Alert, Button, Card, ConfigProvider, Descriptions, Drawer, Empty, Flex, Input, InputNumber, List, Result, Segmented, Select, Skeleton, Statistic, Tabs, Tag, Typography, theme } from 'antd';
+import { Alert, Button, Card, ConfigProvider, Descriptions, Drawer, Empty, Flex, Input, InputNumber, List, Modal, Result, Segmented, Select, Skeleton, Statistic, Switch, Tabs, Tag, Typography, theme } from 'antd';
 import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.8.1';
+const VERSION = '2.9.0';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -24,6 +24,10 @@ const WAIT_KEY = 'sw-watch-pending'; // 還沒送到帳號的修改
 const SEEN_KEY = 'sw-seen'; // 自選股每一檔上次看過的樣子
 const BRIEF_KEY = 'sw-review';
 const SCREENS_KEY = 'sw-screens'; // 存起來的自訂條件
+const SHARES_KEY = 'sw-shares'; // 每一檔的股數
+const EXTRAS_KEY = 'sw-extras-mine'; // 帳號裡的自訂條件與股數的副本
+const EXTRAS_WAIT_KEY = 'sw-extras-pending'; // 還沒送到帳號的自訂條件與股數
+const VIEW_KEY = 'sw-view'; // 畫面的偏好，例如滑鼠特效要不要開
 const HOUR = 36e5;
 const DAY = 24 * HOUR;
 const STALE = 3 * HOUR;
@@ -77,6 +81,7 @@ const signed = (v, digits = 2, unit = '%') => {
 const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 const day = (d) => (d ? `${String(Math.floor(d / 100) % 100).padStart(2, '0')}/${String(d % 100).padStart(2, '0')}` : '—');
 const fullDay = (d) => `${Math.floor(d / 1e4)}/${day(d)}`;
+const dayTime = (d) => Date.UTC(Math.floor(d / 1e4), (Math.floor(d / 100) % 100) - 1, d % 100);
 // 台北時間，例如 2027/01/01 04:24
 const stamp = (t) => (Number.isFinite(t) ? new Date(t + 8 * HOUR).toISOString().slice(0, 16).replace('T', ' ').replaceAll('-', '/') : '');
 const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -643,10 +648,7 @@ ${agenda('later', '行事曆上沒有重要事件')}
 
 /* ========== 模型：處置股 ========== */
 const taipeiDay = (now = Date.now()) => Number(new Date(now + 8 * HOUR).toISOString().slice(0, 10).replaceAll('-', ''));
-const daysBetween = (a, b) => {
-  const at = (d) => Date.UTC(Math.floor(d / 1e4), (Math.floor(d / 100) % 100) - 1, d % 100);
-  return (at(b) - at(a)) / DAY;
-};
+const daysBetween = (a, b) => (dayTime(b) - dayTime(a)) / DAY;
 
 // 同一檔可能連續被處置好幾次：正在處置的合成一段，沒有的話列最近一次即將開始的。listed 是名單的日期，沒抓到時是 null
 function buildDisposal(macro, today) {
@@ -686,6 +688,32 @@ function readWatch(text) {
 // 記下加入那天的收盤與 ATR：停損與目標要固定，不能跟著股價往下移
 const entryOf = (s) => ({ market: s.market, symbol: s.symbol, name: s.name, en: s.en || '', day: s.date, close: s.close, atr: (s.close * s.atrp) / 100, cost: null });
 
+// 美股與加密貨幣的名稱是英文，常用的中文名稱列在這裡，搜尋才找得到
+const NICKNAMES = {
+  us: {
+    AAPL: '蘋果', MSFT: '微軟', NVDA: '輝達', AMZN: '亞馬遜', AVGO: '博通', GOOGL: '谷歌', GOOG: '谷歌', META: '臉書', TSLA: '特斯拉', 'BRK-B': '波克夏', LLY: '禮來', JPM: '摩根大通', MU: '美光', AMD: '超微', XOM: '埃克森美孚',
+    JNJ: '嬌生', WMT: '沃爾瑪', MA: '萬事達', CSCO: '思科', COST: '好市多', CVX: '雪佛龍', PG: '寶僑', KO: '可口可樂', GE: '奇異', MRK: '默克', HD: '家得寶', UNH: '聯合健康', BAC: '美國銀行', INTC: '英特爾', CAT: '開拓重工', TXN: '德州儀器',
+    AMGN: '安進', NFLX: '網飛', WFC: '富國銀行', DIS: '迪士尼', GS: '高盛', AMAT: '應用材料', ORCL: '甲骨文', LRCX: '科林研發', VZ: '威訊', MCD: '麥當勞', MS: '摩根士丹利', ABT: '亞培', PEP: '百事可樂', C: '花旗', KLAC: '科磊', QCOM: '高通',
+    BLK: '貝萊德', AXP: '美國運通', PFE: '輝瑞', STX: '希捷', MRVL: '邁威爾', WDC: '威騰', LMT: '洛克希德馬丁', BA: '波音', CRM: '賽富時', SBUX: '星巴克', UBER: '優步', DELL: '戴爾', SNDK: '晟碟', SKHY: 'SK 海力士', NKE: '耐吉', HON: '漢威',
+    ADI: '亞德諾', ADBE: '奧多比', ARM: '安謀', ASML: '艾司摩爾', GM: '通用汽車', HLT: '希爾頓', MAR: '萬豪', MRNA: '莫德納', NXPI: '恩智浦', PDD: '拼多多', SNPS: '新思科技', CDNS: '益華電腦', TER: '泰瑞達', MCHP: '微芯', ON: '安森美', GFS: '格羅方德', TSM: '台積電 ADR',
+  },
+  crypto: { BTC: '比特幣', ETH: '以太幣', BNB: '幣安幣', XRP: '瑞波幣', SOL: '索拉納', TRX: '波場', DOGE: '狗狗幣', ADA: '艾達幣', LTC: '萊特幣', AVAX: '雪崩', SHIB: '柴犬幣', DOT: '波卡', BCH: '比特幣現金', XLM: '恆星幣' },
+};
+const nickname = (s) => NICKNAMES[s.market]?.[s.symbol] || '';
+// 依代號、名稱、英文名稱與簡稱找個股，三個市場一起找。代號完全相同的在最前面，再來是開頭相同的，一樣的話目前所在的市場優先
+function findStocks(stocks, text, market, most = 12) {
+  const word = text.trim().toLowerCase();
+  if (!word) return [];
+  const rank = (s) => {
+    const names = [s.symbol, s.name, s.abbr, s.en, nickname(s)].map((x) => x.toLowerCase());
+    if (names[0] === word) return 0;
+    if (names.some((x) => x.startsWith(word))) return 1;
+    return names.some((x) => x.includes(word)) ? 2 : 3;
+  };
+  return stocks.map((s) => ({ s, rank: rank(s) })).filter((x) => x.rank < 3)
+    .sort((a, b) => a.rank - b.rank || (b.s.market === market) - (a.s.market === market)).slice(0, most).map((x) => x.s);
+}
+
 // 空白是清除（null），看不懂是 undefined
 const costOf = (text) => {
   const v = text.trim().replace(/[,，\s]/g, '');
@@ -697,6 +725,7 @@ const costOf = (text) => {
 const SPANS = { month: ['1 個月', 20, 30], quarter: ['3 個月', 60, 90], half: ['半年', 120, 180], year: ['1 年', 240, 365] };
 const RIVALS = 3; // 一次最多和幾檔比
 const BENCHES = { tw: { symbol: '^TWII', name: '加權指數' }, us: { symbol: '^GSPC', name: 'S&P 500' } };
+const WEEKLY = 'week'; // K 線圖另外可以選週線
 const spanBars = (span, market) => SPANS[span][market === 'crypto' ? 2 : 1];
 // 把一檔的收盤對到指定的日期。那天沒有交易就沿用前一天，還沒有資料是 null
 const closesOn = (dates, { d, c }) => {
@@ -723,12 +752,49 @@ const gainOver = (dates, bars, count) => {
 };
 const closesOf = (sets) => Object.fromEntries(Object.entries(sets).flatMap(([market, rows]) => rows.map(({ symbol, d, o, h, l, c, v }) => [idOf({ market, symbol }), { d, o, h, l, c, v }])));
 
-// K 線圖要畫的最後幾根。均線用全部的日線算，所以最左邊那幾根也有值
-function candlesOf(bars, count) {
-  const from = Math.max(0, bars.d.length - count);
-  const cut = (a) => a.slice(from);
+// 把日線合成週線，每週從星期一開始算。from 是那週第一個交易日，d 是最後一個
+const weeks = new WeakMap();
+function weeklyOf(bars) {
+  if (weeks.has(bars)) return weeks.get(bars);
+  const w = { from: [], d: [], o: [], h: [], l: [], c: [], v: [] };
+  let week = null;
+  bars.d.forEach((d, i) => {
+    const at = Math.floor((dayTime(d) / DAY + 3) / 7); // 1970/01/01 是星期四
+    if (at !== week) Object.entries({ from: d, d, o: bars.o[i], h: bars.h[i], l: bars.l[i], c: bars.c[i], v: 0 }).forEach(([key, v]) => w[key].push(v));
+    week = at;
+    const n = w.d.length - 1;
+    w.d[n] = d;
+    w.h[n] = Math.max(w.h[n], bars.h[i]);
+    w.l[n] = Math.min(w.l[n], bars.l[i]);
+    w.c[n] = bars.c[i];
+    w.v[n] += bars.v[i];
+  });
+  weeks.set(bars, w);
+  return w;
+}
+// K 線圖要畫的最後幾根。均線用全部的資料算，所以最左邊那幾根也有值
+function candlesOf(bars, count, fast = 20, slow = 60) {
+  const cut = (a) => a.slice(-count);
   const { d, o, h, l, c, v } = bars;
-  return { d: cut(d), o: cut(o), h: cut(h), l: cut(l), c: cut(c), v: cut(v), ma20: cut(sma(c, 20)), ma60: cut(sma(c, 60)), chg: cut(c.map((x, i) => (i ? 100 * (x / c[i - 1] - 1) : null))) };
+  return { d: cut(d), o: cut(o), h: cut(h), l: cut(l), c: cut(c), v: cut(v), fast: cut(sma(c, fast)), slow: cut(sma(c, slow)), chg: cut(c.map((x, i) => (i ? 100 * (x / c[i - 1] - 1) : null))) };
+}
+// 依期間用日線或週線。日線的均線是月線與季線，週線用全部的資料，均線是 10 週與 20 週
+const chartOf = (bars, span, market) => (span === WEEKLY ? { ...candlesOf(weeklyOf(bars), Infinity, 10, 20), from: weeklyOf(bars).from } : candlesOf(bars, spanBars(span, market)));
+// K 線圖下面可以加的指標。前 warm 根的資料還不夠，所以不畫。marks 是參考線，沒有 range 的就依數值決定上下限
+const SIGNS = {
+  rsi: { name: 'RSI', title: 'RSI 14', warm: 14, range: [0, 100], marks: [70, 30], lines: (x) => [['', x.rsi]] },
+  kd: { name: 'KD', title: 'KD 9-3-3', warm: 8, range: [0, 100], marks: [80, 20], lines: (x) => [['K', x.k], ['D', x.d]] },
+  macd: { name: 'MACD', title: 'MACD', warm: 33, marks: [0], lines: (x) => [['DIF', x.dif], ['訊號', x.dif.map((v, i) => v - x.hist[i])]], columns: (x) => x.hist },
+};
+function signOf(bars, key, count) {
+  const { title, warm, range, marks, lines, columns } = SIGNS[key];
+  const x = indicators(bars);
+  const cut = (a) => a.map((v, i) => (i < warm ? null : v)).slice(-count);
+  const drawn = lines(x).map(([name, values]) => ({ name, values: cut(values) }));
+  const bulk = columns ? cut(columns(x)) : null;
+  const known = [...drawn.flatMap((line) => line.values), ...(bulk || []), ...marks].filter((v) => v != null);
+  const [lo, hi] = range || [Math.min(...known), Math.max(...known)];
+  return { key, title, marks, lines: drawn, columns: bulk, lo, hi: hi > lo ? hi : lo + 1 };
 }
 // 時間軸：期間短的每 5 天標一次日期，長的標月份，一月改標年份
 function dateTicks(days) {
@@ -852,6 +918,78 @@ function mergeWatch(mine, local) {
   return { list: [...mine, ...extra.slice(0, room)], added: Math.min(extra.length, room), left: extra.slice(room) };
 }
 
+/* ========== 模型：自訂條件與股數的同步 ========== */
+// 帳號裡的另一份資料 {screens, shares}。不和自選股放在一起，因為舊版的頁面寫回清單時，會把它不認得的內容洗掉
+const SHARES_MAX = 2 * WATCH_MAX;
+const sharesOf = (raw) => Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {}).filter(([key, n]) => /^(tw|us|crypto):.{1,20}$/.test(key) && positive(n)).slice(0, SHARES_MAX));
+function readExtras(text) {
+  let x = null;
+  try { x = JSON.parse(text); } catch { /* 當成空的 */ }
+  return { screens: readScreens(JSON.stringify(x?.screens ?? [])), shares: sharesOf(x?.shares) };
+}
+function applyExtra({ screens, shares }, op) {
+  if (op.type === 'shares') {
+    const { [op.key]: old, ...rest } = shares;
+    return { screens, shares: op.n ? { ...rest, [op.key]: op.n } : rest };
+  }
+  if (op.type === 'unscreen') return { screens: screens.filter((x) => x.name !== op.name), shares };
+  return { screens: putScreen(screens, op.name, op.rules).slice(0, SCREEN_MAX), shares };
+}
+function readExtraOps(list) {
+  return (Array.isArray(list) ? list : []).flatMap((op) => {
+    if (op?.type === 'shares') return typeof op.key === 'string' ? [{ type: 'shares', id: op.id, key: op.key, n: positive(op.n) }] : [];
+    if (op?.type === 'unscreen') return typeof op.name === 'string' ? [{ type: 'unscreen', id: op.id, name: op.name }] : [];
+    return op?.type === 'screen' ? readScreens(JSON.stringify([op])).map((x) => ({ type: 'screen', id: op.id, ...x })) : [];
+  });
+}
+function diffExtras(from, to) {
+  const was = new Map(from.screens.map((x) => [x.name, JSON.stringify(x.rules)]));
+  return [
+    ...from.screens.filter((x) => !to.screens.some((y) => y.name === x.name)).map(({ name }) => ({ type: 'unscreen', name })),
+    ...to.screens.filter((x) => was.get(x.name) !== JSON.stringify(x.rules)).map((x) => ({ type: 'screen', ...x })),
+    ...[...new Set([...Object.keys(from.shares), ...Object.keys(to.shares)])].filter((key) => from.shares[key] !== to.shares[key]).map((key) => ({ type: 'shares', key, n: to.shares[key] ?? null })),
+  ];
+}
+// 登入時把這台裝置的併進帳號。股數以帳號裡的為準；名稱相同但內容不同的條件兩份都留，名稱後面加數字。放不下的留在裝置上
+function mergeExtras(mine, local) {
+  const screens = [...mine.screens];
+  const taken = (name) => screens.some((y) => y.name === name);
+  const left = [];
+  let added = 0;
+  for (const x of local.screens) {
+    const text = JSON.stringify(x.rules);
+    if (screens.some((y) => y.name === x.name && JSON.stringify(y.rules) === text)) continue;
+    let { name } = x;
+    for (let n = 2; taken(name); n++) name = `${x.name.slice(0, NAME_MAX - 3)} ${n}`;
+    if (screens.length >= SCREEN_MAX) left.push(x);
+    else { screens.push({ name, rules: x.rules }); added += 1; }
+  }
+  return { all: { screens, shares: sharesOf({ ...mine.shares, ...Object.fromEntries(Object.entries(local.shares).filter(([key]) => !mine.shares[key])) }) }, left: { screens: left, shares: {} }, added };
+}
+
+/* ========== 模型：持股總覽 ========== */
+// 填了股數的自選股合起來，list 是 follow() 算好的。幣別不同要有美元兌台幣的匯率才能加總，沒有的話 total 是 null
+// atStop 是全部碰到停損時的損益，已經跌破的用現在的價格算；drop 是和現在比會再少多少。沒填成本的只算市值與最新一天
+function holdingsOf(list, shares, rate) {
+  const held = list.filter((w) => shares[w.key]).map((w) => ({ ...w, n: shares[w.key] }));
+  const sound = held.filter((w) => w.now != null && w.state !== 'moved');
+  const addUp = (rows, toTwd) => {
+    const of = (w) => w.n * (toTwd && w.market !== 'tw' ? rate : 1);
+    const own = rows.filter((w) => w.cost && w.stop != null);
+    const floor = (w) => Math.min(w.stop, w.now);
+    return {
+      count: rows.length, value: sum(rows.map((w) => of(w) * w.now)), day: sum(rows.map((w) => of(w) * (w.now - w.now / (1 + (w.chg || 0) / 100)))),
+      cost: sum(own.map((w) => of(w) * w.cost)), gain: own.length ? sum(own.map((w) => of(w) * (w.now - w.cost))) : null,
+      atStop: own.length ? sum(own.map((w) => of(w) * (floor(w) - w.cost))) : null, drop: own.length ? sum(own.map((w) => of(w) * (floor(w) - w.now))) : null,
+    };
+  };
+  const rows = Object.keys(MARKETS).map((market) => [market, sound.filter((w) => w.market === market)]).filter(([, mine]) => mine.length).map(([market, mine]) => ({ market, ...addUp(mine) }));
+  let total = null;
+  if (rows.length === 1) total = { ...rows[0], unit: UNITS[rows[0].market] };
+  else if (rows.length && rate) total = { ...addUp(sound, true), unit: '元' };
+  return { rows, total, held: held.length, lost: held.length - sound.length, free: sound.filter((w) => !w.cost || w.stop == null).length };
+}
+
 /* ========== 模型：今天的變化 ========== */
 // 用同一套規則算出前一根日線當時的分數，和最新一根比。最新一天沒有成交的個股不比
 function buildChanges(sets, stocks) {
@@ -922,7 +1060,7 @@ function chipsOf({ chip, margin } = {}, bars) {
   const columns = { foreign: byDay(chip, 'foreign'), trust: byDay(chip, 'trust'), dealer: byDay(chip, 'dealer'), long: byDay(margin, 'long'), short: byDay(margin, 'short') };
   return [...new Set([...columns.foreign.keys(), ...columns.long.keys()])].sort((a, b) => b - a).map((date) => {
     const r = Object.fromEntries(Object.entries(columns).map(([k, map]) => [k, map.get(date) ?? null]));
-    const i = bars.d.indexOf(date);
+    const i = bars.d.lastIndexOf(date);
     return { date, ...r, total: r.foreign == null ? null : r.foreign + r.trust + r.dealer, volume: i < 0 ? null : bars.v[i], chg: i > 0 ? 100 * (bars.c[i] / bars.c[i - 1] - 1) : null };
   });
 }
@@ -949,6 +1087,40 @@ function chipSummary(rows) {
     marginDate: held[0]?.date ?? null, span, long: held[0]?.long ?? null, longChg: moved('long'), short: held[0]?.short ?? null, shortChg: moved('short'), ratio: held[0]?.long ? (100 * held[0].short) / held[0].long : null,
   };
 }
+
+// 一年份的籌碼另外放在 history/，用到才下載。整理成和 buildChips 相同的樣子，stocks 裡的 null 是那天沒有紀錄
+function buildPast(rows) {
+  const days = Object.fromEntries(rows.filter((r) => r.kind === 'days').map((r) => [r.symbol.slice(5), parse(r.d)]));
+  const stocks = {};
+  for (const r of rows) if (days[r.kind]) (stocks[r.code] ||= {})[r.kind] = { ...r, d: days[r.kind] };
+  return { stocks, days: days.chip || [] };
+}
+// 回測用：第 i 天收盤時已經知道的籌碼。法人與融資在收盤後才公布，所以只到前一個交易日，往前看的天數和平常篩選時相同
+const CHIP_KEPT = 20;
+function pastChips({ stocks }, closes) {
+  const rows = {};
+  const known = new Map();
+  return ({ key, i }) => {
+    const id = `${key} ${i}`;
+    if (!known.has(id)) {
+      const held = stocks[key.split(':')[1]];
+      rows[key] ||= held ? chipsOf(held, closes[key]) : [];
+      const from = rows[key].findIndex((r) => r.date === closes[key].d[i - 1]);
+      const seen = from < 0 || rows[key][from].total == null ? [] : rows[key].slice(from, from + CHIP_KEPT);
+      known.set(id, seen.length > CHIP_DAYS ? chipSummary(seen) : null);
+    }
+    return known.get(id);
+  };
+}
+// 週線的買賣超是那幾天加起來。紀錄從一週的中間開始時，那一週不算，只加到幾天的數字會讓人誤會
+const weekNets = ({ d, from }, rows) => {
+  const known = rows.filter((r) => r.total != null);
+  const first = Math.min(...known.map((r) => r.date));
+  return d.map((to, i) => {
+    const mine = from[i] < first ? [] : known.filter((r) => r.date >= from[i] && r.date <= to);
+    return mine.length ? Object.fromEntries(['foreign', 'trust', 'dealer', 'total'].map((k) => [k, sum(mine.map((r) => r[k]))])) : null;
+  });
+};
 
 /* ========== 模型：基本面（台股） ========== */
 // 依個股整理成重點。月營收、每股盈餘與大戶持股每檔一列，日期舊的在前；本益比是全部個股放在一列
@@ -1021,7 +1193,7 @@ const trackSummary = (days) => HOLDS.map((hold) => {
 });
 
 /* ========== 模型：自訂條件 ========== */
-// of 從評分取出數值（flag 是有沒有符合，options 是幾選幾），more 是評分以外的資料。now 表示沒有過去的資料，不能回測；markets 是有這項資料的市場；start 是加入時先填的範圍
+// of 從評分取出數值（flag 是有沒有符合，options 是幾選幾），more 是評分以外的資料。now 表示要用到 more；其中只有標 past 的有過去的資料，可以回測；markets 是有這項資料的市場；start 是加入時先填的範圍
 const CONDITIONS = {
   score: { group: '評分', label: '分數', unit: ' 分', start: [PASS, null], of: (s) => s.score },
   candidate: { group: '評分', label: '是候選股', flag: true, of: (s) => s.candidate },
@@ -1041,10 +1213,10 @@ const CONDITIONS = {
   rs20: { group: '漲跌與強弱', label: '20 日相對強弱', unit: ' 個百分點', start: [0, null], hint: '和大盤的漲跌幅相減', of: (s) => s.rs20 },
   rs60: { group: '漲跌與強弱', label: '60 日相對強弱', unit: ' 個百分點', start: [0, null], hint: '和大盤的漲跌幅相減', of: (s) => s.rs60 },
   atrp: { group: '漲跌與強弱', label: '平均每日波幅', unit: '%', start: [null, 5], of: (s) => s.atrp },
-  foreign: { group: '籌碼', label: '外資連買', unit: ' 天', start: [3, null], hint: '負數是連賣', now: true, markets: ['tw'], of: (_, more) => more.chip?.foreign.streak },
-  trust: { group: '籌碼', label: '投信連買', unit: ' 天', start: [3, null], hint: '負數是連賣', now: true, markets: ['tw'], of: (_, more) => more.chip?.trust.streak },
-  share: { group: '籌碼', label: '法人 5 日買超占成交量', unit: '%', start: [5, null], hint: '負數是賣超', now: true, markets: ['tw'], of: (_, more) => more.chip?.total.share },
-  loan: { group: '籌碼', label: '融資 5 日增減', unit: '%', start: [null, 0], now: true, markets: ['tw'], of: (_, more) => (more.chip?.longChg == null || more.chip.long === more.chip.longChg ? null : (100 * more.chip.longChg) / (more.chip.long - more.chip.longChg)) },
+  foreign: { group: '籌碼', label: '外資連買', unit: ' 天', start: [3, null], hint: '負數是連賣', now: true, past: true, markets: ['tw'], of: (_, more) => more.chip?.foreign.streak },
+  trust: { group: '籌碼', label: '投信連買', unit: ' 天', start: [3, null], hint: '負數是連賣', now: true, past: true, markets: ['tw'], of: (_, more) => more.chip?.trust.streak },
+  share: { group: '籌碼', label: '法人 5 日買超占成交量', unit: '%', start: [5, null], hint: '負數是賣超', now: true, past: true, markets: ['tw'], of: (_, more) => more.chip?.total.share },
+  loan: { group: '籌碼', label: '融資 5 日增減', unit: '%', start: [null, 0], now: true, past: true, markets: ['tw'], of: (_, more) => (more.chip?.longChg == null || more.chip.long === more.chip.longChg ? null : (100 * more.chip.longChg) / (more.chip.long - more.chip.longChg)) },
   free: { group: '避開事件', label: '不是處置股', flag: true, now: true, markets: ['tw'], of: (_, more) => more.free },
   pe: { group: '基本面', label: '本益比', unit: ' 倍', start: [null, 20], hint: '虧損的公司沒有本益比', now: true, markets: ['tw'], of: (_, more) => more.basics?.pe },
   pb: { group: '基本面', label: '股價淨值比', unit: ' 倍', start: [null, 2], now: true, markets: ['tw'], of: (_, more) => more.basics?.pb },
@@ -1113,46 +1285,101 @@ function moreOf(s, { chips, closes, disposal, dates, basics }) {
 }
 
 /* ========== 模型：規則回測 ========== */
-// 每 5 個交易日取樣一次：那天收盤後每一檔的評分，以及之後 5、10、20 個交易日的漲跌
+// 每 5 個交易日取樣一次：那天收盤後每一檔的評分，以及之後 5、10、20 個交易日的漲跌。strong 是那天大盤收在季線之上
 const SAMPLE = 5;
 function historyOf(stocks, closes, bench) {
   const days = [];
-  for (let j = bench.d.length - 1 - SAMPLE; j >= WARM_UP; j -= SAMPLE) days.push({ date: bench.d[j], list: [] });
+  const ma60 = sma(bench.c, 60);
+  for (let j = bench.d.length - 1 - SAMPLE; j >= WARM_UP; j -= SAMPLE) days.push({ date: bench.d[j], strong: bench.c[j] > ma60[j], list: [] });
   for (const s of stocks) {
     const bars = closes[s.key];
     const at = new Map(bars.d.map((d, i) => [d, i]));
     for (const { date, list } of days) {
       const i = at.get(date);
       const then = i == null ? null : rate(bars, bench, i);
-      if (then) list.push({ then, after: HOLDS.map((n) => (i + n < bars.c.length ? 100 * (bars.c[i + n] / bars.c[i] - 1) : null)) });
+      if (then) list.push({ key: s.key, i, then, after: HOLDS.map((n) => (i + n < bars.c.length ? 100 * (bars.c[i + n] / bars.c[i] - 1) : null)) });
     }
   }
   return days;
 }
+const pickedOn = (history, match) => history.map(({ list }) => list.filter((x) => match(x.then, x)));
 // 每個取樣日先算符合的平均與同一天全部的平均，再對日期平均，符合很多檔的日子才不會主導結果。err 是 95% 的誤差範圍
-function backtest(history, match) {
-  const picked = history.map(({ list }) => list.filter((x) => match(x.then)));
-  return HOLDS.map((hold, k) => {
-    const days = history.flatMap(({ date, list }, i) => {
-      const own = picked[i].filter((x) => x.after[k] != null);
-      if (!own.length) return [];
-      const of = (x) => x.after[k];
-      return [{ date, count: own.length, up: own.filter((x) => of(x) > 0).length, avg: mean(own.map(of)), pool: mean(list.filter((x) => of(x) != null).map(of)) }];
-    });
-    const count = sum(days.map((x) => x.count));
-    const dates = days.length;
-    const spans = (dates * SAMPLE) / hold; // 持有的期間互相重疊，實際上只有這麼多段獨立的資料
-    if (dates < 3) return { hold, dates, count, spans, verdict: 'few' };
-    const gaps = days.map((x) => x.avg - x.pool);
-    const edge = mean(gaps);
-    const err = (1.96 * Math.sqrt(sum(gaps.map((g) => (g - edge) ** 2)) / (dates - 1))) / Math.sqrt(Math.max(2, spans));
-    const sure = edge > 0 ? 'better' : 'worse';
-    return {
-      hold, dates, count, spans, edge, err, avg: mean(days.map((x) => x.avg)), pool: mean(days.map((x) => x.pool)),
-      win: (100 * sum(days.map((x) => x.up))) / count, better: (100 * gaps.filter((g) => g > 0).length) / dates,
-      verdict: spans < 5 ? 'few' : Math.abs(edge) > err ? sure : 'even',
-    };
+// of 是每一檔的漲跌，還沒有結果的是 null。hold 是最多持有幾個交易日
+function against(history, picked, of, hold) {
+  const days = history.flatMap(({ list }, i) => {
+    const own = picked[i].map(of).filter((v) => v != null);
+    return own.length ? [{ count: own.length, up: own.filter((v) => v > 0).length, avg: mean(own), pool: mean(list.map(of).filter((v) => v != null)) }] : [];
   });
+  const count = sum(days.map((x) => x.count));
+  const dates = days.length;
+  const spans = (dates * SAMPLE) / hold; // 持有的期間互相重疊，實際上只有這麼多段獨立的資料
+  if (dates < 3) return { hold, dates, count, spans, verdict: 'few' };
+  const gaps = days.map((x) => x.avg - x.pool);
+  const edge = mean(gaps);
+  const err = (1.96 * Math.sqrt(sum(gaps.map((g) => (g - edge) ** 2)) / (dates - 1))) / Math.sqrt(Math.max(2, spans));
+  const sure = edge > 0 ? 'better' : 'worse';
+  return {
+    hold, dates, count, spans, edge, err, avg: mean(days.map((x) => x.avg)), pool: mean(days.map((x) => x.pool)),
+    win: (100 * sum(days.map((x) => x.up))) / count, better: (100 * gaps.filter((g) => g > 0).length) / dates,
+    verdict: spans < 5 ? 'few' : Math.abs(edge) > err ? sure : 'even',
+  };
+}
+function backtest(history, match) {
+  const picked = pickedOn(history, match);
+  return HOLDS.map((hold, k) => against(history, picked, (x) => x.after[k], hold));
+}
+
+// 停損與目標：用第 i 天的收盤買進，之後先碰到哪一個。最多等 limit 個交易日，都沒碰到就用那天的收盤結算
+// 開盤就跳過停損或目標的用開盤價。同一天兩個都碰到時，日線看不出先後，當成先碰到停損
+const WAITS = [10, 20, 40];
+function exitOf(bars, i, { close, stop, target }, limit) {
+  for (let j = i + 1; j <= i + limit; j++) {
+    const out = (how, px) => ({ how, days: j - i, gain: 100 * (px / close - 1) });
+    if (bars.o[j] <= stop) return out('stop', bars.o[j]);
+    if (bars.o[j] >= target) return out('goal', bars.o[j]);
+    if (bars.l[j] <= stop) return out('stop', stop);
+    if (bars.h[j] >= target) return out('goal', target);
+  }
+  return { how: 'none', days: limit, gain: 100 * (bars.c[i + limit] / close - 1) };
+}
+// 之後的天數還不夠的不算，只算已經有結果的會偏向很快就碰到的
+const exitsOf = (history, closes, limit) => history.map((x) => ({ ...x, list: x.list.map((s) => ({ ...s, exit: s.i + limit < closes[s.key].c.length ? exitOf(closes[s.key], s.i, s.then, limit) : null })) }));
+function exitTest(exits, match, limit) {
+  const picked = pickedOn(exits, match);
+  const own = picked.flat().flatMap((x) => (x.exit ? [x.exit] : []));
+  const share = (how) => (100 * own.filter((x) => x.how === how).length) / own.length;
+  return { ...against(exits, picked, (x) => x.exit?.gain, limit), ...(own.length && { stop: share('stop'), none: share('none'), goal: share('goal'), days: mean(own.map((x) => x.days)) }) };
+}
+
+/* ========== 模型：族群輪動 ========== */
+// 依族群、題材或集團分組。題材與集團可能有好幾個，用頓號分開
+const groupsIn = (pool, dim) => {
+  const map = new Map();
+  for (const s of pool) for (const name of s[dim].split('、')) if (name) map.set(name, [...(map.get(name) || []), s]);
+  return [...map];
+};
+// 最近 8 週，每週各族群的漲跌中位數減掉全部個股的中位數，還有近 4 週的強弱名次和再前 4 週比升降幾名
+// 一週是 5 個交易日，加密貨幣是 7 天，從最新一天往回數。dates 是那個市場的交易日
+const WEEKS = 8;
+const CREW = 3; // 少於 3 檔的族群不列，一檔大漲就會排到最前面
+function rotationOf(pool, closes, dates, dim, market) {
+  const step = market === 'crypto' ? 7 : 5;
+  const marks = Array.from({ length: WEEKS + 1 }, (_, k) => dates[dates.length - 1 - step * (WEEKS - k)]);
+  if (marks[0] == null) return { ends: [], rows: [] };
+  const at = new Map(pool.map((s) => [s.key, closesOn(marks, closes[s.key])]));
+  const middle = (list, from, to) => {
+    const gains = list.map((s) => at.get(s.key)).flatMap((c) => (c[from] && c[to] ? [100 * (c[to] / c[from] - 1)] : []));
+    return gains.length ? median(gains) : null;
+  };
+  const ends = marks.slice(1);
+  const whole = ends.map((_, k) => middle(pool, k, k + 1));
+  const rows = groupsIn(pool, dim).filter(([, list]) => list.length >= CREW).map(([name, list]) => ({
+    name, n: list.length, before: middle(list, 0, WEEKS / 2), now: middle(list, WEEKS / 2, WEEKS),
+    weeks: ends.map((_, k) => { const v = middle(list, k, k + 1); return v == null ? null : v - whole[k]; }),
+  })).filter((r) => r.before != null && r.now != null);
+  const ranks = (key) => new Map([...rows].sort((a, b) => b[key] - a[key]).map((r, i) => [r.name, i + 1]));
+  const [was, rank] = [ranks('before'), ranks('now')];
+  return { ends, rows: rows.map((r) => ({ ...r, was: was.get(r.name), rank: rank.get(r.name), turn: was.get(r.name) - rank.get(r.name) })).sort((a, b) => b.turn - a.turn || a.rank - b.rank) };
 }
 
 /* ========== 模型：權值占比圖 ========== */
@@ -1293,10 +1520,10 @@ function buildMap(rows, { width, height, wide }) {
 /* ========== 資料：axios 下載與解壓縮 ========== */
 const field = (v) => v?.stringValue ?? v?.bytesValue ?? (v?.integerValue == null ? null : Number(v.integerValue));
 
-// 一次查詢取得全部分段，保證是同一個時間點的資料
-async function download() {
+// 一次查詢取得全部分段，保證是同一個時間點的資料。行情在 market/，用到才下載的籌碼紀錄在 history/
+async function download(place = 'market') {
   if (!PROJECT) throw new Error('還沒有設定專案 ID。請在 react/.env.local 填入 REACT_APP_FIREBASE_PROJECT，再重新啟動');
-  const { data } = await axios.post(`${DATABASE_URL}:runQuery`, { structuredQuery: { from: [{ collectionId: 'market' }] } }, { timeout: 60000 });
+  const { data } = await axios.post(`${DATABASE_URL}:runQuery`, { structuredQuery: { from: [{ collectionId: place }] } }, { timeout: 60000 });
   return data.filter((x) => x.document).map(({ document: { fields: f } }) => ({ market: field(f.market), i: field(f.i), n: field(f.n), sha: field(f.sha), gz: field(f.gz) }));
 }
 
@@ -1389,16 +1616,17 @@ const askBrowser = async () => {
 };
 
 /* ========== 資料：Google 帳號與帳號裡的自選股 ========== */
-// 登入元件由 Google 提供，要登入時才載入，看行情用不到。每個帳號一份 watch/<uid>，內容是 {list: 清單的 JSON 文字, at: 時間}，誰能讀寫由 google/firestore.rules 決定
+// 登入元件由 Google 提供，要登入時才載入，看行情用不到。每個帳號有兩份資料：watch/<uid> 是自選股，extras/<uid> 是自訂條件與股數
+// 內容都是 {list: JSON 文字, at: 時間}，誰能讀寫由 google/firestore.rules 決定
 let sdk = null;
 let auth = null;
 let stopListening = null;
 const GONE = new Error('gone');
-const mineUrl = () => `${DATABASE_URL}/watch/${auth.currentUser.uid}`;
+const mineUrl = (part) => `${DATABASE_URL}/${part}/${auth.currentUser.uid}`;
 const withToken = async () => ({ timeout: 15000, headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
-const readMineOnline = async () => {
+const readMineOnline = async (part) => {
   try {
-    const { data } = await axios.get(mineUrl(), await withToken());
+    const { data } = await axios.get(mineUrl(part), await withToken());
     return { list: field(data.fields?.list), version: data.updateTime };
   } catch (e) {
     if (e.response?.status === 404) return { list: null, version: null };
@@ -1435,13 +1663,13 @@ const cloud = {
   signIn: async () => (DESKTOP ? sdk.signInWithCredential(auth, sdk.GoogleAuthProvider.credential(null, await askBrowser())) : askGoogle(auth)),
   signOut: () => sdk.signOut(auth),
   // 還沒有資料時是 null
-  load: async () => (await readMineOnline()).list,
+  load: async (part) => (await readMineOnline(part)).list,
   // 讀最新的、交給 edit 改、寫回去，中間有別的裝置寫入就整個重來
-  async change(edit, tries = 5) {
-    const { list: now, version } = await readMineOnline();
+  async change(part, edit, tries = 5) {
+    const { list: now, version } = await readMineOnline(part);
     const list = edit(now);
     const write = {
-      update: { name: `${DOCUMENTS}/watch/${auth.currentUser.uid}`, fields: { list: { stringValue: list } } },
+      update: { name: `${DOCUMENTS}/${part}/${auth.currentUser.uid}`, fields: { list: { stringValue: list } } },
       updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
       currentDocument: version ? { updateTime: version } : { exists: false },
     };
@@ -1449,13 +1677,16 @@ const cloud = {
       await axios.post(`${DATABASE_URL}:commit`, { writes: [write] }, await withToken());
       return list;
     } catch (e) {
-      if (tries > 1 && OUTDATED.includes(e.response?.data?.error?.status)) return cloud.change(edit, tries - 1);
+      if (tries > 1 && OUTDATED.includes(e.response?.data?.error?.status)) return cloud.change(part, edit, tries - 1);
       throw e;
     }
   },
-  // 刪掉清單，也刪登入紀錄（信箱）。Google 只讓剛登入不久的人刪登入紀錄，不行時改成登出，回傳 false
+  // 刪掉自訂條件與股數。資料庫還沒開放這一份的話，就沒有存過
+  forget: async () => axios.delete(mineUrl('extras'), await withToken()).catch((e) => { if (codeOf(e) !== 'permission-denied') throw e; }),
+  // 刪掉兩份資料，也刪登入紀錄（信箱）。Google 只讓剛登入不久的人刪登入紀錄，不行時改成登出，回傳 false
   async leave() {
-    await axios.delete(mineUrl(), await withToken());
+    await cloud.forget();
+    await axios.delete(mineUrl('watch'), await withToken());
     try {
       await sdk.deleteUser(auth.currentUser);
       return true;
@@ -1491,6 +1722,26 @@ const loadRadar = createAsyncThunk('radar/load', async (_, { rejectWithValue }) 
     return rejectWithValue(explain(e));
   }
 }, { condition: (_, { getState }) => getState().radar.status !== 'loading' });
+
+// 一年份的籌碼，有人要看更早的日子或回測籌碼條件時才下載
+const loadPast = createAsyncThunk('past/load', async (_, { rejectWithValue }) => {
+  try {
+    const docs = await download('history');
+    if (!docs.length) throw new Error('還沒有籌碼紀錄，下一次每日更新後會出現');
+    return buildPast(await unpack(docs, 'history'));
+  } catch (e) {
+    return rejectWithValue(explain(e));
+  }
+}, { condition: (_, { getState }) => !['loading', 'ready'].includes(getState().past.status) });
+const pastSlice = createSlice({
+  name: 'past',
+  initialState: { status: 'idle', error: '', stocks: {}, days: [] },
+  reducers: {},
+  extraReducers: (builder) => builder
+    .addCase(loadPast.pending, (state) => ({ ...state, status: 'loading', error: '' }))
+    .addCase(loadPast.fulfilled, (state, { payload }) => ({ ...state, status: 'ready', ...payload }))
+    .addCase(loadPast.rejected, (state, { payload }) => ({ ...state, status: 'failed', error: payload })),
+});
 
 const refreshIfStale = () => (dispatch, getState) => {
   const { status, loadedAt } = getState().radar;
@@ -1533,7 +1784,7 @@ const uiSlice = createSlice({
   name: 'ui',
   initialState: () => {
     const page = pageOf();
-    return { market: page ? page.picked.split(':')[0] : 'tw', index: '', tab: 'radar', dim: 'sector', sort: 'score', jump: false, picked: null, versus: ALONE, ...page, span: 'quarter', open: false, full: page != null, risk: { tw: '', us: '', crypto: '' }, editing: false, proof: false, ...noRules, ...cleared };
+    return { market: page ? page.picked.split(':')[0] : 'tw', index: '', tab: 'radar', dim: 'sector', sort: 'score', jump: false, picked: null, versus: ALONE, ...page, span: 'quarter', open: false, full: page != null, risk: { tw: '', us: '', crypto: '' }, editing: false, proof: false, guide: { open: false }, ...noRules, ...cleared };
   },
   reducers: {
     setMarket: (state, { payload }) => { Object.assign(state, cleared, { market: payload, index: '', open: false, only: !state.rules.length }); },
@@ -1558,6 +1809,9 @@ const uiSlice = createSlice({
     landed: (state) => { state.jump = false; },
     openStock: (state, { payload }) => { Object.assign(state, { picked: payload, open: true }); },
     closeStock: (state) => { state.open = false; },
+    // 型態說明。setup 是從哪個型態打開的，market 是要看哪個市場的過去成績
+    openGuide: (state, { payload }) => { state.guide = { open: true, market: state.market, setup: null, ...payload }; },
+    closeGuide: (state) => { state.guide.open = false; },
     setRisk: (state, { payload }) => { Object.assign(state.risk, payload); },
   },
   extraReducers: (builder) => {
@@ -1565,7 +1819,7 @@ const uiSlice = createSlice({
     builder.addCase(loadRadar.fulfilled, (state, { payload }) => { if (!payload.stocks.some((s) => s.key === state.picked)) state.open = false; });
   },
 });
-const { setMarket, showPage, setVersus, setSpan, setIndex, setTab, setDim, setPage, setFilter, showGroup, setRules, setEditing, setProof, landed, openStock, closeStock, setRisk } = uiSlice.actions;
+const { setMarket, showPage, setVersus, setSpan, setIndex, setTab, setDim, setPage, setFilter, showGroup, setRules, setEditing, setProof, landed, openStock, closeStock, openGuide, closeGuide, setRisk } = uiSlice.actions;
 let listTop = 0; // 打開整頁之前，清單捲到哪裡
 // 離開整頁。用新增一筆瀏覽紀錄的方式，直接用網址打開整頁時也不會跳出這個網站
 const leavePage = () => (dispatch) => {
@@ -1583,6 +1837,29 @@ const switchMarket = (market) => (dispatch) => {
   listTop = 0;
   dispatch(leavePage());
   dispatch(setMarket(market));
+};
+// 到「規則回測」，沒有指定就看目前的市場
+const showTests = (market) => (dispatch, getState) => {
+  listTop = 0;
+  dispatch(market && market !== getState().ui.market ? switchMarket(market) : leavePage());
+  [closeStock(), closeGuide(), setTab('track'), setProof(true)].forEach(dispatch);
+  window.scrollTo(0, 0);
+};
+// 從搜尋打開一檔：正在看整頁就換成那一檔的整頁，否則用右側預覽
+const lookUp = (stock) => (dispatch, getState) => {
+  if (getState().ui.full) window.location.hash = pageLink(stock);
+  else dispatch(openStock(stock.key));
+};
+// 換到上一檔或下一檔。整頁時和比較一樣不新增瀏覽紀錄，按一次上一頁就能回清單。下面的清單跟著換頁，關掉後看得到剛才那一檔
+const stepTo = (stock) => (dispatch, getState) => {
+  const at = selectList(getState()).findIndex((s) => s.key === stock.key);
+  if (at >= 0) dispatch(setPage(Math.floor(at / LIST_ROWS) + 1));
+  if (!getState().ui.full) {
+    dispatch(openStock(stock.key));
+    return;
+  }
+  window.history.replaceState(null, '', pageLink(stock));
+  dispatch(showPage(pageOf()));
 };
 
 const liveSlice = createSlice({
@@ -1661,6 +1938,19 @@ const readWaiting = (id) => {
   const waiting = readJson(WAIT_KEY);
   return waiting?.id === id ? readOps(waiting.ops) : [];
 };
+// 自訂條件與股數也是這樣放：沒有登入時各自一份，登入後另外留帳號的副本和還沒送出的修改
+const readOwnExtras = () => ({ screens: readScreens(readStored(SCREENS_KEY)), shares: sharesOf(readJson(SHARES_KEY)) });
+const keepOwnExtras = ({ screens, shares }) => [writeStored(SCREENS_KEY, screens.length ? JSON.stringify(screens) : null), writeStored(SHARES_KEY, Object.keys(shares).length ? JSON.stringify(shares) : null)].every(Boolean);
+const readMineExtras = () => {
+  const mine = readJson(EXTRAS_KEY);
+  return typeof mine?.id === 'string' ? { id: mine.id, all: readExtras(JSON.stringify(mine)) } : null;
+};
+const keepMineExtras = (id, { screens, shares }) => writeStored(EXTRAS_KEY, JSON.stringify({ id, screens, shares }));
+const readExtraWaiting = (id) => {
+  const waiting = readJson(EXTRAS_WAIT_KEY);
+  return waiting?.id === id ? readExtraOps(waiting.ops) : [];
+};
+const countWaiting = (id) => readWaiting(id).length + readExtraWaiting(id).length;
 
 // 上次有登入就先顯示帳號清單的副本，連上後再換成最新的
 const watchSlice = createSlice({
@@ -1688,13 +1978,26 @@ const seenSlice = createSlice({
 });
 const { setSeen, forgetSeen } = seenSlice.actions;
 
-// user 是登入的帳號；joining 是第一次登入，清單還沒併進去；wait 是幾項修改還沒送出；left 是放不進帳號的檔數；note 是登出或停止同步之後的說明
-const SIGNED_OUT = { user: null, joining: false, busy: false, error: '', note: '', wait: 0, left: 0, sure: false, leaving: false };
+// 存起來的自訂條件與每一檔的股數。by 是跟著哪個帳號，null 是只留在這個瀏覽器；kept 是有沒有真的存下來
+const extrasSlice = createSlice({
+  name: 'extras',
+  initialState: () => {
+    const mine = readMineExtras();
+    return { ...(mine?.all ?? readOwnExtras()), by: mine?.id ?? null, kept: true };
+  },
+  reducers: {
+    setExtras: (state, { payload }) => ({ ...state, ...payload }),
+  },
+});
+const { setExtras } = extrasSlice.actions;
+
+// user 是登入的帳號；joining 是第一次登入，清單還沒併進去；wait 是幾項修改還沒送出；left 是放不進帳號的檔數；note 是登出或停止同步之後的說明；extra 是自訂條件與股數為什麼沒有同步
+const SIGNED_OUT = { user: null, joining: false, busy: false, error: '', note: '', wait: 0, left: 0, sure: false, leaving: false, extra: '' };
 const accountSlice = createSlice({
   name: 'account',
   initialState: () => {
     const user = readMine()?.user ?? null;
-    return { ...SIGNED_OUT, ready: false, loading: false, signing: false, user, wait: user ? readWaiting(user.id).length : 0 };
+    return { ...SIGNED_OUT, ready: false, loading: false, signing: false, user, wait: user ? countWaiting(user.id) : 0 };
   },
   reducers: {
     setAccount: (state, { payload }) => { Object.assign(state, payload); },
@@ -1702,26 +2005,29 @@ const accountSlice = createSlice({
 });
 const { setAccount } = accountSlice.actions;
 
-const keepWaiting = (id, ops) => (dispatch) => {
-  writeStored(WAIT_KEY, ops.length ? JSON.stringify({ id, ops }) : null);
-  dispatch(setAccount({ wait: ops.length }));
+const keepWaiting = (id, ops, key = WAIT_KEY) => (dispatch) => {
+  writeStored(key, ops.length ? JSON.stringify({ id, ops }) : null);
+  dispatch(setAccount({ wait: countWaiting(id) }));
 };
-const queueOps = (id, ops) => keepWaiting(id, [...readWaiting(id), ...ops.map((op) => ({ ...op, id: `${Date.now()}-${Math.random()}` }))]);
+const numbered = (ops) => ops.map((op) => ({ ...op, id: `${Date.now()}-${Math.random()}` }));
+const queueOps = (id, ops) => keepWaiting(id, [...readWaiting(id), ...numbered(ops)]);
+const forgetWaiting = (id) => (dispatch) => { dispatch(keepWaiting(id, [])); dispatch(keepWaiting(id, [], EXTRAS_WAIT_KEY)); };
 const isSynced = ({ account: { user, joining } }) => !!user && !joining;
 
 // 第一次登入：把這台裝置的清單併進帳號。併進去的就不再留在裝置上，免得登出後又出現、下次登入又加回來
 const joinAccount = (user) => async (dispatch, getState) => {
   const local = readOwn();
   let merged = null;
-  const text = await cloud.change((now) => {
+  const text = await cloud.change('watch', (now) => {
     merged = mergeWatch(readWatch(now), local);
     return JSON.stringify(readWaiting(user.id).reduce(applyOp, merged.list));
   });
   if (getState().account.user?.id !== user.id) return;
-  const since = diffWatch(local, readOwn()); // 等待時又改的，接著送
+  // 等待時又改的，接著送。同一個瀏覽器的另一頁先併好時，這台裝置的清單是被它搬走，不是刪掉
+  const since = readMine()?.user.id === user.id ? [] : diffWatch(local, readOwn());
   const list = since.reduce(applyOp, readWatch(text));
+  keepMine(user, list); // 先留副本再清掉原來的，另一頁才分得出來
   keepOwn(merged.left);
-  keepMine(user, list);
   dispatch(setAccount({ joining: false, left: merged.left.length }));
   dispatch(keepWaiting(user.id, []));
   dispatch(setWatch({ list, note: merged.added ? `已把這台裝置上的 ${merged.added} 檔加進帳號` : null }));
@@ -1734,7 +2040,7 @@ const joinAccount = (user) => async (dispatch, getState) => {
 const updateAccount = (user) => async (dispatch, getState) => {
   const ops = readWaiting(user.id);
   const sent = new Set(ops.map((op) => op.id));
-  const text = !ops.length ? await cloud.load() : await cloud.change((now) => {
+  const text = !ops.length ? await cloud.load('watch') : await cloud.change('watch', (now) => {
     if (now == null) throw GONE;
     return JSON.stringify(ops.reduce(applyOp, readWatch(now)));
   });
@@ -1748,6 +2054,36 @@ const updateAccount = (user) => async (dispatch, getState) => {
   keepMine(user, list);
   dispatch(setWatch({ list, note: watch.note, undo: watch.undo }));
 };
+// 自訂條件與股數：第一次先併進帳號，之後送的也是動作。帳號裡沒有時，用這台裝置的副本放回去
+const syncExtras = (user) => async (dispatch, getState) => {
+  const mine = readMineExtras();
+  const joined = mine?.id === user.id;
+  const local = readOwnExtras();
+  const ops = readExtraWaiting(user.id);
+  const sent = new Set(ops.map((op) => op.id));
+  let merged = null;
+  const edit = (text) => {
+    if (joined) merged = { all: text == null ? mine.all : readExtras(text), added: 0 };
+    else merged = mergeExtras(readExtras(text), local);
+    return ops.reduce(applyExtra, merged.all);
+  };
+  const now = await cloud.load('extras');
+  let all = edit(now);
+  if (JSON.stringify(all) !== JSON.stringify(readExtras(now))) all = readExtras(await cloud.change('extras', (text) => JSON.stringify(edit(text))));
+  if (getState().account.user?.id !== user.id) return;
+  const since = joined || readMineExtras()?.id === user.id ? [] : numbered(diffExtras(local, readOwnExtras())); // 和 joinAccount 相同
+  const rest = [...readExtraWaiting(user.id).filter((op) => !sent.has(op.id)), ...since];
+  const next = rest.reduce(applyExtra, all);
+  keepMineExtras(user.id, next);
+  if (!joined) keepOwnExtras(merged.left);
+  dispatch(keepWaiting(user.id, rest, EXTRAS_WAIT_KEY));
+  dispatch(setExtras({ ...next, by: user.id }));
+  const { note } = getState().watch;
+  const added = merged.added && (note ? `自訂條件 ${merged.added} 組也加進去了` : `已把這台裝置上的 ${merged.added} 組自訂條件加進帳號`);
+  const left = merged.left?.screens.length && `有 ${merged.left.screens.length} 組自訂條件放不下，登出後還在這台裝置`;
+  if (added || left) dispatch(setWatch({ note: [note, added, left].filter(Boolean).join('，') }));
+  if (since.length) dispatch(sendWatch());
+};
 let checkedAt = 0;
 const syncOnce = () => async (dispatch, getState) => {
   const { user, ready, joining } = getState().account;
@@ -1757,12 +2093,17 @@ const syncOnce = () => async (dispatch, getState) => {
     await dispatch(joining ? joinAccount(user) : updateAccount(user));
     checkedAt = Date.now();
     dispatch(setAccount({ error: '', sure: false }));
+    // 這一份沒有成功不影響自選股
+    const extra = await dispatch(syncExtras(user)).then(() => '', codeOf);
+    if (getState().account.user?.id === user.id) dispatch(setAccount({ extra }));
   } catch (e) {
     if (e === GONE) {
       keepOwn(getState().watch.list);
-      writeStored(MINE_KEY, null);
-      dispatch(keepWaiting(user.id, []));
+      keepOwnExtras(getState().extras);
+      [MINE_KEY, EXTRAS_KEY].forEach((key) => writeStored(key, null));
+      dispatch(forgetWaiting(user.id));
       dispatch(setAccount({ note: 'left' }));
+      await cloud.forget().catch(() => {}); // 在舊版的頁面或桌面程式按的話，只刪了自選股
       await cloud.signOut().catch(() => {});
     } else dispatch(setAccount({ error: codeOf(e) }));
   }
@@ -1791,34 +2132,63 @@ const changeWatch = (op, more) => (dispatch, getState) => {
   dispatch(queueOps(user.id, [op]));
   dispatch(sendWatch());
 };
+// 自訂條件與股數的修改也只描述改了什麼
+const changeExtras = (op) => (dispatch, getState) => {
+  const { by, screens, shares } = getState().extras;
+  const next = applyExtra({ screens, shares }, op);
+  if (!by) {
+    dispatch(setExtras({ ...next, kept: keepOwnExtras(next) }));
+    return;
+  }
+  keepMineExtras(by, next);
+  dispatch(setExtras(next));
+  dispatch(keepWaiting(by, [...readExtraWaiting(by), ...numbered([op])], EXTRAS_WAIT_KEY));
+  dispatch(sendWatch());
+};
 const toggleWatch = (item) => (dispatch, getState) => {
-  const { list } = getState().watch;
+  const { watch: { list }, extras: { shares } } = getState();
   const key = idOf(item);
   const at = list.findIndex((w) => idOf(w) === key);
-  if (at >= 0) dispatch(changeWatch({ type: 'drop', key }, { note: `已從自選股移除 ${list[at].name}`, undo: { type: 'put', key, entry: list[at], at } }));
-  else if (list.length >= WATCH_MAX) dispatch(setWatch({ note: `自選股最多 ${WATCH_MAX} 檔，請先移除一些` }));
+  if (at < 0 && list.length >= WATCH_MAX) {
+    dispatch(setWatch({ note: `自選股最多 ${WATCH_MAX} 檔，請先移除一些` }));
+    return;
+  }
+  if (shares[key]) dispatch(changeExtras({ type: 'shares', key, n: null })); // 股數跟著這一檔走，重新加入時從頭填
+  if (at >= 0) dispatch(changeWatch({ type: 'drop', key }, { note: `已從自選股移除 ${list[at].name}`, undo: { type: 'put', key, entry: list[at], at, n: shares[key] } }));
   else dispatch(changeWatch({ type: 'put', key, entry: entryOf(item) }));
 };
 const undoWatch = () => (dispatch, getState) => {
   const { undo } = getState().watch;
-  if (undo) dispatch(changeWatch(undo));
+  if (!undo) return;
+  dispatch(changeWatch(undo));
+  if (undo.n) dispatch(changeExtras({ type: 'shares', key: undo.key, n: undo.n }));
 };
 const setCost = (key, text) => (dispatch) => {
   const cost = costOf(text);
   if (cost === undefined) dispatch(setWatch({ note: '成本請填大於 0 的數字' }));
   else dispatch(changeWatch({ type: 'cost', key, cost }));
 };
+const setShares = (key, text) => (dispatch) => {
+  const n = costOf(text);
+  if (n === undefined) dispatch(setWatch({ note: '股數請填大於 0 的數字' }));
+  else dispatch(changeExtras({ type: 'shares', key, n }));
+};
 
 const onUser = (user) => (dispatch, getState) => {
   const kept = readMine();
+  const extras = readMineExtras();
   const { account } = getState();
   if (user) {
     if (account.ready && account.user?.id === user.id) return;
     const known = kept?.user.id === user.id;
-    dispatch(setAccount({ ...SIGNED_OUT, ready: true, signing: false, user, joining: !known, wait: readWaiting(user.id).length }));
+    dispatch(setAccount({ ...SIGNED_OUT, ready: true, signing: false, user, joining: !known, wait: countWaiting(user.id) }));
     if (kept && !known) {
       writeStored(MINE_KEY, null);
       dispatch(setWatch({ list: readOwn() }));
+    }
+    if (extras && extras.id !== user.id) {
+      writeStored(EXTRAS_KEY, null);
+      dispatch(setExtras({ ...readOwnExtras(), by: null }));
     }
     dispatch(sendWatch());
     return;
@@ -1828,13 +2198,29 @@ const onUser = (user) => (dispatch, getState) => {
     writeStored(MINE_KEY, null);
     keepOwn(mergeWatch(kept.list, readOwn()).list);
   }
+  if (extras) {
+    writeStored(EXTRAS_KEY, null);
+    keepOwnExtras(mergeExtras(extras.all, readOwnExtras()).all);
+  }
   dispatch(setAccount({ ...SIGNED_OUT, ready: true, note: kept ? 'old' : account.note }));
   if (kept || account.user) dispatch(setWatch({ list: readOwn() }));
+  if (extras || account.user) dispatch(setExtras({ ...readOwnExtras(), by: null }));
 };
 const followStorage = () => (dispatch, getState) => {
-  const state = getState();
   const mine = readMine();
+  const { account } = getState();
+  // 另一頁剛登入，而這一頁還沒載入登入元件：和重新整理之後相同，先用帳號清單的副本，再連上帳號
+  if (mine && !account.user && !account.ready) {
+    dispatch(setAccount({ user: mine.user, wait: countWaiting(mine.user.id) }));
+    dispatch(openAccount());
+  }
+  const state = getState();
   dispatch(setWatch({ list: isSynced(state) && mine?.user.id === state.account.user.id ? mine.list : readOwn() }));
+};
+const followExtras = () => (dispatch, getState) => {
+  const mine = readMineExtras();
+  const synced = !!mine && mine.id === getState().account.user?.id;
+  dispatch(setExtras(synced ? { ...mine.all, by: mine.id } : { ...readOwnExtras(), by: null }));
 };
 // 登入過或打開自選股分頁時才載入登入元件。彈出視窗要在按下的當下開，所以要先載入好
 const openAccount = () => async (dispatch, getState) => {
@@ -1852,7 +2238,7 @@ const retryAccount = () => (dispatch, getState) => dispatch(getState().account.r
 // 回到頁面或重新連上網路時，看看別的裝置有沒有改過
 const refreshAccount = () => (dispatch, getState) => {
   const { user } = getState().account;
-  if (user && !document.hidden && (Date.now() - checkedAt > 60000 || readWaiting(user.id).length)) dispatch(retryAccount());
+  if (user && !document.hidden && (Date.now() - checkedAt > 60000 || countWaiting(user.id))) dispatch(retryAccount());
 };
 const CANCELLED = ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled'];
 let attempt = 0;
@@ -1877,21 +2263,22 @@ const signIn = () => async (dispatch, getState) => {
 const signOut = () => async (dispatch, getState) => {
   const { user, sure } = getState().account;
   if (!user) return;
-  if (readWaiting(user.id).length && !sure) {
+  if (countWaiting(user.id) && !sure) {
     await dispatch(sendWatch());
-    if (readWaiting(user.id).length) {
+    if (countWaiting(user.id)) {
       dispatch(setAccount({ sure: true }));
       return;
     }
   }
-  const kept = readStored(MINE_KEY);
-  writeStored(MINE_KEY, null);
+  const copies = [MINE_KEY, EXTRAS_KEY];
+  const kept = copies.map(readStored);
+  copies.forEach((key) => writeStored(key, null));
   dispatch(setAccount({ note: 'out' }));
   try {
     await cloud.signOut();
-    dispatch(keepWaiting(user.id, []));
+    dispatch(forgetWaiting(user.id));
   } catch (e) {
-    writeStored(MINE_KEY, kept);
+    copies.forEach((key, i) => writeStored(key, kept[i]));
     dispatch(setAccount({ note: '', error: codeOf(e) }));
   }
 };
@@ -1900,17 +2287,18 @@ const leaveAccount = () => async (dispatch, getState) => {
   const { user } = getState().account;
   dispatch(setAccount({ busy: true, leaving: false }));
   await sending;
-  const [own, mine] = [WATCH_KEY, MINE_KEY].map(readStored);
+  const keys = [WATCH_KEY, MINE_KEY, SCREENS_KEY, SHARES_KEY, EXTRAS_KEY];
+  const before = keys.map(readStored);
   keepOwn(getState().watch.list);
-  writeStored(MINE_KEY, null);
+  keepOwnExtras(getState().extras);
+  [MINE_KEY, EXTRAS_KEY].forEach((key) => writeStored(key, null));
   dispatch(setAccount({ note: 'left' }));
   try {
     const all = await cloud.leave();
-    dispatch(keepWaiting(user.id, []));
+    dispatch(forgetWaiting(user.id));
     if (!all) dispatch(setAccount({ note: 'kept' }));
   } catch (e) {
-    writeStored(WATCH_KEY, own);
-    writeStored(MINE_KEY, mine);
+    keys.forEach((key, i) => writeStored(key, before[i]));
     dispatch(setAccount({ busy: false, note: '', error: codeOf(e) }));
   }
 };
@@ -1932,19 +2320,26 @@ const fillManual = (change) => (dispatch, getState) => {
   dispatch(setBrief(manual));
 };
 
-// 存起來的自訂條件，和沒有登入時的自選股一樣只留在這個瀏覽器
-const screensSlice = createSlice({
-  name: 'screens',
-  initialState: () => ({ list: readScreens(readStored(SCREENS_KEY)), kept: true }),
+
+// 畫面的偏好，每台裝置各自記。light 是滑鼠特效，wall 是用圖牆看波段選股的清單，signs 是 K 線圖下面加了哪些指標
+const viewSlice = createSlice({
+  name: 'view',
+  initialState: () => {
+    const kept = readJson(VIEW_KEY);
+    return { light: kept?.light !== false, wall: kept?.wall === true, signs: Object.keys(SIGNS).filter((key) => [].concat(kept?.signs).includes(key)) };
+  },
   reducers: {
-    setScreens: (state, { payload }) => ({ ...state, ...payload }),
+    setView: (state, { payload }) => { Object.assign(state, payload); },
   },
 });
-const { setScreens } = screensSlice.actions;
-const keepScreens = (list) => (dispatch) => { dispatch(setScreens({ list, kept: writeStored(SCREENS_KEY, list.length ? JSON.stringify(list) : null) })); };
+const { setView } = viewSlice.actions;
+const keepView = (patch) => (dispatch, getState) => {
+  dispatch(setView(patch));
+  writeStored(VIEW_KEY, JSON.stringify(getState().view));
+};
 
 const store = configureStore({
-  reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, seen: seenSlice.reducer, account: accountSlice.reducer, brief: briefSlice.reducer, screens: screensSlice.reducer, ui: uiSlice.reducer }),
+  reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, seen: seenSlice.reducer, account: accountSlice.reducer, brief: briefSlice.reducer, extras: extrasSlice.reducer, past: pastSlice.reducer, view: viewSlice.reducer, ui: uiSlice.reducer }),
   // 資料量大，關掉開發模式的逐項檢查
   middleware: (getDefault) => getDefault({ immutableCheck: false, serializableCheck: false }),
 });
@@ -1952,14 +2347,14 @@ const store = configureStore({
 const selectUi = (state) => state.ui;
 const selectRegimes = (state) => state.radar.regimes;
 const selectPool = createSelector([(s) => s.radar.stocks, (s) => s.ui.market, (s) => s.ui.index], poolOf);
-const selectGroups = createSelector([selectPool], (pool) => Object.fromEntries(Object.keys(DIMENSIONS).map((dim) => {
-  const map = new Map();
-  for (const s of pool) for (const name of s[dim].split('、')) if (name) map.set(name, [...(map.get(name) || []), s]);
-  return [dim, [...map].map(([name, list]) => ({
-    name, n: list.length, picks: list.filter((s) => s.candidate).length, ret20: median(list.map((s) => s.ret20)),
-    weight: list.filter((s) => s.board !== 'tpex').reduce((sum, s) => sum + (s.weight || 0), 0),
-  })).sort((a, b) => b.ret20 - a.ret20)];
-})));
+const selectGroups = createSelector([selectPool], (pool) => Object.fromEntries(Object.keys(DIMENSIONS).map((dim) => [dim, groupsIn(pool, dim).map(([name, list]) => ({
+  name, n: list.length, picks: list.filter((s) => s.candidate).length, ret20: median(list.map((s) => s.ret20)),
+  weight: list.filter((s) => s.board !== 'tpex').reduce((sum, s) => sum + (s.weight || 0), 0),
+})).sort((a, b) => b.ret20 - a.ret20)])));
+const selectRotation = createSelector([selectPool, (s) => s.radar.closes, (s) => s.radar.benches, (s) => s.ui.market], (pool, closes, benches, market) => {
+  const known = {};
+  return (dim) => (known[dim] ||= rotationOf(pool, closes, closes[benches[market]]?.d || [], dim, market));
+});
 // 自訂條件要用的籌碼、處置與日期，用到的那一檔才整理
 const selectMore = createSelector([(s) => s.radar.chips, (s) => s.radar.closes, (s) => s.radar.disposal, (s) => s.radar.dates, (s) => s.radar.basics], (chips, closes, disposal, dates, basics) => {
   const known = new Map();
@@ -1971,9 +2366,14 @@ const selectMore = createSelector([(s) => s.radar.chips, (s) => s.radar.closes, 
 const selectNoBasics = createSelector([(s) => s.radar.basics], (basics) => !Object.keys(basics).length);
 const selectRules = createSelector([(s) => s.ui.rules, (s) => s.ui.market], rulesFor);
 const passes = (s, rules, more) => meets(s, rules, rules.some(({ key }) => CONDITIONS[key].now) ? more(s) : null);
-const selectHistory = createSelector([(s) => s.radar.stocks, (s) => s.radar.closes, (s) => s.radar.benches, (s) => s.ui.market], (stocks, closes, benches, market) => {
-  const mine = stocks.filter((s) => s.market === market);
-  return mine.length ? historyOf(mine, closes, closes[benches[market]]) : [];
+// 回測用的過去資料，每個市場第一次用到時才算
+const selectHistories = createSelector([(s) => s.radar.stocks, (s) => s.radar.closes, (s) => s.radar.benches], (stocks, closes, benches) => {
+  const known = {};
+  return (market) => {
+    const mine = known[market] ? [] : stocks.filter((s) => s.market === market);
+    known[market] ||= mine.length ? historyOf(mine, closes, closes[benches[market]]) : [];
+    return known[market];
+  };
 });
 const selectTests = createSelector([selectRules, selectMore, (s) => s.ui.q, (s) => s.ui.tag, (s) => s.ui.setup, (s) => s.ui.only], (rules, more, q, tag, setup, only) => {
   const word = q.trim().toLowerCase();
@@ -1992,11 +2392,13 @@ const selectTests = createSelector([selectRules, selectMore, (s) => s.ui.q, (s) 
 const matching = (skip) => createSelector([selectPool, selectTests], (pool, tests) => pool.filter((s) => Object.entries(tests).every(([key, test]) => key === skip || test(s))));
 const selectAnySetup = matching('setup');
 const selectAnyTag = matching('tag');
-const selectList = createSelector([matching(), (s) => s.ui.sort], (list, sort) => {
+const LIST_ROWS = 20; // 一頁幾檔
+const inOrder = (list, sort) => {
   // 上櫃股的權值是占上櫃市場的比重，不能和上市股一起排
   const rank = (s) => (sort === 'weight' && s.board === 'tpex' ? null : s[sort]) ?? -Infinity;
   return [...list].sort((a, b) => rank(b) - rank(a) || b.score - a.score || (b.rs60 ?? 0) - (a.rs60 ?? 0));
-});
+};
+const selectList = createSelector([matching(), (s) => s.ui.sort], inOrder);
 const tally = (list, namesOf) => {
   const counts = new Map();
   for (const s of list) for (const name of namesOf(s)) counts.set(name, (counts.get(name) || 0) + 1);
@@ -2005,6 +2407,18 @@ const tally = (list, namesOf) => {
 // 自選股可以打開其他市場的個股，所以從全部標的裡找
 const selectPicked = createSelector([(s) => s.radar.stocks, (s) => s.ui.picked], (stocks, key) => stocks.find((s) => s.key === key) || null);
 const selectWatched = createSelector([(s) => s.watch.list], (list) => new Set(list.map(idOf)));
+// 上一檔、下一檔的順序和打開它的那一頁相同：自選股的順序、族群權值的權值大小，或波段選股目前的清單。打開的那檔不在裡面時（例如從搜尋打開），改用同一個市場的全部個股，依分數排
+const selectQueue = createSelector([selectPicked, selectPool, selectList, (s) => s.ui.tab, (s) => s.ui.only, (s) => s.watch.list, (s) => s.radar.stocks], (picked, pool, list, tab, only, watched, stocks) => {
+  if (!picked) return null;
+  const from = (label, all) => {
+    const at = all.findIndex((s) => s.key === picked.key);
+    return at < 0 ? null : { label, list: all, at };
+  };
+  const known = new Map(stocks.map((s) => [s.key, s]));
+  const mine = () => Object.keys(MARKETS).flatMap((market) => watched.filter((w) => w.market === market).flatMap((w) => known.get(idOf(w)) ?? []));
+  return (tab === 'watch' && from('自選股', mine())) || (tab === 'groups' && from('依權值', inOrder(pool, 'weight'))) || from(only ? '候選' : '清單', list)
+    || from(`${MARKETS[picked.market]}全部`, inOrder(stocks.filter((s) => s.market === picked.market), 'score'));
+});
 const selectFollowed = createSelector([(s) => s.watch.list, (s) => s.radar.stocks, (s) => s.radar.closes, (s) => s.live.prices], follow);
 // 只看收盤，不看現價
 const selectSettled = createSelector([(s) => s.watch.list, (s) => s.radar.stocks, (s) => s.radar.closes], (list, stocks, closes) => follow(list, stocks, closes, {}));
@@ -2040,12 +2454,15 @@ const useMedia = (query) => {
   return useSyncExternalStore((notify) => { media.addEventListener('change', notify); return () => media.removeEventListener('change', notify); }, () => media.matches);
 };
 
+const STILL = '(prefers-reduced-motion: reduce)'; // 系統設定成減少動態效果
+
 // 線條圖示，顏色跟著旁邊的文字。意思都寫在文字裡，所以不唸出來
 const ICONS = {
   search: 'M7 12.2A5.2 5.2 0 1 0 7 1.8a5.2 5.2 0 0 0 0 10.4ZM10.8 10.8 14 14',
   tune: 'M2 4.5h6.2M11.8 4.5H14M2 11.5h2.2M7.8 11.5H14M11.8 4.5a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 0 1 3.6 0ZM7.8 11.5a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 0 1 3.6 0Z',
   down: 'm3.5 6 4.5 4.5L12.5 6',
   back: 'M10 3.5 5.5 8l4.5 4.5',
+  next: 'M6 3.5 10.5 8 6 12.5',
   close: 'm4.5 4.5 7 7M11.5 4.5l-7 7',
   plus: 'M8 3v10M3 8h10',
   check: 'm3 8.5 3.4 3.5L13 4.6',
@@ -2053,10 +2470,18 @@ const ICONS = {
   out: 'M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.3v4.2h-9v-9h4.2',
   list: 'M2.5 3.5h11v10h-11zM2.5 6.6h11M5.5 2v2.8M10.5 2v2.8M5.5 9.1h5M5.5 11.2h3',
   rewind: 'M2.6 2.8v3.4H6M2.8 6.2A5.6 5.6 0 1 1 2.5 9.2M8 5.2v3.1l2.1 1.3',
+  rows: 'M2.5 4h11M2.5 8h11M2.5 12h11',
+  grid: 'M2.5 2.5H7V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM9 9h4.5v4.5H9z',
+  help: 'M8 13.8A5.8 5.8 0 1 0 8 2.2a5.8 5.8 0 0 0 0 11.6ZM6.3 6.4a1.7 1.7 0 1 1 2.5 1.5c-.5.3-.8.6-.8 1.2M8 11.2v.1',
 };
 const Icon = ({ name }) => <svg className={`icon i-${name}`} viewBox="0 0 16 16" aria-hidden="true"><path d={ICONS[name]} /></svg>;
 const Move = ({ value, digits, unit, label }) => <span className={tone(value)}>{label && <span className="sr">{label} </span>}{signed(value, digits, unit)}</span>;
 const Setup = ({ name }) => <Tag color={SETUP_COLORS[name]} style={{ color: 'inherit' }}>{name}</Tag>;
+// 個股標題旁的型態，按了看這個型態怎麼判斷
+function SetupAsk({ stock: s }) {
+  const dispatch = useDispatch();
+  return <button type="button" className="ask" title="看這個型態怎麼判斷" onClick={() => dispatch(openGuide({ setup: s.setup, market: s.market }))}><Setup name={s.setup} /><Icon name="help" /></button>;
+}
 
 // 收盤和均線的相對位置
 const placeOf = (on20, on60) => {
@@ -2102,54 +2527,106 @@ function useCursor(count, cells = false) {
 }
 
 /* ========== 畫面：K 線圖 ========== */
-const AVERAGES = [['ma20', '月線', '--line-ma20'], ['ma60', '季線', '--line-ma60']];
+const averagesOf = (span) => [['fast', span === WEEKLY ? '10 週線' : '月線', '--line-ma20'], ['slow', span === WEEKLY ? '20 週線' : '季線', '--line-ma60']];
+const SIGN_COLORS = ['--line-close', '--line-ma20'];
+const signText = (pane, v) => (v == null ? '—' : v.toLocaleString('zh-TW', pane.columns ? { maximumSignificantDigits: 4 } : { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−'));
 const VOLUMES = { tw: ['張', 1], us: ['股', 1], crypto: ['美元', 1000] }; // 單位，以及資料裡的 1 是多少
-const CHIP_SPANS = ['month', 'quarter']; // 法人買賣超只有近 20 天，期間再長就擠成一小段
+const CHIP_SPANS = ['month', 'quarter']; // 還沒下載一年份的紀錄時，法人買賣超只有近 20 天，期間再長就擠成一小段
 const shorten = new Intl.NumberFormat('zh-TW', { notation: 'compact', maximumFractionDigits: 1 });
 const compact = (v) => (Math.abs(v) < 1e4 ? num(v, 0) : shorten.format(v)).replace('-', '−');
 const cellPath = (x, w, from, to) => `M${(x - w / 2).toFixed(2)},${from.toFixed(2)}h${w.toFixed(2)}V${to.toFixed(2)}h${(-w).toFixed(2)}z`;
+// K 棒與成交量，漲的和跌的各一組路徑。每根占一格，x 是那一格的中間，w 是 K 棒的寬度，most 是最大的成交量
+function candlePaths(k, y) {
+  const count = k.d.length;
+  const x = (i) => (100 * (i + 0.5)) / count;
+  const w = 66 / count;
+  const most = Math.max(...k.v) || 1;
+  const sides = { up: { wick: '', body: '', volume: '' }, down: { wick: '', body: '', volume: '' } };
+  k.d.forEach((_, i) => {
+    const side = sides[k.c[i] >= k.o[i] ? 'up' : 'down'];
+    const top = y(Math.max(k.o[i], k.c[i]));
+    side.wick += `M${x(i).toFixed(2)},${y(k.h[i]).toFixed(2)}V${y(k.l[i]).toFixed(2)}`;
+    side.body += cellPath(x(i), w, top, Math.max(top + 0.4, y(Math.min(k.o[i], k.c[i]))));
+    side.volume += cellPath(x(i), w, 100 - (100 * k.v[i]) / most, 100);
+  });
+  return { x, w, most, sides };
+}
+const Candles = ({ sides }) => Object.entries(sides).map(([side, d]) => <g key={side} className={side}><path className="wick" d={d.wick} /><path className="cell" d={d.body} /></g>);
+const Volumes = ({ sides }) => <Canvas>{Object.entries(sides).map(([side, d]) => <path key={side} className={`cell soft ${side}`} d={d.volume} />)}</Canvas>;
 const Canvas = ({ children }) => <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{children}</svg>;
-const SpanPicker = ({ label }) => {
+// weekly 是多一個週線可以選。個股比較沒有週線，選了週線的話比較一年
+const SpanPicker = ({ label, weekly }) => {
   const dispatch = useDispatch();
   const { span } = useSelector(selectUi);
-  return <Segmented aria-label={label} value={span} onChange={(v) => dispatch(setSpan(v))} options={Object.entries(SPANS).map(([value, [text]]) => ({ value, label: text }))} />;
+  const options = Object.entries(SPANS).map(([value, [text]]) => ({ value, label: text }));
+  return <Segmented aria-label={label} value={span === WEEKLY && !weekly ? 'year' : span} onChange={(v) => dispatch(setSpan(v))} options={weekly ? [...options, { value: WEEKLY, label: '週 K' }] : options} />;
 };
+// 要在 K 線圖下面加哪些指標，可以一起開
+function SignPicker() {
+  const dispatch = useDispatch();
+  const signs = useSelector((s) => s.view.signs);
+  const flip = (key) => dispatch(keepView({ signs: Object.keys(SIGNS).filter((x) => signs.includes(x) !== (x === key)) }));
+  return <div className="k-signs" role="group" aria-label="K 線圖下面加上指標">{Object.entries(SIGNS).map(([key, { name }]) => <button key={key} type="button" className="pill" aria-pressed={signs.includes(key)} title={signs.includes(key) ? `收起 ${name}` : `在下面加上 ${name}`} onClick={() => flip(key)}>{name}</button>)}</div>;
+}
+// 一格指標。柱是正的紅、負的綠，線的名稱與指到那天的數值由標題顯示
+function SignPlot({ pane, x, w }) {
+  const y = (v) => (100 * (pane.hi - v)) / (pane.hi - pane.lo);
+  const columns = { up: '', down: '' };
+  (pane.columns || []).forEach((v, i) => { if (v) columns[v > 0 ? 'up' : 'down'] += cellPath(x(i), w, y(v), y(0)); });
+  return (
+    <div className="plot">
+      <Canvas>
+        {pane.marks.map((v) => <line key={v} className={v ? 'grid mark' : 'grid zero'} x1="0" x2="100" y1={y(v)} y2={y(v)} />)}
+        {Object.entries(columns).map(([side, d]) => d && <path key={side} className={`cell soft ${side}`} d={d} />)}
+        {pane.lines.map((line, i) => <path key={line.name} d={linePath(line.values, x, y)} style={{ stroke: `var(${SIGN_COLORS[i]})` }} />).reverse()}
+      </Canvas>
+    </div>
+  );
+}
 
-// 主圖是 K 棒、均線與停損目標，下面是成交量，台股再加法人買賣超。單位不同，所以各畫一格，時間對齊
+// 一年份的籌碼要另外下載，約半 MB
+function MoreChips({ shown }) {
+  const dispatch = useDispatch();
+  const { status, error } = useSelector((s) => s.past);
+  if (status === 'ready') return null; // 紀錄裡沒有這一檔
+  return (
+    <p className="muted small" role="status">
+      {status === 'failed' ? `${error}。` : shown ? '法人買賣超目前只有最近 20 天。' : '這個期間的法人買賣超要另外下載，才會畫在下面。'}
+      {status === 'loading' ? '下載中…' : <button type="button" className="link" onClick={() => dispatch(loadPast())}>{status === 'failed' ? '再試一次' : '載入一年的紀錄'}</button>}
+    </p>
+  );
+}
+
+// 主圖是 K 棒、均線與停損目標，下面是成交量，台股再加法人買賣超，最後是自己加的指標。單位不同，所以各畫一格，時間對齊
 function CandleChart({ stock: s, extra }) {
   const { span } = useSelector(selectUi);
+  const signs = useSelector((x) => x.view.signs);
+  const weekly = span === WEEKLY;
   const bars = useSelector((x) => x.radar.closes[s.key]);
   const held = useSelector((x) => (s.market === 'tw' ? x.radar.chips[s.symbol] : undefined));
+  const past = useSelector((x) => (s.market === 'tw' ? x.past.stocks[s.symbol] : undefined));
   const dates = useDates(s);
-  const k = useMemo(() => candlesOf(bars, spanBars(span, s.market)), [bars, span, s.market]);
+  const k = useMemo(() => chartOf(bars, span, s.market), [bars, span, s.market]);
   const nets = useMemo(() => {
-    if (!held?.chip || !CHIP_SPANS.includes(span)) return null;
-    const rows = new Map(chipsOf(held, bars).map((r) => [r.date, r]));
-    const list = k.d.map((d) => (rows.get(d)?.total == null ? null : rows.get(d)));
+    if (!held?.chip || (!past?.chip && !CHIP_SPANS.includes(span))) return null;
+    const rows = new Map([...(past ? chipsOf(past, bars) : []), ...chipsOf(held, bars)].map((r) => [r.date, r]));
+    const list = weekly ? weekNets(k, [...rows.values()]) : k.d.map((d) => (rows.get(d)?.total == null ? null : rows.get(d)));
     return list.some(Boolean) ? list : null;
-  }, [held, bars, k, span]);
+  }, [held, past, bars, k, span, weekly]);
   const count = k.d.length;
   const { at, active, events } = useCursor(count, true);
   const x = (i) => (100 * (i + 0.5)) / count;
+  const panes = useMemo(() => signs.map((key) => signOf(weekly ? weeklyOf(bars) : bars, key, count)), [signs, weekly, bars, count]);
+  const averages = averagesOf(span);
   const levels = useMemo(() => [['目標參考', s.target], ['停損參考', s.stop]].filter(([, v]) => v > 0), [s]);
   const art = useMemo(() => {
-    const mid = (i) => (100 * (i + 0.5)) / count;
-    const w = 66 / count;
-    const { lo, hi, y } = scaleOf([...k.h, ...k.l, ...k.ma20, ...k.ma60, ...levels.map(([, v]) => v)], count);
-    const most = Math.max(...k.v) || 1;
-    const sides = { up: { wick: '', body: '', volume: '' }, down: { wick: '', body: '', volume: '' } };
-    k.d.forEach((_, i) => {
-      const side = sides[k.c[i] >= k.o[i] ? 'up' : 'down'];
-      const top = y(Math.max(k.o[i], k.c[i]));
-      side.wick += `M${mid(i).toFixed(2)},${y(k.h[i]).toFixed(2)}V${y(k.l[i]).toFixed(2)}`;
-      side.body += cellPath(mid(i), w, top, Math.max(top + 0.4, y(Math.min(k.o[i], k.c[i]))));
-      side.volume += cellPath(mid(i), w, 100 - (100 * k.v[i]) / most, 100);
-    });
+    const { lo, hi, y } = scaleOf([...k.h, ...k.l, ...k.fast, ...k.slow, ...levels.map(([, v]) => v)], count);
+    const { x: mid, w, most, sides } = candlePaths(k, y);
     const totals = (nets || []).map((r) => r?.total ?? 0);
     const net = { hi: Math.max(0, ...totals), lo: Math.min(0, ...totals), up: '', down: '' };
     const level = (v) => (100 * (net.hi - v)) / (net.hi - net.lo || 1);
     totals.forEach((v, i) => { if (v) net[v > 0 ? 'up' : 'down'] += cellPath(mid(i), w, level(v), level(0)); });
-    return { y, most, sides, net: { ...net, zero: level(0) }, ticks: ticksOf(lo, hi, 7), averages: AVERAGES.map(([key, , color]) => ({ key, color, d: linePath(k[key], mid, y) })), times: dateTicks(k.d) };
+    return { y, w, most, sides, net: { ...net, zero: level(0) }, ticks: ticksOf(lo, hi, 7), fast: linePath(k.fast, mid, y), slow: linePath(k.slow, mid, y), times: dateTicks(k.d) };
   }, [k, nets, levels, count]);
   const [unit, scale] = VOLUMES[s.market];
   const volume = (v) => (s.market === 'tw' ? num(v, 0) : compact(v * scale));
@@ -2157,53 +2634,61 @@ function CandleChart({ stock: s, extra }) {
   const gaps = (dates?.past || []).map((p) => ({ ...p, i: k.d.findIndex((d) => d >= p.day) })).filter((p) => p.i > 0);
   const facts = [
     ['開盤', price(k.o[at])], ['最高', price(k.h[at])], ['最低', price(k.l[at])],
-    ...AVERAGES.map(([key, label, color]) => [label, price(k[key][at]), color]),
+    ...averages.map(([key, label, color]) => [label, price(k[key][at]), color]),
     [`成交量（${unit}）`, volume(k.v[at])],
     ...(nets ? [['外資', 'foreign'], ['投信', 'trust'], ['自營商', 'dealer']].map(([label, key]) => [label, net ? <Move value={net[key]} digits={0} unit="" /> : '—']) : []),
   ];
-  const spoken = `${fullDay(k.d[at])}，開 ${price(k.o[at])}、高 ${price(k.h[at])}、低 ${price(k.l[at])}、收 ${price(k.c[at])}，成交量 ${volume(k.v[at])} ${unit}${net ? `，法人 ${signed(net.total, 0, ' 張')}` : ''}`;
+  const spoken = `${weekly ? `${fullDay(k.from[at])} 到 ${day(k.d[at])} 這週` : fullDay(k.d[at])}，開 ${price(k.o[at])}、高 ${price(k.h[at])}、低 ${price(k.l[at])}、收 ${price(k.c[at])}，成交量 ${volume(k.v[at])} ${unit}${net ? `，法人 ${signed(net.total, 0, ' 張')}` : ''}${panes.map((p) => `，${p.title}${p.lines.map((line) => ` ${line.name} ${signText(p, line.values[at])}`).join('')}`).join('')}`;
   const texts = [...art.ticks.map(price), compact(art.most * scale), ...(nets ? [art.net.hi, art.net.lo].map(compact) : [])];
   const known = nets ? nets.filter(Boolean).length : 0;
   return (
     <figure className="chart candles">
       <div className="k-top">
-        <SpanPicker label="K 線圖的期間" />
-        <div><b>{fullDay(k.d[at])}</b><span>收盤 <b>{price(k.c[at])}</b></span><Move value={k.chg[at]} /></div>
+        <SpanPicker label="K 線圖的期間" weekly />
+        <div className="k-now"><b>{fullDay(k.d[at])}</b><span>收盤 <b>{price(k.c[at])}</b></span><span>{weekly && '一週 '}<Move value={k.chg[at]} /></span></div>
+        <SignPicker />
         {extra}
       </div>
       <figcaption>
         {facts.map(([label, value, color]) => <span key={label}><small>{color && <i style={{ background: `var(${color})` }} />}{label}</small>{value}</span>)}
       </figcaption>
-      <div className="k-body" style={{ '--rows': nets ? 2 : 1 }}>
-        <div className="k-plots" role="slider" tabIndex={0} aria-label="K 線圖，用左右鍵看每天的數值" aria-valuemin={0} aria-valuemax={count - 1} aria-valuenow={at} aria-valuetext={spoken} {...events}>
+      <div className="k-body" style={{ '--rows': (nets ? 2 : 1) + panes.length }}>
+        <div className="k-plots" role="slider" tabIndex={0} aria-label={`K 線圖，用左右鍵看每${weekly ? '週' : '天'}的數值`} aria-valuemin={0} aria-valuemax={count - 1} aria-valuenow={at} aria-valuetext={spoken} {...events}>
           <div className="plot">
             <Canvas>
               {art.ticks.map((v) => <line key={v} className="grid" x1="0" x2="100" y1={art.y(v)} y2={art.y(v)} />)}
-              {Object.entries(art.sides).map(([side, d]) => <g key={side} className={side}><path className="wick" d={d.wick} /><path className="cell" d={d.body} /></g>)}
-              {[...art.averages].reverse().map((a) => <path key={a.key} d={a.d} style={{ stroke: `var(${a.color})` }} />)}
+              <Candles sides={art.sides} />
+              {[...averages].reverse().map(([key, , color]) => <path key={key} d={art[key]} style={{ stroke: `var(${color})` }} />)}
               {levels.map(([label, v]) => <line key={label} className="level" x1="0" x2="100" y1={art.y(v)} y2={art.y(v)} />)}
             </Canvas>
             {levels.map(([label, v]) => <span key={label} className="k-level" style={{ top: `${art.y(v)}%` }}>{label} {price(v)}</span>)}
             {gaps.map((p) => <span key={p.day} className="k-gap" style={{ left: `${x(p.i)}%` }} title={`${fullDay(p.day)} ${dividendName(p)}${cashOf(p, s.market)}`}>{p.type || '息'}</span>)}
           </div>
           <small>成交量（{unit}）</small>
-          <div className="plot"><Canvas>{Object.entries(art.sides).map(([side, d]) => <path key={side} className={`cell soft ${side}`} d={d.volume} />)}</Canvas></div>
+          <div className="plot"><Volumes sides={art.sides} /></div>
           {nets && (
             <>
-              <small>三大法人買賣超（張{known < count && `，只有最近 ${known} 天`}）</small>
+              <small>三大法人買賣超（張{known < count && `，只有最近 ${known} ${weekly ? '週' : '天'}`}）</small>
               <div className="plot"><Canvas><line className="grid zero" x1="0" x2="100" y1={art.net.zero} y2={art.net.zero} /><path className="cell up" d={art.net.up} /><path className="cell down" d={art.net.down} /></Canvas></div>
             </>
           )}
+          {panes.map((p) => (
+            <Fragment key={p.key}>
+              <small>{p.title}{p.lines.map((line, i) => <span key={line.name}><i style={{ background: `var(${SIGN_COLORS[i]})` }} />{line.name} {signText(p, line.values[at])}</span>)}{p.columns && <span>柱狀 {signText(p, p.columns[at])}</span>}</small>
+              <SignPlot pane={p} x={x} w={art.w} />
+            </Fragment>
+          ))}
           {active && <span className="cursor" style={{ left: `${x(at)}%` }} />}
         </div>
         <div className="k-axes" aria-hidden="true">
           <div>{art.ticks.map((v) => <span key={v} style={{ top: `${art.y(v)}%` }}>{price(v)}</span>)}<b>{texts.reduce((a, b) => (b.length > a.length ? b : a))}</b></div>
           <i /><div><span style={{ top: 0 }}>{compact(art.most * scale)}</span></div>
           {nets && <><i /><div>{[art.net.hi, art.net.lo].map((v) => v !== 0 && <span key={v} style={{ top: v > 0 ? 0 : '100%' }}>{compact(v)}</span>)}</div></>}
+          {panes.map((p) => <Fragment key={p.key}><i /><div>{p.marks.map((v) => <span key={v} style={{ top: `${(100 * (p.hi - v)) / (p.hi - p.lo)}%` }}>{v}</span>)}</div></Fragment>)}
         </div>
         <div className="k-times" aria-hidden="true">{art.times.filter(({ i }) => x(i) > 3).map(({ i, text }) => <span key={i} style={{ left: `${x(i)}%` }}>{text}</span>)}</div>
       </div>
-      {held?.chip && !nets && <p className="muted small">法人買賣超只有近 20 個交易日，選 1 個月或 3 個月就會畫在下面。</p>}
+      {held?.chip && !past && known < count && <MoreChips shown={nets != null} />}
     </figure>
   );
 }
@@ -2308,6 +2793,7 @@ function PageChart({ stock: s }) {
   const remove = (item) => change(item.index ? { bench: false } : { slots: slots.map((x) => (x === item.key ? null : x)) });
   const stop = () => { setAdding(false); change(ALONE); };
   const comparing = items.length > 1;
+  const period = span === WEEKLY ? 'year' : span;
   if (!comparing && !adding) return <CandleChart stock={s} extra={<Button icon={<Icon name="plus" />} onClick={() => setAdding(true)}>比較</Button>} />;
   return (
     <>
@@ -2320,8 +2806,8 @@ function PageChart({ stock: s }) {
       </Flex>
       {comparing ? (
         <>
-          <VersusChart items={items} span={span} onRemove={remove} />
-          <VersusTable items={items} span={span} />
+          <VersusChart items={items} span={period} onRemove={remove} />
+          <VersusTable items={items} span={period} />
           <p className="muted small">每一檔都從同一天的收盤當成 0% 開始，用每日收盤價計算。{s.market !== 'crypto' && '股價沒有把配發的現金股利加回去，配息多的股票比較長的期間會顯得弱一點。'}</p>
         </>
       ) : <CandleChart stock={s} />}
@@ -2419,6 +2905,71 @@ function LiveBar({ stock: s }) {
   if (!quote) return <p className="muted small">{failed ? '現價沒有載入成功，會自動再試。下面都是收盤資料。' : asked.includes(s.symbol) ? '查不到這種幣的現價。' : '現價載入中…'}</p>;
   const off = (v) => signed(100 * (v / quote.price - 1), 1);
   return <p>現價 <b>{price(quote.price)}</b> 美元，24 小時 <Move value={quote.chg} />。到停損參考 {off(s.stop)}，到目標參考 {off(s.target)}。<span className="muted small">Binance {timeOnly.format(at)}</span></p>;
+}
+
+/* ========== 畫面：搜尋與滑鼠特效開關 ========== */
+// 寬的螢幕放在分頁名稱的右邊，整頁時在最上面一排。放不下的時候，搜尋改成右下角的圓鈕，特效開關移到頁尾
+const TIGHT = '(max-width:960px)';
+// onDone 是圓鈕打開的那一種：一出現就可以打字，選好之後收起來
+function Search({ onDone }) {
+  const dispatch = useDispatch();
+  const stocks = useSelector((s) => s.radar.stocks);
+  const { market } = useSelector(selectUi);
+  const [word, setWord] = useState('');
+  const box = useRef(null);
+  const found = useMemo(() => findStocks(stocks, word, market), [stocks, word, market]);
+  const choose = (key) => {
+    setWord('');
+    box.current?.blur();
+    onDone?.();
+    dispatch(lookUp(stocks.find((s) => s.key === key)));
+  };
+  return (
+    <Select ref={box} className="find" value={null} onChange={choose} autoFocus={!!onDone} defaultOpen={!!onDone} showSearch={{ filterOption: false, onSearch: setWord }} suffixIcon={null} prefix={<Icon name="search" />}
+      placeholder="搜尋三個市場的個股" aria-label="搜尋台股、美股與加密貨幣的個股" notFoundContent={word.trim() ? '三個市場都沒有這一檔' : '輸入代號或名稱'} popupMatchSelectWidth={onDone ? true : 320} listHeight={440} virtual={false}
+      options={found.map((s) => ({ value: s.key, label: s.name, stock: s }))}
+      optionRender={({ data: { stock: s } }) => <span className="found"><span><b>{s.name}</b> <span className="muted">{s.symbol} {nickname(s)}</span><small className="muted">{MARKETS[s.market]}｜{s.sector}</small></span><span>{price(s.close)}<small><Move label="漲跌" value={s.chg} /></small></span></span>} />
+  );
+}
+function SearchButton() {
+  const [state, setState] = useState('shut'); // open 是打開了；back 是按了關閉，焦點還給圓鈕
+  if (state !== 'open') return <button type="button" className="find-button" autoFocus={state === 'back'} aria-label="搜尋個股" title="搜尋個股" onClick={() => setState('open')}><Icon name="search" /></button>;
+  const close = () => setState('back');
+  return (
+    <div className="find-panel" role="search" onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+      <button type="button" className="find-shade" tabIndex={-1} aria-hidden="true" onClick={close} />
+      <div><Search onDone={() => setState('shut')} /><Button icon={<Icon name="close" />} aria-label="關閉搜尋" onClick={close} /></div>
+    </div>
+  );
+}
+// 沒有滑鼠的裝置，或系統設定成減少動態效果時，本來就不會出現，所以也沒有開關
+function LightSwitch() {
+  const dispatch = useDispatch();
+  const on = useSelector((s) => s.view.light);
+  const mouse = useMedia('(any-hover:hover) and (any-pointer:fine)');
+  const still = useMedia(STILL);
+  return mouse && !still && <label className="light-switch">滑鼠特效<Switch size="small" checked={on} onChange={(light) => dispatch(keepView({ light }))} /></label>;
+}
+const Tools = () => <div className="tools"><Search /><LightSwitch /></div>;
+
+// 換到上一檔或下一檔，中間寫現在是第幾檔
+function Stepper() {
+  const dispatch = useDispatch();
+  const queue = useSelector(selectQueue);
+  if (!queue || queue.list.length < 2) return null;
+  const { label, list, at } = queue;
+  const step = (to, name, icon) => {
+    const s = list[to];
+    const text = s ? `${name}：${s.name}` : `沒有${name}`;
+    return <Button icon={<Icon name={icon} />} disabled={!s} aria-label={text} title={text} onClick={() => dispatch(stepTo(s))} />;
+  };
+  return (
+    <span className="stepper" role="group" aria-label="換一檔看">
+      {step(at - 1, '上一檔', 'back')}
+      <span title={`依「${label}」的順序，第 ${at + 1} 檔，共 ${list.length} 檔`}><small className="muted">{label}</small><span>{at + 1} / {list.length}</span></span>
+      {step(at + 1, '下一檔', 'next')}
+    </span>
+  );
 }
 
 /* ========== 畫面：頁首與大盤 ========== */
@@ -2602,7 +3153,7 @@ function RuleRow({ rule, market, onChange, onRemove }) {
 function RuleEditor() {
   const dispatch = useDispatch();
   const { market, rules, screen } = useSelector(selectUi);
-  const { list: saved, kept } = useSelector((s) => s.screens);
+  const { screens: saved, kept, by } = useSelector((s) => s.extras);
   const lost = useSelector((s) => s.radar.lost.includes('macro'));
   const none = useSelector(selectNoBasics);
   const count = useSelector(selectList).length;
@@ -2613,16 +3164,15 @@ function RuleEditor() {
   const change = (next) => dispatch(setRules({ rules: next }));
   const load = (x, from) => { dispatch(setRules({ rules: readRules(x.rules), screen: from })); setName(x.name); setNote(''); };
   const save = () => {
-    dispatch(keepScreens(putScreen(saved, title, rules)));
+    dispatch(changeExtras({ type: 'screen', name: title, rules }));
     dispatch(setRules({ rules, screen: title }));
     setNote(`已${old ? '更新' : '存下'}「${title}」。`);
   };
   const drop = () => {
-    dispatch(keepScreens(saved.filter((x) => x.name !== screen)));
+    dispatch(changeExtras({ type: 'unscreen', name: screen }));
     dispatch(setRules({ rules, screen: '' }));
     setNote(`已刪除「${screen}」。條件還在，按「存起來」可以存回去。`);
   };
-  const test = () => { dispatch(setTab('track')); dispatch(setProof(true)); window.scrollTo(0, 0); };
   const used = rules.map((r) => r.key);
   const full = !old && saved.length >= SCREEN_MAX;
   const samples = EXAMPLES.filter((x) => !saved.some((y) => y.name === x.name));
@@ -2642,7 +3192,7 @@ function RuleEditor() {
       {rules.length > 0 && (
         <div className="editor-foot">
           <b>符合 {count} 檔</b>
-          <Button icon={<Icon name="rewind" />} onClick={test}>用過去的資料測試</Button>
+          <Button icon={<Icon name="rewind" />} onClick={() => dispatch(showTests())}>用過去的資料測試</Button>
           <Button type="text" onClick={() => { dispatch(setRules(noRules)); setName(''); setNote(''); }}>清除條件</Button>
           <span className="save-as">
             {screen && saved.some((x) => x.name === screen) && <Button type="text" title={`刪除「${screen}」`} onClick={drop}>刪除這組</Button>}
@@ -2651,7 +3201,7 @@ function RuleEditor() {
           </span>
         </div>
       )}
-      <p className="muted small" role="status">{note || '存起來的條件只留在這台裝置。'}{full && ` 最多存 ${SCREEN_MAX} 組，先刪掉一組才能再存。`}{!kept && ' 這個瀏覽器不讓網頁存資料，關掉頁面後會消失。'}</p>
+      <p className="muted small" role="status">{note || (by ? '存起來的條件跟著你的 Google 帳號，其他裝置也看得到。' : '存起來的條件只留在這台裝置。在「自選股」登入 Google 帳號後，就會跟著帳號。')}{full && ` 最多存 ${SCREEN_MAX} 組，先刪掉一組才能再存。`}{!kept && ' 這個瀏覽器不讓網頁存資料，關掉頁面後會消失。'}</p>
     </section>
   );
 }
@@ -2704,11 +3254,12 @@ const SORT_NOTES = {
 };
 function StockRow({ stock: s }) {
   const dispatch = useDispatch();
-  const { sort } = useSelector(selectUi);
+  const sort = useSelector((x) => x.ui.sort);
+  const shown = useSelector((x) => x.ui.open && x.ui.picked === s.key);
   return (
     <List.Item className="flat">
       <Star item={s} />
-      <button type="button" className={`row stock ${s.market}`} onClick={() => dispatch(openStock(s.key))}>
+      <button type="button" className={`row stock ${s.market}`} aria-current={shown || undefined} onClick={() => dispatch(openStock(s.key))}>
         <span className="who"><b>{s.name}</b> <span className="muted">{s.symbol}</span> <Flags stock={s} /><small className="muted">{s.sector}{SORT_NOTES[sort] && <span className={sort === 'ret20' ? 'mid' : ''}>｜{SORTS[sort]} {SORT_NOTES[sort](s)}</span>}</small><RuleValues stock={s} /></span>
         <Sparkline values={s.spark} />
         {s.market === 'crypto' && <LivePrice symbol={s.symbol} />}
@@ -2726,6 +3277,44 @@ function StockRow({ stock: s }) {
   );
 }
 
+// 圖牆的一格：名稱、收盤、K 棒與均線、成交量、型態與分數。點了和清單一樣在右側預覽
+const TILE_NOTES = { ...SORT_NOTES, rs60: (s) => <Move value={s.rs60} digits={1} unit="" /> };
+function Tile({ stock: s }) {
+  const dispatch = useDispatch();
+  const { sort, span } = useSelector(selectUi);
+  const shown = useSelector((x) => x.ui.open && x.ui.picked === s.key);
+  const bars = useSelector((x) => x.radar.closes[s.key]);
+  const art = useMemo(() => {
+    const k = chartOf(bars, span, s.market);
+    const { y } = scaleOf([...k.h, ...k.l, ...k.fast, ...k.slow], k.d.length);
+    const { x, sides } = candlePaths(k, y);
+    return { sides, averages: averagesOf(span).map(([key, , color]) => ({ key, color, d: linePath(k[key], x, y) })) };
+  }, [bars, span, s.market]);
+  return (
+    <li className="tile">
+      <button type="button" aria-current={shown || undefined} onClick={() => dispatch(openStock(s.key))}>
+        <span className="tile-name"><b>{s.name}</b> <span className="muted">{s.symbol}</span></span>
+        <span className="tile-price"><span className="sr">收盤 </span><b>{price(s.close)}</b><Move label="漲跌" value={s.chg} /></span>
+        <span className="plot"><Canvas><Candles sides={art.sides} />{[...art.averages].reverse().map((a) => <path key={a.key} d={a.d} style={{ stroke: `var(${a.color})` }} />)}</Canvas></span>
+        <span className="plot low"><Volumes sides={art.sides} /></span>
+        <span className="tile-foot"><Setup name={s.setup} /><Flags stock={s} />{TILE_NOTES[sort] && <small className="muted">{SORTS[sort]} {TILE_NOTES[sort](s)}</small>}<span><b>{s.score}</b><small className="muted"> 分</small></span></span>
+        <RuleValues stock={s} />
+      </button>
+      <Star item={s} />
+    </li>
+  );
+}
+function WallBar() {
+  const { span } = useSelector(selectUi);
+  return (
+    <div className="wall-bar">
+      <SpanPicker label="圖牆的期間" weekly />
+      <span className="muted small">紅漲綠跌，{averagesOf(span).map(([key, label, color]) => <span key={key}><i style={{ background: `var(${color})` }} />{label}</span>)}，下方是成交量</span>
+    </div>
+  );
+}
+const VIEWS = [[false, 'rows', '清單'], [true, 'grid', '圖牆']].map(([value, icon, label]) => ({ value, label: <span title={label}><Icon name={icon} /><span>{label}</span></span> }));
+
 // 點欄位名稱，就由大到小依那一欄排
 function SortBy({ by, title, children }) {
   const dispatch = useDispatch();
@@ -2736,6 +3325,7 @@ function SortBy({ by, title, children }) {
 function Screener() {
   const dispatch = useDispatch();
   const { market, index, q, tag, setup, only, sort, page, jump, editing } = useSelector(selectUi);
+  const wall = useSelector((s) => s.view.wall);
   const ruled = useSelector(selectRules).length;
   const list = useSelector(selectList);
   const groups = useSelector(selectGroups);
@@ -2779,15 +3369,16 @@ function Screener() {
           <Select allowClear prefix="型態" value={setup} onChange={(v) => filter({ setup: v ?? null })} options={setups} placeholder="全部" aria-label="型態" popupMatchSelectWidth={200} className={setup ? 'field on' : 'field'} />
           <Button className={ruled ? 'toggle on' : 'toggle'} icon={<Icon name="tune" />} aria-expanded={editing} onClick={() => dispatch(setEditing(!editing))}>自訂條件{ruled > 0 && <span className="n">{ruled}</span>}<Icon name="down" /></Button>
           <Select prefix="排序" value={sort} onChange={(v) => filter({ sort: v })} options={Object.entries(SORTS).map(([value, label]) => ({ value, label }))} aria-label="排序" popupMatchSelectWidth={200} className="field sort" />
+          <Segmented aria-label="清單或圖牆" value={wall} onChange={(v) => dispatch(keepView({ wall: v }))} options={VIEWS} className="views" />
         </div>
         <Applied />
         {editing && <RuleEditor />}
         {market === 'crypto' && <LiveNote>「收盤」與「漲跌」是最近一根日線，一天才變一次。</LiveNote>}
         <List
-          dataSource={list} rowKey="key" renderItem={(s) => <StockRow stock={s} />}
-          header={<div className={`row stock head starred ${market}`}><span>名稱</span><span>近 60 日</span>{market === 'crypto' && <span className="end">現價／24 小時</span>}<span className="end"><SortBy by="chg" title="依漲跌幅排">收盤／漲跌</SortBy></span><span className="end d20"><SortBy by="ret20">20 日</SortBy></span><span className="end"><SortBy by="rs60" title="近 60 日的漲跌減去大盤的漲跌，單位是百分點。正數是贏過大盤">60 日強弱</SortBy></span><span className="end" title="從收盤到停損參考（2 倍 ATR）的距離。數字越大，平常的波動越大">離停損</span><span>型態</span><span className="end"><SortBy by="score">分數</SortBy></span></div>}
+          dataSource={list} rowKey="key" renderItem={(s) => (wall ? <Tile stock={s} /> : <StockRow stock={s} />)} className={wall ? 'wall' : undefined}
+          header={wall ? <WallBar /> : <div className={`row stock head starred ${market}`}><span>名稱</span><span>近 60 日</span>{market === 'crypto' && <span className="end">現價／24 小時</span>}<span className="end"><SortBy by="chg" title="依漲跌幅排">收盤／漲跌</SortBy></span><span className="end d20"><SortBy by="ret20">20 日</SortBy></span><span className="end"><SortBy by="rs60" title="近 60 日的漲跌減去大盤的漲跌，單位是百分點。正數是贏過大盤">60 日強弱</SortBy></span><span className="end" title="從收盤到停損參考（2 倍 ATR）的距離。數字越大，平常的波動越大">離停損</span><span><button type="button" className="ask" title="看每一種型態怎麼判斷" onClick={() => dispatch(openGuide())}>型態<Icon name="help" /></button></span><span className="end"><SortBy by="score">分數</SortBy></span></div>}
           locale={{ emptyText: <Empty description={only ? '目前沒有符合條件的候選，可以切換到「全部」' : ruled ? '沒有個股同時符合這些條件，可以放寬其中一個' : '沒有符合條件的個股'} /> }}
-          pagination={{ current: page, pageSize: 20, onChange: turn, showSizeChanger: false, hideOnSinglePage: true, showTotal: (t) => `共 ${t} 檔`, align: 'center' }}
+          pagination={{ current: page, pageSize: LIST_ROWS, onChange: turn, showSizeChanger: false, hideOnSinglePage: true, showTotal: (t) => `共 ${t} 檔`, align: 'center' }}
         />
       </Card>
     </div>
@@ -2811,7 +3402,7 @@ const ACCOUNT_ERRORS = {
 const ACCOUNT_NOTES = {
   out: '已登出。帳號裡的清單還在，登入就會回來。',
   left: '已停止同步，清單移回這台裝置，帳號裡的資料已刪除。',
-  kept: '已停止同步，清單移回這台裝置，帳號裡的清單與成本已刪除。登入紀錄（你的信箱）還在，因為 Google 只允許剛登入時刪除；想一併刪除，請再登入一次，馬上按「停止同步」。',
+  kept: '已停止同步，清單移回這台裝置，帳號裡的資料已刪除。登入紀錄（你的信箱）還在，因為 Google 只允許剛登入時刪除；想一併刪除，請再登入一次，馬上按「停止同步」。',
   old: '登入已經失效，清單先留在這台裝置，再登入一次就會繼續同步。',
 };
 
@@ -2830,7 +3421,7 @@ function SignIn() {
       {DESKTOP && a.signing && <p role="status">已經在瀏覽器打開登入頁。在那裡登入 Google 後，會自動回到這裡。</p>}
       {IN_APP && <p className="warn">Google 不允許在 App 內建的瀏覽器登入，請改用 Chrome 或 Safari 開啟這個網址。</p>}
       {a.error && <p className="warn">{ACCOUNT_ERRORS[a.error] || `沒有成功（${a.error}）。`}</p>}
-      <p className="muted small">登入後會存到這個網站的資料庫：清單、加入時的價格與你填的成本，另外 Google 會提供你的信箱。只有你的帳號讀得到，但網站管理者在後台看得到。隨時可以停止同步並刪除。</p>
+      <p className="muted small">登入後會存到這個網站的資料庫：清單、加入時的價格、你填的成本與股數、存起來的自訂條件，另外 Google 會提供你的信箱。只有你的帳號讀得到，但網站管理者在後台看得到。隨時可以停止同步並刪除。</p>
     </>
   );
 }
@@ -2871,7 +3462,7 @@ function AppLogin() {
           </>
         ) : (
           <>
-            <p>用 Google 帳號登入後，桌面程式會和其他裝置看到同一份自選股。</p>
+            <p>用 Google 帳號登入後，桌面程式會和其他裝置看到同一份自選股、股數與自訂條件。</p>
             {IN_APP ? <p className="warn">Google 不允許在 App 內建的瀏覽器登入，請改用 Chrome 或 Edge 開啟這個網址。</p>
               : step === 'lost' ? <Button onClick={() => window.location.reload()}>再試一次</Button>
                 : <Button type="primary" loading={step !== 'ready'} onClick={start}>{step === 'busy' ? '等待 Google 登入…' : '用 Google 登入'}</Button>}
@@ -2887,6 +3478,7 @@ function AppLogin() {
 function SignedIn() {
   const dispatch = useDispatch();
   const a = useSelector((s) => s.account);
+  const both = useSelector((s) => !!s.extras.by);
   let state = '已同步，其他裝置登入同一個帳號就會看到';
   if (a.busy || (!a.ready && !a.error)) state = '同步中…';
   else if (a.wait) state = `有 ${a.wait} 項修改還沒送出`;
@@ -2894,7 +3486,7 @@ function SignedIn() {
   return (
     <>
       <Flex wrap gap="4px 12px" align="center">
-        <span className="mail">自選股跟著 <b>{a.user.mail || '你的 Google 帳號'}</b></span>
+        <span className="mail">{both ? '自選股、股數與自訂條件' : '自選股'}跟著 <b>{a.user.mail || '你的 Google 帳號'}</b></span>
         <span className="muted small" role="status">{state}</span>
         <span className="push">
           {a.error && <Button type="link" size="small" onClick={() => dispatch(retryAccount())}>再試一次</Button>}
@@ -2903,10 +3495,11 @@ function SignedIn() {
         </span>
       </Flex>
       {a.error && <p className="warn">{ACCOUNT_ERRORS[a.error] || `沒有成功（${a.error}）。`}</p>}
+      {a.extra === 'permission-denied' && <p className="muted small">自訂條件與股數還不能跟著帳號，先留在這台裝置。</p>}
       {a.left > 0 && <p className="muted small">帳號最多存 {WATCH_MAX} 檔，有 {a.left} 檔沒有放進去，留在這台裝置，登出後看得到。</p>}
       {a.sure && <p className="warn">有修改還沒存到帳號。請連上網路後再登出；現在再按一次「登出」會放棄這些修改。</p>}
       {a.leaving && (
-        <Alert type="warning" title="清單會移回這台裝置，帳號裡的清單與成本會刪除，其他裝置不再同步。"
+        <Alert type="warning" title="清單、股數與自訂條件會移回這台裝置，帳號裡的會刪除，其他裝置不再同步。"
           action={<Flex gap={8}><Button size="small" danger onClick={() => dispatch(leaveAccount())}>確定停止同步</Button><Button size="small" onClick={() => dispatch(setAccount({ leaving: false }))}>取消</Button></Flex>} />
       )}
     </>
@@ -2927,8 +3520,8 @@ function Account() {
 /* ========== 畫面：自選股 ========== */
 const WATCH_STATES = { stop: ['跌破停損', 'orange'], goal: ['到達目標', 'blue'], moved: ['價格換算過', 'orange'], gone: ['沒有資料', 'default'] };
 
-// 手機上平常只顯示數字，點了才換成輸入框，一檔才不會占掉半個畫面
-function CostInput({ item: w }) {
+// 成本或股數。手機上平常只顯示數字，點了才換成輸入框，一檔才不會占掉半個畫面
+function OwnInput({ item: w, label, value, set }) {
   const dispatch = useDispatch();
   const narrow = useMedia('(max-width:760px)');
   const [mode, setMode] = useState('read'); // read、edit，或 back：按 Enter 存好，焦點還給按鈕
@@ -2936,18 +3529,11 @@ function CostInput({ item: w }) {
   const save = (next) => {
     setMode(next);
     if (draft == null) return;
-    dispatch(setCost(w.key, draft));
+    dispatch(set(w.key, draft));
     setDraft(null);
   };
-  if (narrow && mode !== 'edit') {
-    return (
-      <>
-        <button type="button" className="link" autoFocus={mode === 'back'} aria-label={w.cost ? `${w.name}的成本 ${price(w.cost)}，點一下修改` : `填成本：${w.name}`} onClick={() => setMode('edit')}>{w.cost ? `成本 ${price(w.cost)}` : '填成本'}</button>
-        {!w.cost && w.day && <span className="muted"> 先用 {day(w.day)} 收盤</span>}
-      </>
-    );
-  }
-  return <Input className="cost" autoFocus={narrow} inputMode="decimal" autoComplete="off" maxLength={14} placeholder="未填" aria-label={`${w.name} 的成本`} value={draft ?? w.cost ?? ''} onChange={(e) => setDraft(e.target.value)} onBlur={() => save('read')} onPressEnter={(e) => { e.preventDefault(); save('back'); }} />; // 不擋下來的話，同一個 Enter 會接著按到換上來的按鈕
+  if (narrow && mode !== 'edit') return <button type="button" className="link" autoFocus={mode === 'back'} aria-label={value ? `${w.name}的${label} ${price(value)}，點一下修改` : `填${label}：${w.name}`} onClick={() => setMode('edit')}>{value ? `${label} ${price(value)}` : `填${label}`}</button>;
+  return <Input className="cost" autoFocus={narrow} inputMode="decimal" autoComplete="off" maxLength={14} placeholder="未填" aria-label={`${w.name} 的${label}`} value={draft ?? value ?? ''} onChange={(e) => setDraft(e.target.value)} onBlur={() => save('read')} onPressEnter={(e) => { e.preventDefault(); save('back'); }} />; // 不擋下來的話，同一個 Enter 會接著按到換上來的按鈕
 }
 
 // 現在的價格在停損和目標之間的哪裡。停損在成本下方 STOP 倍 ATR、目標在上方 GOAL 倍，所以成本的刻度固定在三分之一的地方
@@ -2972,8 +3558,12 @@ function Place({ item: w }) {
   );
 }
 
+// 金額大的時候縮成幾萬、幾億
+const money = (v) => (v == null || Math.abs(v) < 1e4 ? signed(v, 0, '') : `${v > 0 ? '+' : ''}${compact(v)}`);
+const unitName = (market) => (market === 'crypto' ? '數量' : '股數');
 function WatchRow({ item: w }) {
   const dispatch = useDispatch();
+  const n = useSelector((s) => s.extras.shares[w.key]);
   const [state, color] = WATCH_STATES[w.state] || [];
   return (
     <List.Item className="flat">
@@ -2986,13 +3576,53 @@ function WatchRow({ item: w }) {
         </span>
         <span className="end now"><span className="sr">價格 </span><b>{price(w.now)}</b><small><Move label="漲跌" value={w.chg} /> <span className="muted wide">{w.live ? '現價' : w.date ? day(w.date) : ''}</span></small></span>
         <span className="own">
-          <span className="end"><span className="lab wide" aria-hidden="true">你的成本</span><CostInput item={w} /></span>
-          <span className={w.gain == null ? 'end wide' : 'end'}><span className="lab">損益 </span><Move value={w.gain} digits={1} /></span>
+          <span className="end"><span className="lab wide" aria-hidden="true">你的成本</span><OwnInput item={w} label="成本" value={w.cost} set={setCost} /></span>
+          <span className="end"><span className="lab wide" aria-hidden="true">{unitName(w.market)}</span><OwnInput item={w} label={unitName(w.market)} value={n} set={setShares} /></span>
+          {!w.cost && w.day && <span className="first muted">停損用 {day(w.day)} 收盤算</span>}
+          <span className={w.gain == null ? 'end wide' : 'end'}><span className="lab">損益 </span><Move value={w.gain} digits={1} />{n > 0 && w.gain != null && <small className={tone(w.gain)}>{money(n * (w.now - w.cost))}</small>}</span>
         </span>
         <Place item={w} />
         <span className="kind">{w.stock ? <><Setup name={w.stock.setup} /><small className="muted">{w.stock.score}<span className="wide"> 分</span></small></> : '—'}</span>
       </div>
     </List.Item>
+  );
+}
+
+// 填了股數的幾檔合起來：市值、最新一天的漲跌、損益，還有全部碰到停損時會變成多少
+const HOLDING_NOTES = [['value', '市值'], ['day', '最新一天'], ['gain', '損益'], ['atStop', '全部停損時的損益']];
+function Holdings() {
+  const list = useSelector(selectFollowed);
+  const shares = useSelector((s) => s.extras.shares);
+  const dollar = useSelector((s) => s.radar.review?.gauges.find((g) => g.key === 'TWD=X'));
+  if (!list.length) return null;
+  const { rows, total, held, lost, free } = holdingsOf(list, shares, dollar?.close);
+  if (!held) return <p className="muted small gap">在下面填股數（台股 1 張是 1,000 股），這裡就會算出總市值、總損益，以及全部碰到停損時會虧多少。</p>;
+  const whole = (v) => signed(v, 0, '');
+  const share = (v, of) => (v == null || !of ? null : 100 * (v / of));
+  const parts = (r) => ({
+    value: [num(r.value, 0), null], day: [whole(r.day), share(r.day, r.value - r.day), r.day],
+    gain: [whole(r.gain), share(r.gain, r.cost), r.gain], atStop: [whole(r.atStop), share(r.atStop, r.cost), r.atStop],
+  });
+  const notes = [
+    lost > 0 && `${lost} 檔沒有資料或價格換算過，沒有算進去。`, free > 0 && `${free} 檔沒填成本，只算進市值與最新一天。`,
+    rows.length > 1 && (total ? `美元用 ${day(dollar.date)} 的匯率 ${num(dollar.close, 2)} 換算成台幣。` : '沒有載入匯率，不同幣別沒有加總。'),
+  ].filter(Boolean).join('');
+  return (
+    <Card size="small" title="持股總覽" extra={<span className="muted small">{held} 檔有填股數</span>} className="gap holdings">
+      {total && (
+        <div className="totals">
+          {HOLDING_NOTES.map(([key, label]) => { const [text, part, side] = parts(total)[key]; return <span key={key}><span className="muted small">{label}</span><b className={tone(side)}>{text}</b><small className="muted">{total.unit}{part != null && `　${signed(part, 1)}`}</small></span>; })}
+        </div>
+      )}
+      {total?.drop != null && <p className="small">{total.drop < 0 ? <>停損都在成本下方 {STOP} 倍 ATR。如果每一檔都碰到停損，和現在比會再少 <b>{num(-total.drop, 0)}</b> {total.unit}。</> : '有填成本的都已經在停損以下，上面的數字就是現在的損益。'}</p>}
+      {rows.length > 1 && (
+        <div className="by-market">
+          <div className="muted small" aria-hidden="true"><span>市場</span>{HOLDING_NOTES.map(([key, label]) => <span key={key}>{label}</span>)}</div>
+          {rows.map((r) => <div key={r.market}><span>{MARKETS[r.market]}<small className="muted">{UNITS[r.market]}，{r.count} 檔</small></span>{HOLDING_NOTES.map(([key, label]) => { const [text, part, side] = parts(r)[key]; return <span key={key}><span className="lab">{label} </span><span className={tone(side)}>{text}</span>{part != null && <small className="muted">{signed(part, 1)}</small>}</span>; })}</div>)}
+        </div>
+      )}
+      {notes && <p className="muted small">{notes}</p>}
+    </Card>
   );
 }
 
@@ -3004,6 +3634,7 @@ function Watch() {
     <>
       {!saved && <Alert type="warning" showIcon className="gap" title={UNSAVED} />}
       <WatchNews />
+      <Holdings />
       <Account />
       {!list.length && <Empty className="gap" description="還沒有自選股。在「波段選股」或個股明細按 ☆ 就會加到這裡"><Button onClick={() => dispatch(setTab('radar'))}>去波段選股</Button></Empty>}
       {Object.entries(MARKETS).map(([market, label]) => {
@@ -3011,7 +3642,7 @@ function Watch() {
         return mine.length > 0 && (
           <Card key={market} size="small" title={label} className="gap">
             <List dataSource={mine} rowKey="key" renderItem={(w) => <WatchRow item={w} />}
-              header={<div className="row watch head starred" aria-hidden="true"><span>名稱</span><span className="end">價格／漲跌</span><span className="end">你的成本</span><span className="end">損益</span><span className="place-ends"><span>停損參考</span><span>目標參考</span></span><span>型態／分數</span></div>} />
+              header={<div className="row watch head starred" aria-hidden="true"><span>名稱</span><span className="end">價格／漲跌</span><span className="end">你的成本</span><span className="end">{unitName(market)}</span><span className="end">損益</span><span className="place-ends"><span>停損參考</span><span>目標參考</span></span><span>型態／分數</span></div>} />
           </Card>
         );
       })}
@@ -3020,9 +3651,9 @@ function Watch() {
         <ul className="muted small notes">
           <li>橫線的左端是停損、右端是目標，中間的直線是你的成本（沒填就用加入時的收盤），圓點是現在的價格。旁邊的百分比是從現在的價格算起的距離。</li>
           <li>停損與目標在加入時就固定，不會跟著股價移動：從成本往下 {STOP} 倍、往上 {GOAL} 倍 ATR。</li>
-          <li>台股與美股用最新收盤比較，盤中碰到停損或目標不會顯示。加密貨幣有現價時用現價，漲跌是和 24 小時前比。損益沒有計入手續費與稅。</li>
+          <li>台股與美股用最新收盤比較，盤中碰到停損或目標不會顯示。加密貨幣有現價時用現價，漲跌是和 24 小時前比。損益沒有計入股利、手續費與稅。台股的股數以股計算，1 張是 1,000 股。</li>
           <li>「沒有資料」是今天不在股票池裡，回到股票池就會再顯示。「價格換算過」是加入後有股票分割或減資，請移除後重新加入。</li>
-          <li>{DESKTOP ? '沒有登入時，清單與成本只存在這個程式裡，不會上傳，也不會出現在網站上。' : '沒有登入時，清單與成本只存在這個瀏覽器，不會上傳，清除瀏覽資料時會一起消失。'}</li>
+          <li>{DESKTOP ? '沒有登入時，清單、成本與股數只存在這個程式裡，不會上傳，也不會出現在網站上。' : '沒有登入時，清單、成本與股數只存在這個瀏覽器，不會上傳，清除瀏覽資料時會一起消失。'}</li>
           <li>「有變化」的提示是每台裝置各自記的，要自己打開來看，不會主動通知。</li>
         </ul>
       )}
@@ -3145,10 +3776,50 @@ function WeightMap() {
   );
 }
 
+// 族群輪動：每一格是一個族群一週比全部個股強多少，右邊是名次的升降
+const TURNS = 8; // 轉強與轉弱先各列幾個
+function TurnRow({ row: r, cap, dim }) {
+  const dispatch = useDispatch();
+  const tint = (v) => `color-mix(in srgb,var(${v > 0 ? '--up' : '--down'}) ${Math.round(46 * Math.min(1, Math.abs(v) / cap))}%,var(--fill))`;
+  return (
+    <List.Item className="flat">
+      <button type="button" className="row turn" onClick={() => dispatch(showGroup({ tag: `${dim}:${r.name}` }))}>
+        <span><b>{r.name}</b> <span className="muted small">{r.n} 檔</span></span>
+        <span className="heats">{r.weeks.map((v, i) => <span key={i} style={v == null ? undefined : { background: tint(v) }}>{v == null ? '—' : signed(v, Math.abs(v) >= 9.95 ? 0 : 1, '')}</span>)}</span>
+        <span className="end"><span className="sr">名次從 </span><span className="muted">{r.was} →</span> <b>{r.rank}</b></span>
+        <span className={`end ${tone(r.turn)}`}>{r.turn ? `${r.turn > 0 ? '升' : '降'} ${Math.abs(r.turn)} 名` : '不變'}</span>
+      </button>
+    </List.Item>
+  );
+}
+function Rotation({ dim }) {
+  const { market } = useSelector(selectUi);
+  const { ends, rows } = useSelector(selectRotation)(dim);
+  const [all, setAll] = useState(false);
+  if (rows.length < 2) return <p className="muted small rest">有 {CREW} 檔以上的{DIMENSIONS[dim]}太少，不能比較名次。</p>;
+  const sizes = rows.flatMap((r) => r.weeks).filter((v) => v != null).map(Math.abs).sort((a, b) => a - b);
+  const cap = Math.max(1, sizes[Math.floor(sizes.length * 0.9)]); // 顏色最深的是最大的那一成
+  const up = rows.filter((r) => r.turn > 0);
+  const down = rows.filter((r) => r.turn < 0).reverse();
+  const same = rows.filter((r) => !r.turn);
+  const cut = (list) => (all ? list : list.slice(0, TURNS));
+  const head = (title) => <div className="row turn head"><b>{title}</b><span className="heats" aria-hidden="true">{ends.map((d) => <span key={d}>{day(d)}</span>)}</span><span className="end" aria-hidden="true">前 4 週 → 近 4 週</span><span className="end" aria-hidden="true">名次</span></div>;
+  const rest = rows.length - cut(up).length - cut(down).length;
+  return (
+    <>
+      <p className="muted small rest">每一格是那一週各族群漲跌幅的中位數，減掉全部個股的中位數，單位是百分點。紅色是比較強，綠色是比較弱。一週是 {market === 'crypto' ? '7 天' : '5 個交易日'}，日期是那一週的最後一天。點一列看成分股。</p>
+      {[['轉強', cut(up)], ['轉弱', cut(down)], ['名次不變', all ? same : []]].map(([title, list]) => list.length > 0 && <List key={title} dataSource={list} rowKey="name" header={head(title)} renderItem={(r) => <TurnRow row={r} cap={cap} dim={dim} />} className="turns" />)}
+      {(all || rest > 0) && <Button className="gap" onClick={() => setAll(!all)}>{all ? '只看變化最大的' : `看全部 ${rows.length} 個`}</Button>}
+      <p className="muted small gap">名次依 4 週漲跌幅的中位數排，只列有 {CREW} 檔以上的{DIMENSIONS[dim]}。升降是這段期間的結果，不代表之後會延續。</p>
+    </>
+  );
+}
+
 function Groups() {
   const dispatch = useDispatch();
   const { dim, market } = useSelector(selectUi);
   const groups = useSelector(selectGroups);
+  const [turning, setTurning] = useState(false);
   const dims = Object.entries(DIMENSIONS).filter(([key]) => groups[key].length);
   const shown = groups[dim].length ? dim : 'sector';
   const list = groups[shown];
@@ -3157,11 +3828,11 @@ function Groups() {
     <>
       <Card size="small" className="gap">
         <div className="toolbar">
-          <b>強弱排行</b>
+          <Segmented aria-label="看排行或輪動" value={turning} onChange={setTurning} options={[{ value: false, label: '強弱排行' }, { value: true, label: '輪動' }]} />
           <Segmented aria-label="分類方式" value={shown} onChange={(v) => dispatch(setDim(v))} options={dims.map(([value, label]) => ({ value, label }))} />
-          <span className="muted small">依個股 20 日漲跌幅的中位數排序，點一列看成分股</span>
+          <span className="muted small">{turning ? '最近 8 週哪些轉強、哪些轉弱' : '依個股 20 日漲跌幅的中位數排序，點一列看成分股'}</span>
         </div>
-        <List
+        {turning ? <Rotation key={market} dim={shown} /> : <List
           dataSource={list} rowKey="name"
           header={<div className="row group head" aria-hidden="true"><span>名稱</span><span>強弱</span><span className="end">20 日中位數</span><span className="end">候選／檔數</span><span className="end wide">{market === 'tw' ? '占上市權值' : '權值合計'}</span></div>}
           renderItem={(g) => (
@@ -3175,7 +3846,7 @@ function Groups() {
               </button>
             </List.Item>
           )}
-        />
+        />}
       </Card>
     </>
   );
@@ -3463,63 +4134,109 @@ function Review() {
 }
 
 /* ========== 畫面：規則回測 ========== */
+const INDEX_NAMES = { tw: '加權指數', us: 'S&P 500', crypto: '比特幣' };
 const VERDICTS = { better: ['贏過平均', 'blue'], worse: ['輸給平均', 'orange'], even: ['差不多', 'default'], few: ['次數太少', 'default'] };
 // 差距與誤差範圍畫成一個點和一條線，中間的直線是和平均一樣
 function GapBar({ edge, err, reach, verdict }) {
-  const at = (v) => 50 + (50 * v) / reach;
+  const at = (v) => 50 + 50 * Math.max(-1, Math.min(1, v / reach));
   return (
     <span className={`gap-bar ${verdict}`} aria-hidden="true">
-      <i style={{ left: `${Math.max(0, at(edge - err))}%`, right: `${Math.max(0, 100 - at(edge + err))}%` }} />
+      <i style={{ left: `${at(edge - err)}%`, right: `${100 - at(edge + err)}%` }} />
       <b style={{ left: `${at(edge)}%` }} />
     </span>
   );
 }
 
+// 先碰到停損、都沒碰到、先碰到目標各占多少
+const ENDS = [['stop', '停損'], ['none', '都沒碰到'], ['goal', '目標']];
+const EndsBar = ({ r }) => (
+  <span className="ends">
+    <span className="ends-bar" aria-hidden="true">{ENDS.map(([key]) => r[key] > 0 && <i key={key} className={key} style={{ flexGrow: r[key] }} />)}</span>
+    <span className="small">{ENDS.map(([key, label]) => <span key={key}><i className={key} />{label} <b>{num(r[key], 0)}%</b></span>)}</span>
+  </span>
+);
+const HALVES = [[true, '大盤在季線之上'], [false, '大盤在季線之下']];
+
 function Backtest() {
   const dispatch = useDispatch();
   const { market, rules, screen } = useSelector(selectUi);
-  const saved = useSelector((s) => s.screens.list);
+  const saved = useSelector((s) => s.extras.screens);
+  const closes = useSelector((s) => s.radar.closes);
   const total = useSelector((s) => s.radar.stocks.filter((x) => x.market === market).length);
-  const history = useSelector(selectHistory);
+  const history = useSelector(selectHistories)(market);
+  const past = useSelector((s) => s.past);
+  const [exit, setExit] = useState(false); // 照停損與目標出場，還是持有固定的天數
+  const [split, setSplit] = useState(false); // 大盤強和弱的時候分開看
   const [hold, setHold] = useState(HOLDS[2]);
+  const [limit, setLimit] = useState(WAITS[2]);
+  const chipAt = useMemo(() => (past.status === 'ready' ? pastChips(past, closes) : null), [past, closes]);
   const sets = useMemo(() => {
     const own = [...saved];
     const same = own.find((x) => x.name === screen && JSON.stringify(x.rules) === JSON.stringify(rules));
     if (rules.length && !same) own.unshift({ name: '目前的條件', rules });
     const mine = own.map(({ name, rules: all }) => {
       const on = rulesFor(all, market);
-      const past = on.filter(({ key }) => !CONDITIONS[key].now);
-      const left = on.filter(({ key }) => CONDITIONS[key].now);
-      const note = [past.map(ruleText).join('、'), left.length > 0 && `沒有算進去：${left.map(ruleText).join('、')}`].filter(Boolean).join('。');
-      return { key: `own ${name}`, name, note, tests: past.length ? backtest(history, (s) => meets(s, past, null)) : null };
+      const usable = on.filter(({ key }) => !CONDITIONS[key].now || CONDITIONS[key].past);
+      const left = on.filter((r) => !usable.includes(r));
+      const chips = usable.some(({ key }) => CONDITIONS[key].past);
+      const note = [usable.map(ruleText).join('、'), left.length > 0 && `沒有算進去：${left.map(ruleText).join('、')}`].filter(Boolean).join('。');
+      const ready = usable.length && (!chips || chipAt);
+      return { key: `own ${name}`, name, note, chips, match: ready ? (s, x) => meets(s, usable, chips ? { chip: chipAt(x) } : null) : null };
     });
     return [
-      { key: 'all', name: '內建的候選規則', note: `分數 ${PASS} 以上，而且是下面三種型態`, tests: backtest(history, (s) => s.candidate) },
-      ...CANDIDATE_SETUPS.map((setup) => ({ key: setup, name: `候選中的「${setup}」`, tests: backtest(history, (s) => s.candidate && s.setup === setup) })),
+      { key: 'all', name: '內建的候選規則', note: `分數 ${PASS} 以上，而且是下面三種型態`, match: (s) => s.candidate },
+      ...CANDIDATE_SETUPS.map((setup) => ({ key: setup, name: `候選中的「${setup}」`, match: (s) => s.candidate && s.setup === setup })),
       ...mine,
     ];
-  }, [history, market, rules, saved, screen]);
+  }, [market, rules, saved, screen, chipAt]);
+  const chips = sets.some((x) => x.chips);
+  useEffect(() => { if (chips) dispatch(loadPast()); }, [dispatch, chips]);
+  const days = useMemo(() => (exit ? exitsOf(history, closes, limit) : history), [exit, history, closes, limit]);
+  const shown = useMemo(() => {
+    const run = (list, match) => (exit ? exitTest(list, match, limit) : backtest(list, match).find((t) => t.hold === hold));
+    return sets.flatMap(({ match, ...set }) => {
+      if (!match || !split) return [{ ...set, r: match && run(days, match) }];
+      return HALVES.map(([strong, half], i) => ({ ...set, key: `${set.key} ${half}`, half, again: i > 0, r: run(days.filter((x) => x.strong === strong), match) }));
+    });
+  }, [sets, days, exit, split, hold, limit]);
   if (!history.length) return <p className="gap">這個市場的資料暫時無法讀取，不能回測。</p>;
-  const shown = sets.map((x) => ({ ...x, r: x.tests?.find((t) => t.hold === hold) }));
-  const reach = Math.max(1, ...shown.flatMap(({ r }) => (r?.edge == null ? [] : [Math.abs(r.edge) + r.err]))) * 1.05;
+  // 次數太少的誤差通常很大，不用它決定刻度，其他幾條才看得清楚
+  const sized = shown.filter(({ r }) => r?.edge != null);
+  const firm = sized.filter(({ r }) => r.verdict !== 'few');
+  const reach = Math.max(1, ...(firm.length ? firm : sized).map(({ r }) => Math.abs(r.edge) + r.err)) * 1.05;
   const open = () => { dispatch(setTab('radar')); dispatch(setEditing(true)); };
+  const strong = history.filter((x) => x.strong).length;
+  const index = INDEX_NAMES[market];
   return (
     <>
-      <p className="gap">把規則套回過去：從 {fullDay(last(history).date)} 到 {fullDay(history[0].date)}，每 {SAMPLE} 個交易日看一次當天收盤後符合的個股，{hold} 個交易日後漲跌多少，再和同一天全部 {total} 檔的平均比。</p>
+      <p className="gap">
+        把規則套回過去：從 {fullDay(last(history).date)} 到 {fullDay(history[0].date)}，每 {SAMPLE} 個交易日看一次當天收盤後符合的個股，
+        {exit ? `假設用收盤價買進，之後先碰到停損（跌 ${STOP} 倍 ATR）還是目標（漲 ${GOAL} 倍 ATR）。最多等 ${limit} 個交易日，再和同一天全部 ${total} 檔用同樣方法的平均比。` : `${hold} 個交易日後漲跌多少，再和同一天全部 ${total} 檔的平均比。`}
+        {split && `${index}收在季線（60 日均線）之上的有 ${strong} 天，之下的有 ${history.length - strong} 天。`}
+      </p>
       <Card size="small" className="gap">
-        <div className="toolbar">
-          <span>持有</span>
-          <Segmented aria-label="持有幾個交易日" value={hold} onChange={setHold} options={HOLDS.map((value) => ({ value, label: String(value) }))} />
-          <span>個交易日</span>
+        <div className="toolbar tests">
+          <Segmented aria-label="怎麼結算" value={exit} onChange={setExit} options={[{ value: false, label: '持有固定天數' }, { value: true, label: '停損與目標' }]} />
+          <span>{exit ? '最多等' : '持有'} <Segmented aria-label={exit ? '最多等幾個交易日' : '持有幾個交易日'} value={exit ? limit : hold} onChange={exit ? setLimit : setHold} options={(exit ? WAITS : HOLDS).map((value) => ({ value, label: String(value) }))} /> 個交易日</span>
+          <span>大盤 <Segmented aria-label="大盤強和弱的時候要不要分開看" value={split} onChange={setSplit} options={[{ value: false, label: '全部日子' }, { value: true, label: '分強弱看' }]} /></span>
           <Button className="push" icon={<Icon name="tune" />} onClick={open}>{saved.length || rules.length ? '修改自訂條件' : '加入自己的條件'}</Button>
         </div>
         <List dataSource={shown} rowKey="key"
-          header={<div className="row test head" aria-hidden="true"><span>規則</span><span>結論</span><span className="end">符合的平均</span><span className="end">全部的平均</span><span>差距與誤差（百分點）</span><span className="end">上漲比例</span></div>}
-          renderItem={({ name, note, r }) => (
-            <List.Item className="flat">
-              <div className="row test">
-                <span className="who"><b>{name}</b>{note && <small className="muted">{note}</small>}{r?.edge != null && <small className="muted">{r.dates} 天、{num(r.count, 0)} 檔次</small>}</span>
-                {r?.edge == null ? <span className="muted small rest">{r ? `符合的日子只有 ${r.dates} 天，不能計算。` : '這組條件都沒有過去的資料，不能回測。'}</span> : (
+          header={exit ? <div className="row test exits head" aria-hidden="true"><span>規則</span><span>結論</span><span>先碰到哪一個</span><span className="end">平均賺賠</span><span className="end">全部的平均</span><span className="end">平均幾天</span></div>
+            : <div className="row test head" aria-hidden="true"><span>規則</span><span>結論</span><span className="end">符合的平均</span><span className="end">全部的平均</span><span>差距與誤差（百分點）</span><span className="end">上漲比例</span></div>}
+          renderItem={({ name, note, chips: late, half, again, r }) => (
+            <List.Item className={`flat${again ? ' again' : ''}`}>
+              <div className={`row test${exit ? ' exits' : ''}`}>
+                <span className="who"><b className={again ? 'sr' : ''}>{name}</b>{note && !again && <small className="muted">{note}</small>}{half && <small>{half}</small>}{r?.edge != null && <small className="muted">{r.dates} 天、{num(r.count, 0)} 檔次</small>}</span>
+                {r?.edge == null ? <span className="muted small rest">{r ? `符合的日子只有 ${r.dates} 天，不能計算。` : !late ? '這組條件都沒有過去的資料，不能回測。' : past.status === 'failed' ? <>{past.error}。<button type="button" className="link" onClick={() => dispatch(loadPast())}>再試一次</button></> : '正在下載過去的籌碼…'}</span> : exit ? (
+                  <>
+                    <span className="verdict"><Tag color={VERDICTS[r.verdict][1]} style={{ color: 'inherit' }}>{VERDICTS[r.verdict][0]}</Tag><small className="muted"><span className="sr">差距與誤差 </span>{signed(r.edge, 1, '')} ± {num(r.err, 1)}</small></span>
+                    <EndsBar r={r} />
+                    <span className="end"><small className="lab">平均賺賠</small><Move value={r.avg} digits={1} /></span>
+                    <span className="end"><small className="lab">全部的平均</small><Move value={r.pool} digits={1} /></span>
+                    <span className="end"><small className="lab">平均幾天</small>{num(r.days, 0)} 天</span>
+                  </>
+                ) : (
                   <>
                     <span className="verdict"><Tag color={VERDICTS[r.verdict][1]} style={{ color: 'inherit' }}>{VERDICTS[r.verdict][0]}</Tag></span>
                     <span className="end"><small className="lab">符合的平均</small><Move value={r.avg} digits={1} /></span>
@@ -3533,13 +4250,74 @@ function Backtest() {
           )} />
       </Card>
       <ul className="muted small notes">
-        <li>差距圖中間的直線代表和平均一樣，點是差距，橫線是誤差範圍。橫線沒有碰到直線，才算「贏過平均」或「輸給平均」；碰到了就是「差不多」，差距可能只是碰巧。</li>
+        {exit ? (
+          <>
+            <li>目標的距離是停損的 {GOAL / STOP} 倍，所以先碰到目標的次數超過停損的一半，合起來大致上就是賺的。</li>
+            <li>開盤就跳過停損或目標時用開盤價計算。同一天兩個價位都碰到，日線看不出先後，一律當成先碰到停損。等了 {limit} 個交易日都沒碰到，就用那天的收盤價結算。</li>
+            <li>結論下面的數字是和全部平均的差距與誤差範圍，單位是百分點。差距比誤差大，才算「贏過平均」或「輸給平均」；否則是「差不多」，差距可能只是碰巧。等的天數越長，互不重疊的期間越少，越容易是「次數太少」。</li>
+          </>
+        ) : <li>差距圖中間的直線代表和平均一樣，點是差距，橫線是誤差範圍。橫線沒有碰到直線，才算「贏過平均」或「輸給平均」；碰到了就是「差不多」，差距可能只是碰巧。</li>}
+        {split && <li>強和弱的日子各自和同一天的平均比，所以比的是規則在那種日子有沒有用，不是大盤本身的漲跌。</li>}
+        {chips && past.days.length > 0 && <li>法人與融資在收盤後才公布，所以每一天只用到前一個交易日的籌碼。籌碼紀錄從 {fullDay(past.days[0])} 開始，更早的日子不算。</li>}
         <li>試的條件越多，越容易碰巧找到一組看起來有效的。</li>
         <li>名單是用現在追蹤的個股往回算，已經下市或退出名單的不在裡面，所以兩邊的平均都會偏高。差距受的影響比較小。</li>
-        <li>沒有計入股利、手續費與稅。籌碼、處置股、基本面與除權息日沒有留下過去的資料，不能回測。過去的成績不代表之後也會一樣。</li>
+        <li>沒有計入股利、手續費與稅{exit && '，除息當天的下跌也可能算成碰到停損'}。處置股、基本面與除權息日沒有留下過去的資料，不能回測。過去的成績不代表之後也會一樣。</li>
       </ul>
     </>
   );
+}
+
+/* ========== 畫面：型態說明 ========== */
+// 判斷的順序和 rate() 相同，先符合哪一個就是哪一個
+const SETUP_NOTES = {
+  過熱: '收盤比月線高出 3 倍 ATR 以上，或 RSI 超過 80。漲得太急，分數會扣 15 分。',
+  空頭走勢: '收盤在月線之下，月線也在季線之下。',
+  帶量突破: '近 3 天有一天收盤突破更早 20 天的最高價，那天的量至少是 20 日均量的 1.3 倍，而且現在還在那個高點與月線之上。',
+  拉回月線: '多頭趨勢（收盤與月線都在季線之上，季線上揚）裡，近 3 天的低點回到月線附近，收盤守在月線之上。附近是指離月線 0.5 倍 ATR 以內。',
+  多頭續強: '多頭趨勢裡，5 日線 > 10 日線 > 月線，沒有拉回到月線附近。',
+  低檔轉強: '5 天前 5 日線還在月線之下，現在已經穿到上面，收盤也在月線之上。',
+  無明確型態: '以上都不符合。',
+};
+const GUIDE_HOLD = last(HOLDS);
+function GuideList() {
+  const dispatch = useDispatch();
+  const { market, setup } = useSelector((s) => s.ui.guide);
+  const histories = useSelector(selectHistories);
+  const [tests, setTests] = useState(null); // 先顯示文字，成績算好再補上
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const history = histories(market);
+      setTests(Object.fromEntries(Object.keys(SETUP_NOTES).map((name) => [name, backtest(history, (s) => s.setup === name).find((r) => r.hold === GUIDE_HOLD)])));
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [histories, market]);
+  const result = (r) => {
+    if (!r) return <span className="muted small">計算中…</span>;
+    if (r.edge == null) return <span className="muted small">過去一年很少出現，不能計算</span>;
+    return <><Tag color={VERDICTS[r.verdict][1]} style={{ color: 'inherit' }}>{VERDICTS[r.verdict][0]}</Tag><span><Move value={r.avg} digits={1} /> <span className="muted small">全部平均 {signed(r.pool, 1)}</span></span></>;
+  };
+  return (
+    <div className="guide">
+      <p>每檔個股每天依收盤分到一種型態，由上往下看，先符合哪一個就是哪一個。</p>
+      <ul>
+        <li className="guide-head muted small" aria-hidden="true"><span>型態</span><span>怎麼判斷</span><span>{MARKETS[market]}過去出現後 {GUIDE_HOLD} 個交易日</span></li>
+        {Object.entries(SETUP_NOTES).map(([name, note]) => (
+          <li key={name} className={name === setup ? 'on' : ''}>
+            <span><Setup name={name} />{CANDIDATE_SETUPS.includes(name) && <small className="muted">可列入候選</small>}</span>
+            <span>{note}</span>
+            <span className="guide-past"><span className="lab">{MARKETS[market]}過去出現後 {GUIDE_HOLD} 個交易日</span>{result(tests?.[name])}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">ATR 是平均每天的波動幅度，月線是 20 日均線，季線是 60 日均線。候選股是型態可列入、分數又在 {PASS} 分以上的個股。這裡的過去成績不看分數，也不代表之後會一樣。</p>
+      <Button icon={<Icon name="rewind" />} onClick={() => dispatch(showTests(market))}>看規則回測</Button>
+    </div>
+  );
+}
+function SetupGuide() {
+  const dispatch = useDispatch();
+  const open = useSelector((s) => s.ui.guide.open);
+  return <Modal open={open} onCancel={() => dispatch(closeGuide())} footer={null} title="型態說明" width={860} destroyOnHidden><GuideList /></Modal>;
 }
 
 /* ========== 畫面：成績與回測 ========== */
@@ -3555,7 +4333,6 @@ function Proof() {
     </>
   );
 }
-const INDEX_NAMES = { tw: '加權指數', us: 'S&P 500', crypto: '比特幣' };
 const TRACK_ROWS = 20;
 function Track() {
   const { market } = useSelector(selectUi);
@@ -3876,31 +4653,37 @@ const ChipPart = ({ stock }) => <section className="stack"><Typography.Title lev
 const BasicPart = ({ stock, ...rest }) => <section className="stack"><Typography.Title level={5}>基本面</Typography.Title><Basics stock={stock} {...rest} /></section>;
 const RatingPart = ({ stock, ...rest }) => <section className="stack"><Typography.Title level={5}>法人評級</Typography.Title><div><Ratings key={stock.key} stock={stock} {...rest} /></div></section>;
 
-// 右側預覽：不離開清單，快速看一檔
+// 右側預覽：不離開清單，快速看一檔。標題、按鈕與內容各自讀取選到的個股，因為 Drawer 在動畫途中不會重畫裡面的東西，連續按下一檔時會停在舊的那檔
+function PreviewTitle() {
+  const s = useSelector(selectPicked);
+  return s && `${s.name} ${s.symbol}`;
+}
+function PreviewLinks() {
+  const s = useSelector(selectPicked);
+  return s && <Flex gap={12} align="center"><Stepper /><Button type="primary" href={pageLink(s)}>看整頁</Button></Flex>;
+}
+function Preview() {
+  const s = useSelector(selectPicked);
+  return s && (
+    <div className="detail">
+      <Flex gap="4px 16px" align="baseline" wrap>
+        <span className="big">{price(s.close)}</span><Move value={s.chg} /><SetupAsk stock={s} /><span className="muted small">{day(s.date)} 收盤｜{groupsOf(s)}</span>
+      </Flex>
+      <StockLinks stock={s}><WatchNote /></StockLinks>
+      <StockNotes stock={s} />
+      <CandleChart key={s.key} stock={s} />
+      <Levels stock={s} />
+      <PositionSize key={`size ${s.key}`} stock={s} />
+      {s.market === 'tw' && <><BasicPart stock={s} /><ChipPart stock={s} /></>}
+      <ScoreList stock={s} />
+      <RatingPart stock={s} />
+    </div>
+  );
+}
 function StockDrawer() {
   const dispatch = useDispatch();
-  const { open } = useSelector(selectUi);
-  const s = useSelector(selectPicked);
-  return (
-    <Drawer destroyOnHidden open={open && !!s} onClose={() => dispatch(closeStock())} size="min(100vw, max(860px, 60vw), 1100px)" title={s && `${s.name} ${s.symbol}`}
-      extra={s && <Flex gap={8} align="center"><Setup name={s.setup} /><Button type="primary" size="small" href={pageLink(s)}>看整頁</Button></Flex>}>
-      {s && (
-        <div className="detail">
-          <Flex gap={16} align="baseline" wrap>
-            <span className="big">{price(s.close)}</span><Move value={s.chg} /><span className="muted small">{day(s.date)} 收盤｜{groupsOf(s)}</span>
-          </Flex>
-          <StockLinks stock={s}><WatchNote /></StockLinks>
-          <StockNotes stock={s} />
-          <CandleChart key={s.key} stock={s} />
-          <Levels stock={s} />
-          <PositionSize key={`size ${s.key}`} stock={s} />
-          {s.market === 'tw' && <><BasicPart stock={s} /><ChipPart stock={s} /></>}
-          <ScoreList stock={s} />
-          <RatingPart stock={s} />
-        </div>
-      )}
-    </Drawer>
-  );
+  const open = useSelector((x) => x.ui.open && selectPicked(x) != null);
+  return <Drawer destroyOnHidden open={open} onClose={() => dispatch(closeStock())} size="min(100vw, max(860px, 60vw), 1100px)" title={<PreviewTitle />} extra={<PreviewLinks />}><Preview /></Drawer>;
 }
 
 // 整頁：內容和預覽相同。寬螢幕的重點數字排在走勢圖右邊，圖的高度跟著視窗，一個畫面就看得完。下方每一列兩張卡片等高
@@ -3910,19 +4693,20 @@ function StockPage() {
   const s = useSelector(selectPicked);
   const rated = useSelector((x) => s != null && x.radar.ratings[s.key] != null);
   const lost = useSelector((x) => x.radar.lost.includes('ratings'));
+  const tight = useMedia(TIGHT);
   const name = s && `${s.name} ${s.symbol}`;
   useEffect(() => {
     document.title = name ? `${name}｜${TITLE}` : TITLE;
     return () => { document.title = TITLE; };
   }, [name]);
-  const back = <Button icon={<Icon name="back" />} onClick={() => dispatch(leavePage())}>返回</Button>;
+  const back = <Button icon={<Icon name="back" />} onClick={() => dispatch(leavePage())}>返回清單</Button>;
   if (!s) return <Result status="info" title="找不到這檔個股" subTitle="可能已經不在追蹤的名單裡，或是這個市場的資料暫時無法讀取。" extra={back} />;
   const parts = { chart: '走勢', facts: '重點', score: '評分', size: '部位', ...(s.market === 'tw' && { basics: '基本面', chips: '籌碼' }), ...(rated && { ratings: '評級' }) };
   return (
     <article className="page">
+      <div className="page-nav">{back}<Stepper />{!tight && <Tools />}</div>
       <header className="page-head">
-        {back}
-        <div className="page-name"><Flex gap="4px 12px" align="center" wrap><Typography.Title level={2}>{name}</Typography.Title><Setup name={s.setup} /></Flex><span className="muted small">{groupsOf(s)}</span></div>
+        <div className="page-name"><Flex gap="4px 12px" align="center" wrap><Typography.Title level={2}>{name}</Typography.Title><SetupAsk stock={s} /></Flex><span className="muted small">{groupsOf(s)}</span></div>
         <div className="page-price"><span className="big">{price(s.close)}</span><span><Move value={s.chg} /><small className="muted">{day(s.date)} 收盤</small></span></div>
         <StockLinks stock={s} />
       </header>
@@ -3963,6 +4747,7 @@ function App() {
   const { status, error, lost, loadedAt } = useSelector((s) => s.radar);
   const { tab, open, full, picked } = useSelector(selectUi);
   const coins = useSelector(selectCoins);
+  const tight = useMedia(TIGHT);
 
   const settled = useSelector(selectSettled);
   const bans = useSelector(selectBans);
@@ -3993,7 +4778,7 @@ function App() {
     const onStorage = (e) => {
       if ([WATCH_KEY, MINE_KEY, null].includes(e.key)) dispatch(followStorage());
       if (e.key === SEEN_KEY) dispatch(setSeen(readSeen(readStored(SEEN_KEY))));
-      if (e.key === SCREENS_KEY || e.key === null) dispatch(setScreens({ list: readScreens(readStored(SCREENS_KEY)) }));
+      if ([SCREENS_KEY, SHARES_KEY, EXTRAS_KEY, null].includes(e.key)) dispatch(followExtras());
       if (e.key === BRIEF_KEY || e.key === null) dispatch(setBrief(readManual(readStored(BRIEF_KEY), taipeiDay())));
     };
     window.addEventListener('storage', onStorage);
@@ -4025,12 +4810,14 @@ function App() {
             {status === 'failed' && <Alert type="error" showIcon className="gap" title={`更新失敗：${error}，目前顯示先前的資料`} action={retry} />}
             {lost.length > 0 && <Alert type="warning" showIcon className="gap" title={`${lost.map((n) => DATASETS[n]).join('、')}的資料暫時無法讀取`} />}
             {full && <StockPage />}
-            <div hidden={full}><Tabs activeKey={tab} onChange={(key) => dispatch(setTab(key))} items={TABS} destroyOnHidden /></div>
+            <div hidden={full}><Tabs activeKey={tab} onChange={(key) => dispatch(setTab(key))} items={TABS} destroyOnHidden tabBarExtraContent={!tight && !full && <Tools />} /></div>
             <StockDrawer />
+            <SetupGuide />
+            {tight && <SearchButton />}
             {!open && <div className="toast"><WatchNote /></div>}
             <footer className="muted small">
-              <p>候選是 {PASS} 分以上且型態為{CANDIDATE_SETUPS.join('、')}的標的。名單由固定規則算出，不是投資建議，也不保證有效。v{VERSION}</p>
-              <Flex gap={12} align="center" wrap><span>{clock.format(loadedAt)} 載入，除了標示「現價」的以外，價格為最近一個交易日的收盤</span><Button size="small" loading={loading} onClick={() => dispatch(loadRadar())}>重新載入</Button></Flex>
+              <p>候選是 {PASS} 分以上且型態為{CANDIDATE_SETUPS.join('、')}的標的（<button type="button" className="link" onClick={() => dispatch(openGuide())}>型態怎麼判斷</button>）。名單由固定規則算出，不是投資建議，也不保證有效。v{VERSION}</p>
+              <Flex gap={12} align="center" wrap><span>{clock.format(loadedAt)} 載入，除了標示「現價」的以外，價格為最近一個交易日的收盤</span><Button size="small" loading={loading} onClick={() => dispatch(loadRadar())}>重新載入</Button>{tight && <LightSwitch />}</Flex>
             </footer>
           </>
         )}
@@ -4149,6 +4936,50 @@ p{margin:0}
 .toast{position:fixed;z-index:900;left:50%;bottom:20px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px)}
 .toast .note{padding:8px 8px 8px 16px;border-radius:12px;background:${t.colorBgElevated};box-shadow:${t.boxShadowSecondary}}
 .mouse-light{position:fixed;z-index:2000;left:0;top:0;display:none;width:100vw;height:100vh;pointer-events:none}
+.tools{display:flex;align-items:center;gap:20px}
+.find.ant-select{width:230px}
+.find .ant-select-prefix{color:var(--muted)}
+.found{display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums}
+.found>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.found>:last-child{text-align:right}
+.found small{display:block;line-height:1.4}
+.light-switch{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;cursor:pointer}
+.find-button{position:fixed;z-index:800;right:16px;bottom:20px;display:grid;place-items:center;width:52px;height:52px;padding:0;border:0;border-radius:50%;background:var(--accent);color:${dark ? '#08131f' : '#fff'};box-shadow:${t.boxShadowSecondary};cursor:pointer}
+.find-button .icon{width:22px;height:22px}
+.find-panel{position:fixed;z-index:950;inset:0}
+.find-panel>div{position:relative;display:flex;gap:8px;padding:12px 16px;background:${t.colorBgElevated};box-shadow:${t.boxShadowSecondary}}
+.find-panel .find.ant-select{flex:1;width:auto;min-width:0;height:40px;font-size:16px}
+.find-panel .ant-btn{width:40px;height:40px}
+.find-shade{position:absolute;inset:0;width:100%;border:0;background:#0007}
+.ask{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:0;border:0;background:none;white-space:nowrap;cursor:pointer}
+.ask .ant-tag{margin:0;cursor:inherit}
+.ask .icon{color:var(--muted)}
+.ask:hover,.ask:hover .icon{color:var(--accent)}
+.views .icon{margin-right:6px}
+.wall .ant-list-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;padding-top:12px}
+.wall-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.wall-bar i{display:inline-block;width:12px;height:3px;margin:0 6px 0 8px;border-radius:2px;vertical-align:middle}
+.tile{position:relative;min-width:0}
+.tile>button:first-child{display:grid;gap:6px;align-content:start;width:100%;height:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:none;text-align:left;font-variant-numeric:tabular-nums;cursor:pointer}
+.tile>button:first-child:hover{border-color:var(--accent)}
+.tile>button[aria-current]{border-color:var(--accent);background:var(--picked)}
+.tile>button>*{min-width:0}
+.tile .star{position:absolute;right:2px;top:0;min-height:0;height:40px}
+.tile-name{padding-right:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile-price{display:flex;align-items:baseline;gap:8px}
+.tile-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:2px}
+.tile-foot .ant-tag{margin:0}
+.tile-foot>:last-child{margin-left:auto}
+.guide{display:grid;gap:16px;justify-items:start}
+.guide ul{width:100%;margin:0;padding:0;list-style:none}
+.guide li{display:grid;grid-template-columns:96px minmax(0,1fr) 210px;gap:4px 20px;align-items:start;padding:12px 8px;border-top:1px solid var(--line)}
+.guide .guide-head{padding-block:0 6px;border:0}
+.guide li.on{border-radius:8px;background:var(--picked)}
+.guide li small{display:block;margin-top:4px}
+.guide-past{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-variant-numeric:tabular-nums}
+.guide-past .ant-tag{margin:0}
+.stepper{display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.stepper>span{display:flex;align-items:baseline;justify-content:center;gap:6px;min-width:112px;white-space:nowrap}
 .live-note{margin-block:12px}
 .warn{color:var(--star)}
 .count,.n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;font-size:12px;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
@@ -4246,7 +5077,22 @@ p{margin:0}
 .proofs b{font-size:16px}
 .proofs .icon{width:24px;height:24px;stroke-width:1.3}
 .row.test{grid-template-columns:minmax(0,1.6fr) 84px 76px 76px minmax(200px,1.2fr) 64px;padding-block:12px}
+.row.test.exits{grid-template-columns:minmax(0,1.3fr) 92px minmax(260px,1.6fr) 76px 84px 72px}
 .row.test.head{padding-block:0}
+.row.test .verdict small{display:block;margin-top:2px;white-space:nowrap}
+.ant-list .ant-list-item:has(+.again){border-block-end:0}
+.toolbar.tests{gap:8px 20px}
+.toolbar.tests>span{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.ends{display:grid;gap:6px;min-width:0}
+.ends-bar{display:flex;gap:2px;height:10px}
+.ends-bar i{flex:0 1 0;min-width:2px}
+.ends-bar i:first-child{border-radius:4px 0 0 4px}
+.ends-bar i:last-child{border-radius:0 4px 4px 0}
+.ends>.small{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;font-variant-numeric:tabular-nums}
+.ends>.small i{display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:2px}
+.ends .stop{background:var(--line-ma20)}
+.ends .none{background:var(--edge)}
+.ends .goal{background:var(--line-close)}
 .row.test .rest{grid-column:2/-1}
 .verdict .ant-tag{margin:0}
 .gap-cell{display:flex;align-items:center;gap:12px}
@@ -4263,6 +5109,7 @@ p{margin:0}
 .row>*{min-width:0}
 button.row{cursor:pointer;border-radius:8px}
 button.row:hover{background:var(--hover)}
+button.row[aria-current]{background:var(--picked)}
 .row.head{min-height:0;padding-block:0;color:var(--muted);font-size:13px}
 .row.starred{width:calc(100% - 40px);margin-left:40px}
 .row.stock.starred{width:calc(100% - 88px)}
@@ -4274,7 +5121,17 @@ button.row:hover{background:var(--hover)}
 .row.stock{grid-template-columns:minmax(0,1.5fr) minmax(80px,1fr) 104px 72px 76px 64px 88px 36px}
 .row.stock.crypto{grid-template-columns:minmax(0,1.5fr) minmax(80px,1fr) 112px 104px 72px 76px 64px 88px 36px}
 .tail{display:contents}
-.row.watch{grid-template-columns:minmax(0,1fr) 112px 104px 68px minmax(260px,1.3fr) 88px;gap:4px 16px;padding-block:10px}
+.row.watch{grid-template-columns:minmax(0,1fr) 112px 96px 88px 76px minmax(220px,1.1fr) 88px;gap:4px 16px;padding-block:10px}
+.holdings .ant-card-body{display:grid;gap:12px}
+.totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 24px;font-variant-numeric:tabular-nums}
+.totals>span{display:grid;align-content:start}
+.totals b{font-size:22px;line-height:1.35;overflow-wrap:anywhere}
+.row.watch .first{display:none}
+.by-market{font-variant-numeric:tabular-nums}
+.by-market>div{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 24px;padding-block:7px;border-top:1px solid var(--line)}
+.by-market>div:first-child{padding-block:4px}
+.by-market>div>:not(:first-child){text-align:right}
+.by-market small{margin-left:8px}
 .row.watch.head{padding-block:0}
 .row.watch .who{overflow:visible;overflow-wrap:anywhere}
 .own{display:contents}
@@ -4287,6 +5144,13 @@ button.row:hover{background:var(--hover)}
 .place-ends{display:flex;justify-content:space-between;gap:12px;font-size:13px}
 .cost input,input.cost{text-align:right}
 .row.group{grid-template-columns:minmax(0,1fr) minmax(80px,1.4fr) 110px 90px 90px}
+.row.turn{grid-template-columns:minmax(0,190px) minmax(0,1fr) 124px 72px;padding-block:5px}
+.row.turn.head b{color:${t.colorText};font-size:15px}
+.toolbar+.rest{margin-top:12px}
+.turns{margin-top:12px}
+.turns+.turns{margin-top:24px}
+.heats{display:grid;grid-template-columns:repeat(${WEEKS},minmax(0,1fr));gap:2px;text-align:center;font-variant-numeric:tabular-nums}
+button .heats>span{padding-block:6px;border-radius:4px}
 .row.news{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 110px;min-height:48px}
 .what{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 .changes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:0 16px}
@@ -4365,8 +5229,9 @@ button.row:hover{background:var(--hover)}
 .page>*{min-width:0}
 .page h2.ant-typography{margin:0;font-size:24px;line-height:1.3}
 .page .ant-card-body{padding:16px 20px}
+.page-nav{display:flex;align-items:center;gap:12px 24px}
+.page-nav .tools{margin-left:auto}
 .page-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
-.page-head>.ant-btn{margin-right:-8px}
 .page-head>:last-child{margin-left:auto}
 .page-price{display:flex;align-items:center;gap:12px;font-variant-numeric:tabular-nums}
 .page-price small{display:block;font-size:13px}
@@ -4397,13 +5262,17 @@ button.row:hover{background:var(--hover)}
 .candles figcaption{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px 12px;margin:0}
 .candles figcaption small{display:block;color:var(--muted);font-size:12px;white-space:nowrap}
 .k-top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-variant-numeric:tabular-nums}
-.k-top>div:nth-child(2){display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
-.k-top>button{margin-left:auto}
+.k-now{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.k-top .ant-segmented-item-label{padding-inline:8px}
+.k-signs{display:flex;gap:6px;margin-left:auto}
+.k-signs .pill{padding-inline:10px}
 .k-body{--main:300px;--sub:64px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px}
 .page .k-body{--sub:clamp(52px,8vh,76px);--main:clamp(260px,calc(100vh - 210px - var(--rows)*(var(--sub) + 26px)),440px)}
 .k-plots,.k-axes{position:relative;display:grid;grid-template-rows:var(--main);grid-auto-rows:26px var(--sub)}
 .k-plots{touch-action:pan-y;cursor:crosshair}
-.k-plots>small{align-self:end;padding-bottom:4px;color:var(--muted);font-size:12px}
+.k-plots>small{align-self:end;padding-bottom:4px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.k-plots>small span{margin-left:10px}
+.k-plots>small i{display:inline-block;width:12px;height:3px;margin-right:4px;border-radius:2px;vertical-align:middle}
 .k-plots .plot.plot{height:auto;min-height:0}
 .k-plots .plot svg{position:absolute;inset:0}
 .plot path.wick{stroke:currentColor;stroke-width:1}
@@ -4421,8 +5290,11 @@ button.row:hover{background:var(--hover)}
 .k-times span{position:absolute;white-space:nowrap;transform:translateX(-50%)}
 .plot{position:relative;height:320px;touch-action:pan-y;cursor:crosshair}
 .page .plot{height:clamp(280px,calc(100vh - 460px),520px)}
+.tile .plot{display:block;height:116px;cursor:inherit;touch-action:auto}
+.tile .plot.low{height:26px}
 .plot svg{display:block;width:100%;height:100%;overflow:visible}
 .plot path{fill:none;stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.tile .plot path:not(.wick){stroke-width:1.5}
 .plot .grid{stroke:var(--line);vector-effect:non-scaling-stroke}
 .plot .cursor{position:absolute;inset-block:0;width:1px;background:var(--muted);pointer-events:none}
 .chart figcaption .vs-name i,.vs-table th i{display:inline-block;width:14px;height:0;margin-right:6px;border-top:3px solid currentColor;border-radius:0;vertical-align:middle}
@@ -4437,6 +5309,7 @@ button.row:hover{background:var(--hover)}
 .vs-tails i{flex:none;width:8px;height:8px;border-radius:50%}
 .vs-tails span span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .plot .zero{stroke:var(--muted)}
+.plot .mark{stroke:var(--edge);stroke-dasharray:3 4}
 .plot path.dashed{stroke-dasharray:5 4}
 .vs-dates{margin:6px 120px 0 56px}
 .chart>p{margin:8px 0 0}
@@ -4457,7 +5330,7 @@ footer p{margin:0 0 8px}
 .markets .trend{display:grid;grid-area:1/2/3/3;grid-template-rows:20px 28px;justify-items:end;align-items:center;gap:0}
 .markets .trend .spark{width:100%;max-width:140px;height:24px}
 .page-top{display:grid;grid-template-columns:minmax(0,1fr) 320px}
-.page-top .k-body{--main:clamp(240px,calc(100vh - 340px - var(--rows)*(var(--sub) + 26px)),560px)}
+.page-top .k-body{--main:clamp(240px,calc(100vh - 388px - var(--rows)*(var(--sub) + 26px)),560px)}
 .page-top .candles figcaption{grid-template-columns:repeat(auto-fill,minmax(80px,1fr))}
 #stock-facts .ant-card-body,#stock-facts .detail{height:100%}
 #stock-facts .facts{grid-template-columns:minmax(0,1fr);gap:0;height:100%;max-height:780px}
@@ -4470,7 +5343,7 @@ footer p{margin:0 0 8px}
 .band .wrap{gap:14px}
 .band h1{width:2em}
 .ant-list-header:has(.row.watch){display:none}
-.row.watch{grid-template-columns:minmax(0,1fr) 112px 104px 68px 88px;gap:10px 16px;align-items:start}
+.row.watch{grid-template-columns:minmax(0,1fr) 108px 92px 80px 72px 84px;gap:10px 16px;align-items:start}
 .star:has(+.row.watch){align-self:start}
 .row.watch .place{grid-row:2;grid-column:1/-1}
 .row.watch .none{display:none}
@@ -4495,7 +5368,13 @@ footer p{margin:0 0 8px}
 .k-body,.page .k-body{--main:250px;--sub:60px}
 .candles figcaption{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
 .k-top{gap:8px}
-.k-top>div:nth-child(2){order:1;flex:0 0 100%}
+.k-top .ant-segmented,.k-now{flex:0 0 100%}
+.k-top .ant-segmented-group{width:100%}
+.k-top .ant-segmented-item{flex:1}
+.k-top .ant-segmented-item-label{padding-inline:2px}
+.k-now{order:1}
+.k-signs{margin:0}
+.k-signs+button{margin-left:auto}
 .jump{gap:6px}
 .jump .pill{flex:1 0 auto;justify-content:center;padding-inline:4px}
 .proofs .ant-segmented-item-label{align-items:flex-start;gap:8px;padding:8px 10px}
@@ -4503,7 +5382,8 @@ footer p{margin:0 0 8px}
 .row.test{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;align-items:start}
 .row.test .who{grid-column:1/3}
 .row.test .verdict{justify-self:end}
-.row.test .gap-cell,.row.test .rest{grid-column:1/-1}
+.row.test.exits{grid-template-columns:repeat(3,minmax(0,1fr))}
+.row.test .gap-cell,.row.test .rest,.row.test .ends{grid-column:1/-1}
 .row.test .gap-cell{order:1;flex-wrap:wrap;gap:4px 12px}
 .row.test .gap-cell .lab{flex:0 0 100%}
 .row.test .end{text-align:left}
@@ -4511,6 +5391,19 @@ footer p{margin:0 0 8px}
 .ant-list-header:has(.row.test){display:none}
 .toolbar .field,.toolbar .field.sort,.screener .toolbar>.toggle{flex:1 1 calc(50% - 4px)}
 .screener .toolbar .ant-input-affix-wrapper{flex-basis:120px}
+.screener .toolbar>.toggle,.toolbar .field.sort{flex-basis:90px}
+.screener .toolbar>.toggle{padding-inline:8px}
+.screener .toolbar>.toggle .i-tune,.views .icon+span{display:none}
+.views.ant-segmented .ant-segmented-item-label{min-width:32px;padding:0}
+.views .icon{margin:0}
+.wall .ant-list-items{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.wall .ant-list-header{padding-block:10px 0}
+.tile>button:first-child{padding:8px}
+.tile .plot{height:88px}
+.guide li{grid-template-columns:minmax(0,1fr);gap:6px}
+.guide .guide-head{display:none}
+.guide li small{display:inline;margin:0 0 0 8px}
+.guide-past .lab{position:static;flex:0 0 100%;height:auto;clip-path:none;color:var(--muted);font-size:13px}
 .screener .ant-list{margin-top:10px;border-top:1px solid var(--line)}
 .toolbar .push{flex:1 1 100%}
 .editor{padding:12px}
@@ -4533,6 +5426,8 @@ footer p{margin:0 0 8px}
 .vs-dates{margin:6px 0 0 52px}
 .vs-table th,.vs-table td{padding:8px}
 .vs-table thead small{max-width:88px}
+.ant-drawer .stepper>span{display:none}
+.toast{bottom:84px}
 .page-head{gap:12px 16px}
 .page-head>:last-child{margin-left:0}
 .page-name{flex:1 1 60%}
@@ -4541,6 +5436,7 @@ footer p{margin:0 0 8px}
 .facts,.facts.five{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 .score-parts{columns:1}
 .wide{display:none}
+.row.watch .first{display:inline}
 .regime{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 .regime .ant-statistic-content{font-size:17px}
 .band{padding-block:8px}
@@ -4577,10 +5473,24 @@ footer p{margin:0 0 8px}
 .row.watch .now small,.row.watch .kind small{display:inline;margin-left:6px}
 .row.watch .kind{justify-self:end}
 .row.watch .kind .ant-tag{margin:0}
+.totals{grid-template-columns:repeat(2,minmax(0,1fr))}
+.totals b{font-size:19px}
+.by-market>div:first-child{display:none}
+.by-market>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+.by-market>div>:first-child{grid-column:1/-1;font-weight:600}
+.by-market>div>:first-child small{display:inline;margin-left:8px;font-weight:400}
+.by-market>div>:not(:first-child){text-align:left}
+.by-market .lab{position:static;display:block;width:auto;height:auto;clip-path:none;color:var(--muted);font-size:13px}
+.by-market small{display:inline;margin-left:6px}
 .own{display:flex;flex-wrap:wrap;gap:0 10px;align-items:center;font-size:13px}
+.own small{display:inline;margin-left:4px;white-space:nowrap}
+.own .end{text-align:left}
 .own .lab{display:inline}
 .own .cost{width:112px}
 .row.group{grid-template-columns:minmax(0,1fr) 88px 72px}
+.row.turn{grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;padding-block:8px}
+.row.turn .heats{grid-row:2;grid-column:1/-1;font-size:12px}
+.row.turn.head .end{display:none}
 .row.group .diverge,.row.group.head span:nth-child(2){display:none}
 .row.news{grid-template-columns:minmax(0,1fr) 96px}
 .row.news .what{grid-row:2;grid-column:1/-1}
@@ -4618,7 +5528,8 @@ function Styles({ dark }) {
 
 function Root() {
   const dark = useMedia('(prefers-color-scheme: dark)');
-  const still = useMedia('(prefers-reduced-motion: reduce)');
+  const still = useMedia(STILL);
+  const light = useSelector((s) => s.view.light);
   const config = useMemo(() => ({
     algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
     token: {
@@ -4636,7 +5547,7 @@ function Root() {
     <ConfigProvider locale={zhTW} theme={config}>
       <Styles dark={dark} />
       {LOGIN_KEY ? <AppLogin /> : <App />}
-      {!still && <MouseLight dark={dark} />}
+      {light && !still && <MouseLight dark={dark} />}
     </ConfigProvider>
   );
 }

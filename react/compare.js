@@ -25,7 +25,7 @@ const source = read('src', 'index.js');
 const from = source.indexOf('/* ========== 設定');
 const to = source.indexOf('/* ========== 資料：axios');
 if (from < 0 || to < from) throw new Error('src/index.js 的分段註解改了，找不到計算的部分');
-const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, dateTicks, historyOf, backtest, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText }; })()`, { process: { env: {} } });
+const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText }; })()`, { process: { env: {} } });
 
 /* ---------- 模擬行情（固定亂數，每次都相同） ---------- */
 let seed = 20270101;
@@ -279,7 +279,64 @@ for (const place of ['tw', 'us', 'crypto']) {
   }
   expect(`全部符合時沒有差距 ${place}`, app.backtest(history, () => true).every((r) => Math.abs(r.edge) < 1e-9), true);
   expect(`沒有符合的 ${place}`, app.backtest(history, () => false).map((r) => `${r.verdict}${r.dates}`).join(), 'few0,few0,few0');
+  // 停損與目標：逐日往後看，和直接找第一個碰到的日子比
+  const exits = app.exitsOf(history, closes, 20);
+  const everyone = exits.flatMap((x) => x.list);
+  expect(`出場 天數不夠的不算 ${place}`, everyone.every((x) => (x.exit == null) === (x.i + 20 >= closes[x.key].c.length)), true);
+  let wrong = 0;
+  for (const { key, i, then, exit } of everyone.filter((x) => x.exit)) {
+    const { o, h, l, c } = closes[key];
+    const ahead = Array.from({ length: 20 }, (_, n) => i + 1 + n);
+    const down = ahead.findIndex((j) => l[j] <= then.stop);
+    const up = ahead.findIndex((j) => h[j] >= then.target);
+    let want = ['none', 20, c[i + 20]];
+    if (down >= 0 && (up < 0 || down < up || (down === up && o[i + 1 + up] < then.target))) want = ['stop', down + 1, Math.min(then.stop, o[i + 1 + down])];
+    else if (up >= 0) want = ['goal', up + 1, Math.max(then.target, o[i + 1 + up])];
+    if (exit.how !== want[0] || exit.days !== want[1] || Math.abs(exit.gain - 100 * (want[2] / then.close - 1)) > 1e-9) wrong += 1;
+  }
+  expect(`出場 逐日核對 ${place}`, wrong, 0);
+  const ends = app.exitTest(exits, (s) => s.candidate, 20);
+  expect(`出場 比例合計 ${place}`, Math.abs(ends.stop + ends.none + ends.goal - 100) < 1e-9 && ends.days >= 1 && ends.days <= 20, true);
+  expect(`出場 全部符合時沒有差距 ${place}`, Math.abs(app.exitTest(exits, () => true, 20).edge) < 1e-9, true);
+  expect(`出場 沒有符合的 ${place}`, json(app.exitTest(exits, () => false, 20)), json({ hold: 20, dates: 0, count: 0, spans: 0, verdict: 'few' }));
+  // 大盤條件：那天的收盤和季線比，強弱兩邊的天數加起來是全部
+  const ma = (i) => bench.c.slice(i - 59, i + 1).reduce((a, b) => a + b, 0) / 60;
+  expect(`大盤強弱 ${place}`, history.map((x) => x.strong).join(), history.map((x) => bench.c[bench.d.indexOf(x.date)] > ma(bench.d.indexOf(x.date))).join());
+  const both = [true, false].map((strong) => app.backtest(history.filter((x) => x.strong === strong), (s) => s.candidate)[0]);
+  expect(`大盤強弱 檔次合計 ${place}`, both[0].count + both[1].count, app.backtest(history, (s) => s.candidate)[0].count);
 }
+const ladder = { o: [100, 100, 80, 100, 130], h: [100, 105, 85, 125, 130], l: [100, 95, 78, 85, 129], c: [100, 100, 82, 110, 130] };
+const plan = { close: 100, stop: 90, target: 120 };
+// 買進那天之後依序是 ladder 的第幾根
+const ends = (...picks) => {
+  const r = app.exitOf(Object.fromEntries(Object.entries(ladder).map(([k, a]) => [k, [100, ...picks.map((i) => a[i])]])), 0, plan, picks.length);
+  return `${r.how} ${r.days} ${r.gain.toFixed(6)}`;
+};
+expect('出場 跳空跌破用開盤價', ends(1, 2), 'stop 2 -20.000000');
+expect('出場 同一天都碰到算停損', ends(3), 'stop 1 -10.000000');
+expect('出場 跳空漲過用開盤價', ends(4), 'goal 1 30.000000');
+expect('出場 都沒碰到用最後一天收盤', ends(1, 1), 'none 2 0.000000');
+
+/* ---------- 族群輪動 ---------- */
+for (const place of ['tw', 'us', 'crypto']) {
+  const { d } = closes[`${place}:${{ tw: '^TWII', us: '^GSPC', crypto: 'BTC' }[place]}`];
+  const pool = got.filter((s) => s.market === place);
+  const step = place === 'crypto' ? 7 : 5;
+  const { ends, rows } = app.rotationOf(pool, closes, d, 'sector', place);
+  expect(`輪動 日期 ${place}`, ends.join(), Array.from({ length: app.WEEKS }, (_, k) => d.at(-1 - step * (app.WEEKS - 1 - k))).join());
+  const on = (s, date) => { const b = closes[s.key]; const i = b.d.findLastIndex((x) => x <= date); return i < 0 ? null : b.c[i]; };
+  const middle = (list, from, to) => median(list.filter((s) => on(s, from) && on(s, to)), (s) => 100 * (on(s, to) / on(s, from) - 1));
+  const from = (k) => d.at(-1 - step * (app.WEEKS - k));
+  for (const r of rows) {
+    const list = pool.filter((s) => s.sector === r.name);
+    expect(`輪動 檔數 ${place} ${r.name}`, r.n >= 3 && r.n === list.length, true);
+    expect(`輪動 每週 ${place} ${r.name}`, r.weeks.map((v) => v.toFixed(6)).join(), r.weeks.map((_, k) => (middle(list, from(k), from(k + 1)) - middle(pool, from(k), from(k + 1))).toFixed(6)).join());
+    expect(`輪動 近 4 週 ${place} ${r.name}`, [r.before, r.now].map((v) => v.toFixed(6)).join(), [middle(list, from(0), from(4)), middle(list, from(4), from(8))].map((v) => v.toFixed(6)).join());
+    expect(`輪動 名次 ${place} ${r.name}`, [r.was, r.rank, r.turn].join(), [1 + rows.filter((x) => x.before > r.before).length, 1 + rows.filter((x) => x.now > r.now).length, r.was - r.rank].join());
+  }
+  expect(`輪動 升降合計 ${place}`, rows.reduce((total, r) => total + r.turn, 0), 0);
+}
+expect('輪動 資料不夠長', json(app.rotationOf([], {}, days.slice(0, 30), 'sector', 'tw')), json({ ends: [], rows: [] }));
 
 /* ---------- 自訂條件 ---------- */
 const nothing = { chips: {}, closes, disposal: { listed: null, stocks: {} }, dates: app.buildDates([]), basics: {} };
@@ -345,11 +402,111 @@ expect('基本面條件', [[{ key: 'pe', max: 20 }], [{ key: 'yoy', min: 10 }, {
 /* ---------- K 線圖 ---------- */
 for (const s of got.filter((x) => x.market === 'tw').slice(0, 20)) {
   const k = app.candlesOf(closes[s.key], 60);
-  expect(`K 線 ${s.key}`, [k.d.length, k.d.at(-1), k.c.at(-1), k.ma20.at(-1), k.ma60.at(-1)].join(), [Math.min(60, closes[s.key].d.length), s.date, s.close, s.ma20, s.ma60].join());
+  expect(`K 線 ${s.key}`, [k.d.length, k.d.at(-1), k.c.at(-1), k.fast.at(-1), k.slow.at(-1)].join(), [Math.min(60, closes[s.key].d.length), s.date, s.close, s.ma20, s.ma60].join());
   expect(`K 線漲跌 ${s.key}`, k.chg.at(-1), s.chg);
+  // 指標副圖最後一天要和評分用的數值相同，資料不夠的前幾根是空的
+  const panes = Object.fromEntries(Object.keys(app.SIGNS).map((key) => [key, app.signOf(closes[s.key], key, 60)]));
+  expect(`指標 ${s.key}`, [panes.rsi.lines[0], ...panes.kd.lines].map((x) => x.values.at(-1)).join(), [s.rsi, s.k, s.d].join());
+  expect(`指標 MACD ${s.key}`, [panes.macd.columns.at(-1) > 0, panes.macd.lines[0].values.at(-1) > 0].join(), [s.hits[6], s.hits[7]].join());
+  const whole = app.signOf(closes[s.key], 'macd', 1e4);
+  expect(`指標暖機 ${s.key}`, [whole.columns.length, whole.columns.findIndex((v) => v != null), whole.lo <= 0 && whole.hi >= 0].join(), [closes[s.key].d.length, 33, true].join());
+  // 週線：每週一組，和逐日相加的結果比
+  const weekly = app.chartOf(closes[s.key], 'week', 'tw');
+  const byWeek = new Map();
+  closes[s.key].d.forEach((d, i) => {
+    const date = new Date(`${String(d).replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3')}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+    byWeek.set(date.toISOString().slice(0, 10), [...(byWeek.get(date.toISOString().slice(0, 10)) || []), i]);
+  });
+  const bar = closes[s.key];
+  const wanted = [...byWeek.values()].map((list) => [bar.d[list[0]], bar.d[list.at(-1)], bar.o[list[0]], Math.max(...list.map((i) => bar.h[i])), Math.min(...list.map((i) => bar.l[i])), bar.c[list.at(-1)], list.reduce((sum, i) => sum + bar.v[i], 0)].join());
+  expect(`週線 ${s.key}`, weekly.d.map((_, i) => [weekly.from[i], weekly.d[i], weekly.o[i], weekly.h[i], weekly.l[i], weekly.c[i], weekly.v[i]].join()).join('|'), wanted.join('|'));
+  expect(`週線均線 ${s.key}`, Number(weekly.fast.at(-1).toFixed(6)), Number((weekly.c.slice(-10).reduce((a, b) => a + b, 0) / 10).toFixed(6)));
 }
 expect('日期刻度', app.dateTicks(days.slice(-20)).map((t) => t.i).join(), '4,9,14,19');
 expect('月份刻度', app.dateTicks(days).map((t) => t.text).join(), '3 月,5 月,7 月,9 月');
+
+/* ---------- 一年份的籌碼 ---------- */
+// 籌碼是編的：每天都不同，答案另外照定義從原始數字算
+const yearBars = closes['tw:tw1'];
+const yearDays = yearBars.d.slice(-120);
+const made = (k) => yearDays.map((_, i) => Math.round(900 * Math.sin(i * k) + 300 * Math.sin(i / 3)));
+const madeLots = { foreign: made(1.7), trust: made(0.4), dealer: made(2.9), long: made(0.05).map((v) => 5000 + v), short: made(0.9).map((v) => 800 + v) };
+const yearRow = (code, kind, keys, from = madeLots) => ({ symbol: `${kind}-${code}`, kind, code, ...Object.fromEntries(keys.map((k) => [k, from[k]])) });
+const yearRows = (from) => [{ symbol: 'days-chip', kind: 'days', d: yearDays }, { symbol: 'days-margin', kind: 'days', d: yearDays }, yearRow('tw1', 'chip', ['foreign', 'trust', 'dealer'], from), yearRow('tw1', 'margin', ['long', 'short'], from)];
+const year = app.buildPast(yearRows());
+expect('籌碼紀錄 日期', json([year.days, year.stocks['tw1'].margin.d]), json([yearDays, yearDays]));
+const askYear = app.pastChips(year, closes);
+const offset = yearBars.d.length - yearDays.length;
+for (const j of [7, 21, 60, 119]) {
+  // 第 j 天只能用到 j − 1 天為止的 20 天
+  const cutDays = (a) => a.slice(Math.max(0, j - 20), j);
+  const want = app.chipSummary(app.chipsOf({ chip: { d: cutDays(yearDays), foreign: cutDays(madeLots.foreign), trust: cutDays(madeLots.trust), dealer: cutDays(madeLots.dealer) }, margin: { d: cutDays(yearDays), long: cutDays(madeLots.long), short: cutDays(madeLots.short) } }, yearBars));
+  const got = askYear({ key: 'tw:tw1', i: offset + j });
+  expect('籌碼紀錄 只到前一天', json(got), json(want));
+  let streak = 0;
+  for (let n = j - 1; n >= Math.max(0, j - 20) && Math.sign(madeLots.foreign[n]) === Math.sign(madeLots.foreign[j - 1]); n--) streak += Math.sign(madeLots.foreign[n]);
+  expect('籌碼紀錄 連買天數', got.foreign.streak, streak);
+  expect('籌碼紀錄 融資增減', got.longChg, madeLots.long[j - 1] - madeLots.long[j - 1 - 5]);
+}
+expect('籌碼紀錄 天數不夠或沒有紀錄', [askYear({ key: 'tw:tw1', i: offset + 5 }), askYear({ key: 'tw:tw1', i: 100 }), askYear({ key: 'tw:tw2', i: offset + 60 })].join(), ',,');
+const holed = { ...madeLots, foreign: madeLots.foreign.map((v, i) => (i === 59 ? null : v)) };
+expect('籌碼紀錄 前一天是空的', app.pastChips(app.buildPast(yearRows(holed)), closes)({ key: 'tw:tw1', i: offset + 60 }), null);
+const weeks = app.chartOf(yearBars, 'week', 'tw');
+const yearList = app.chipsOf(year.stocks['tw1'], yearBars);
+app.weekNets(weeks, yearList).forEach((w, i) => {
+  const inWeek = yearDays.flatMap((d, j) => (d >= weeks.from[i] && d <= weeks.d[i] ? [madeLots.foreign[j] + madeLots.trust[j] + madeLots.dealer[j]] : []));
+  expect('籌碼紀錄 一週合計', w?.total ?? null, inWeek.length && weeks.from[i] >= yearDays[0] ? inWeek.reduce((a, b) => a + b, 0) : null);
+});
+const halfWeek = weeks.d.findIndex((d, i) => weeks.from[i] < yearDays[3] && d >= yearDays[3]);
+const lateYear = yearList.filter((r) => r.date >= yearDays[3]);
+expect('籌碼紀錄 半週不算', [app.weekNets(weeks, lateYear)[halfWeek], app.weekNets(weeks, lateYear)[halfWeek + 1] != null].join(), ',true');
+
+/* ---------- 持股總覽 ---------- */
+const holding = (key, now, chg, cost, stop, state = 'hold') => ({ key, market: key.split(':')[0], now, chg, cost, stop, state });
+const own = [holding('tw:a', 110, 10, 100, 90), holding('tw:b', 50, -50, 80, 60, 'stop'), holding('tw:c', 20, 0, null, 15), holding('us:d', 10, 25, 8, 6), holding('us:gone', null, null, 5, 4, 'gone'), holding('crypto:moved', 9, 1, 5, 4, 'moved'), holding('tw:none', 1, 1, 1, 1)];
+const pile = { 'tw:a': 10, 'tw:b': 2, 'tw:c': 5, 'us:d': 4, 'us:gone': 1, 'crypto:moved': 1 };
+const part = (r) => r && [r.market ?? '', r.count, r.value, r.day, r.cost, r.gain, r.atStop, r.drop].map((v) => (typeof v === 'number' ? Number(v.toFixed(6)) : v)).join('/');
+const overview = app.holdingsOf(own, pile, 30);
+// 台股：市值 1100+100+100，最新一天 +100 −100 0，損益 +100 −60，停損時 −100 與（已跌破，用現價）−60，從現在再少 200
+expect('持股 分市場', overview.rows.map(part).join('|'), 'tw/3/1300/0/1160/40/-160/-200|us/1/40/8/32/8/-8/-16');
+expect('持股 合計換成台幣', part(overview.total), '/4/2500/240/2120/280/-400/-680');
+expect('持股 沒算進去的', [overview.held, overview.lost, overview.free, overview.total.unit].join(), '6,2,1,元');
+expect('持股 沒有匯率', app.holdingsOf(own, pile, undefined).total, null);
+expect('持股 只有一種幣別', [app.holdingsOf(own, { 'us:d': 4 }, undefined).total.unit, part(app.holdingsOf(own, { 'us:d': 4 }).total)].join(), '美元,us/1/40/8/32/8/-8/-16');
+expect('持股 都沒填成本', part(app.holdingsOf(own, { 'tw:c': 5 }).total), 'tw/1/100/0/0///');
+expect('持股 沒填股數', json(app.holdingsOf(own, {}, 30)), json({ rows: [], total: null, held: 0, lost: 0, free: 0 }));
+
+/* ---------- 自訂條件與股數的同步 ---------- */
+const set = (name, min = 50) => ({ name, rules: [{ key: 'rsi', min, max: null, list: [] }] });
+const bag = (names, shares = {}) => ({ screens: names.map((x) => (typeof x === 'string' ? set(x) : x)), shares });
+expect('條件與股數 讀取', json(app.readExtras(JSON.stringify({ screens: [set('甲'), { name: '', rules: [] }], shares: { 'tw:2330': 1000, 'jp:1': 5, 'us:A': -1, 'us:B': '3', 'crypto:BTC': 0.5 }, other: 1 }))), json(bag(['甲'], { 'tw:2330': 1000, 'crypto:BTC': 0.5 })));
+expect('條件與股數 壞掉的內容', [null, '', '[]', '{"screens":3,"shares":"x"}', 'x{'].map((t) => json(app.readExtras(t))).join(), Array(5).fill(json(bag([]))).join());
+expect('股數 上限', Object.keys(app.sharesOf(Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`tw:${i}a`, 1])))).length, app.SHARES_MAX);
+const steps = [{ type: 'screen', ...set('乙') }, { type: 'shares', key: 'tw:1', n: 3 }, { type: 'screen', ...set('甲', 60) }, { type: 'unscreen', name: '沒有' }, { type: 'shares', key: 'us:X', n: null }];
+expect('條件與股數 逐項套用', json(steps.reduce(app.applyExtra, bag(['甲'], { 'us:X': 1 }))), json(bag([set('甲', 60), '乙'], { 'tw:1': 3 })));
+expect('條件與股數 存下的修改', json(app.readExtraOps(JSON.parse(JSON.stringify([...steps, { type: 'shares' }, { type: 'screen', name: '空的', rules: [] }, { type: 'cost', key: 'tw:1' }, null])))), json(steps.map((x) => ({ type: x.type, id: undefined, ...x }))));
+for (const [a, b] of [[bag(['甲', '乙'], { 'tw:1': 1, 'tw:2': 2 }), bag([set('乙', 70), '丙'], { 'tw:2': 5, 'tw:3': 3 })], [bag([]), bag(['甲'], { 'us:A': 1 })], [bag(['甲'], { 'us:A': 1 }), bag([])], [bag(['甲'], { 'us:A': 1 }), bag(['甲'], { 'us:A': 1 })]]) {
+  const sorted = (x) => json({ screens: [...x.screens].sort((p, q) => (p.name < q.name ? -1 : 1)), shares: Object.entries(x.shares).sort() });
+  expect('條件與股數 差異套回去', sorted(app.diffExtras(a, b).reduce(app.applyExtra, a)), sorted(b));
+}
+expect('條件與股數 沒有差異', app.diffExtras(bag(['甲'], { 'us:A': 1 }), bag(['甲'], { 'us:A': 1 })).length, 0);
+const joined = app.mergeExtras(bag(['甲', '乙'], { 'tw:1': 1 }), bag(['甲', set('乙', 70), '丙'], { 'tw:1': 9, 'tw:2': 2 }));
+expect('條件與股數 併進帳號', json([joined.all, joined.added, joined.left]), json([bag(['甲', '乙', set('乙 2', 70), '丙'], { 'tw:1': 1, 'tw:2': 2 }), 2, bag([])]));
+expect('條件與股數 名稱很長時', app.mergeExtras(bag(['一'.repeat(20)]), bag([set('一'.repeat(20), 70)])).all.screens.map((x) => x.name.length <= 20).join(), 'true,true');
+const many = app.mergeExtras(bag(Array.from({ length: 19 }, (_, i) => `a${i}`)), bag(['b1', 'b2', 'b3']));
+expect('條件與股數 放不下的留著', [many.all.screens.length, many.added, many.left.screens.map((x) => x.name).join('+')].join(), '20,1,b2+b3');
+
+/* ---------- 三個市場一起找個股 ---------- */
+const shelf = [['tw', '2330', '台積電', 'TSMC', ''], ['tw', '2303', '聯電', 'UMC', ''], ['tw', '1233', '天仁', '', ''], ['us', 'TSM', 'Taiwan Semiconductor Manufacturing', '', ''], ['us', 'NVDA', 'NVIDIA', '', ''], ['us', 'C', 'Citigroup', '', ''], ['us', 'CAT', 'Caterpillar', '', ''], ['crypto', 'ETH', 'Ethereum', '', ''], ['crypto', 'ETC', 'Ethereum Classic', '', '']]
+  .map(([market, symbol, name, en, abbr]) => ({ key: `${market}:${symbol}`, market, symbol, name, en, abbr, score: 50, weight: 1 }));
+const found = (word, at = 'tw', most) => app.findStocks(shelf, word, at, most).map((s) => s.symbol).join();
+expect('找個股 空白', found('  '), '');
+expect('找個股 第一個', ['c', 'eth', '2330', 'nvidia', '輝達', '以太', '台積'].map((w) => found(w).split(',')[0]).join(), 'C,ETH,2330,NVDA,NVDA,ETH,2330');
+expect('找個股 開頭相同的在前面', found('23'), '2330,2303,1233');
+expect('找個股 兩個市場都有', found('台積'), '2330,TSM');
+expect('找個股 目前的市場優先', [found('台積', 'us'), found('T', 'us').split(',')[0]].join('|'), 'TSM,2330|TSM');
+expect('找個股 上限與找不到', [found('e', 'tw', 2).split(',').length, found('zzz')].join('|'), '2|');
 
 /* ---------- 自選股的變化提示與帳號同步 ---------- */
 // 兩邊的代號寫法不同：site/ 是 tw|2330，這裡是 tw:2330

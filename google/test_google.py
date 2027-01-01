@@ -48,41 +48,44 @@ def rules():
     admin = 'owner'  # skips the rules in the emulator, as the service account does in the real project
     ask(admin, 'PATCH', '/members/friend@example.com', {'fields': {'role': {'stringValue': 'viewer'}}})  # an entry left over from 1.3
     ask(admin, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'tw'}}})
+    ask(admin, 'PATCH', '/history/history-0', {'fields': {'market': {'stringValue': 'history'}}})
     ask(admin, 'PATCH', '/updater/state', {'fields': {'at': {'stringValue': 'x'}}})
     stranger, friend, unverified = token('stranger@example.com'), token('friend@example.com'), token('friend@example.com', verified=False)
     yes, no = (lambda s: s == 200), (lambda s: s == 403)
     for name, who in (('nobody', None), ('a signed-in stranger', stranger), ('a signed-in address from the old list', friend), ('an unverified address', unverified)):
-        got = ask(who, 'GET', '/market'), ask(who, 'GET', '/market/tw-0')
+        got = ask(who, 'GET', '/market'), ask(who, 'GET', '/market/tw-0'), ask(who, 'GET', '/history'), ask(who, 'GET', '/history/history-0')
         check('%s reads the market data without sign-in rules' % name, all(map(yes, got)), got)
     for name, who in (('nobody', None), ('a signed-in stranger', stranger)):
-        got = [ask(who, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/market/tw-0'), ask(who, 'GET', '/updater/state'), ask(who, 'GET', '/updater'), ask(who, 'PATCH', '/updater/state', {'fields': {}}), ask(who, 'PATCH', '/other/x', {'fields': {}}), ask(who, 'GET', '/other/x')]
+        got = [ask(who, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/market/tw-0'), ask(who, 'PATCH', '/history/history-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/history/history-0'), ask(who, 'GET', '/updater/state'), ask(who, 'GET', '/updater'), ask(who, 'PATCH', '/updater/state', {'fields': {}}), ask(who, 'PATCH', '/other/x', {'fields': {}}), ask(who, 'GET', '/other/x')]
         check(name + ' cannot change data or read the updater', all(map(no, got)), got)
     got = [ask(who, 'GET', '/members/friend@example.com') for who in (None, stranger, friend)] + [ask(who, 'GET', '/members') for who in (None, friend)]
     check('the old list is closed to everyone', all(map(no, got)), got)
     got = [ask(who, 'PATCH', '/members/x@example.com', {'fields': {'role': {'stringValue': 'viewer'}}}) for who in (None, stranger, friend)] + [ask(who, 'DELETE', '/members/friend@example.com') for who in (None, friend)]
     check('nobody can change the old list', all(map(no, got)), got)
-    for path in ('/members/friend@example.com', '/market/tw-0', '/updater/state'):
+    for path in ('/members/friend@example.com', '/market/tw-0', '/history/history-0', '/updater/state'):
         ask(admin, 'DELETE', path)
 
-    # watchlists: one document per Google account, named after its uid
-    def save(who, uid, fields=None, stamp='at'):
-        """Writes a watchlist the way the page does, with the time filled in by the server."""
-        write = {'update': {'name': 'projects/%s/databases/(default)/documents/watch/%s' % (PROJECT, uid), 'fields': fields or {'list': {'stringValue': '[]'}}}}
-        if stamp:
-            write['updateTransforms'] = [{'fieldPath': stamp, 'setToServerValue': 'REQUEST_TIME'}]
-        return ask(who, 'POST', ':commit', {'writes': [write]})
-    own, other, password = 'u-friend@example.com', 'u-stranger@example.com', token('friend@example.com', provider='password')
-    got = [save(friend, own), save(friend, own, {'list': {'stringValue': 'x' * 40000}}), ask(friend, 'GET', '/watch/' + own)]
-    check('a Google account stores, changes and reads its own watchlist', all(map(yes, got)), got)
-    got = [ask(who, 'GET', '/watch/' + own) for who in (None, stranger, password)] + [ask(who, 'GET', '/watch') for who in (None, stranger, friend)]
-    check('nobody else reads it, and nobody can list them', all(map(no, got)), got)
-    got = [save(who, own) for who in (None, stranger, password)] + [save(friend, other)] + [ask(who, 'DELETE', '/watch/' + own) for who in (None, stranger, password)]
-    check('nobody else changes or deletes it', all(map(no, got)), got)
-    text = {'stringValue': '[]'}
-    got = [save(friend, own, {'list': {'stringValue': 'x' * 40001}}), save(friend, own, {'list': {'integerValue': '1'}}), save(friend, own, {'list': text, 'more': text}), save(friend, own, {'other': text}), save(friend, own, {'list': text, 'at': {'timestampValue': '2020-01-01T00:00:00Z'}}, stamp=None), save(friend, own, stamp=None)]
-    check('only a short text and the time of writing are accepted', all(map(no, got)), got)
-    got = [ask(friend, 'DELETE', '/watch/' + own)]
-    check('the owner of a watchlist can delete it', all(map(yes, got)) and ask(friend, 'GET', '/watch/' + own) == 404, got)
+    # what people keep: one document per Google account in each of these, named after its uid
+    for part, most in (('watch', 40000), ('extras', 60000)):
+        def save(who, uid, fields=None, stamp='at'):
+            """Writes the document the way the page does, with the time filled in by the server."""
+            write = {'update': {'name': 'projects/%s/databases/(default)/documents/%s/%s' % (PROJECT, part, uid), 'fields': fields or {'list': {'stringValue': '[]'}}}}
+            if stamp:
+                write['updateTransforms'] = [{'fieldPath': stamp, 'setToServerValue': 'REQUEST_TIME'}]
+            return ask(who, 'POST', ':commit', {'writes': [write]})
+        own, other, password = 'u-friend@example.com', 'u-stranger@example.com', token('friend@example.com', provider='password')
+        mine = '/%s/%s' % (part, own)
+        got = [save(friend, own), save(friend, own, {'list': {'stringValue': 'x' * most}}), ask(friend, 'GET', mine)]
+        check(part + ': a Google account stores, changes and reads its own', all(map(yes, got)), got)
+        got = [ask(who, 'GET', mine) for who in (None, stranger, password)] + [ask(who, 'GET', '/' + part) for who in (None, stranger, friend)]
+        check(part + ': nobody else reads it, and nobody can list them', all(map(no, got)), got)
+        got = [save(who, own) for who in (None, stranger, password)] + [save(friend, other)] + [ask(who, 'DELETE', mine) for who in (None, stranger, password)]
+        check(part + ': nobody else changes or deletes it', all(map(no, got)), got)
+        text = {'stringValue': '[]'}
+        got = [save(friend, own, {'list': {'stringValue': 'x' * (most + 1)}}), save(friend, own, {'list': {'integerValue': '1'}}), save(friend, own, {'list': text, 'more': text}), save(friend, own, {'other': text}), save(friend, own, {'list': text, 'at': {'timestampValue': '2020-01-01T00:00:00Z'}}, stamp=None), save(friend, own, stamp=None)]
+        check(part + ': only a short text and the time of writing are accepted', all(map(no, got)), got)
+        got = [ask(friend, 'DELETE', mine)]
+        check(part + ': the owner can delete it', all(map(yes, got)) and ask(friend, 'GET', mine) == 404, got)
 
 
 # ---------- the daily update ----------
@@ -116,21 +119,22 @@ def update():
         except SystemExit as e:
             return e.code, out.getvalue()
 
-    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000), 'macro': body(6, 9000)}
+    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000)}
     code, _ = day(one)
-    docs = store.read('market')
+    docs = publish.stored(store)
     check('the first run stores every market', code == 0 and seen['first'] == list(publish.MARKETS) and all(publish.join(docs, m) == one[m] for m in one), (code, sorted(docs)))
+    check('the year of figures is kept apart', sorted(store.read('history')) == ['history-0', 'history-1'] and not any(k.startswith('history') for k in store.read('market')), sorted(store.read('history')))
     check('a large market is cut into parts', docs['tw-0']['n'] >= 2 and all(len(d['gz']) <= publish.PART for d in docs.values()), docs['tw-0']['n'])
     code, text = day(one)
     check('the next run gets the last files back', seen['first'] == [] and seen['had'] == one)
     check('an unchanged market is not written again', code == 0 and text.count('unchanged') == len(publish.MARKETS) and store.read('market')['tw-0']['at'] == docs['tw-0']['at'], text)
-    two = dict(one, tw=body(5, 30000), us='Yahoo answered 429')
+    two = dict(one, tw=body(5, 30000), us='Yahoo answered 429', history=body(8, 5000))
     code, text = day(two)
-    docs = store.read('market')
-    check('a smaller file leaves no old part behind', [k for k in docs if k.startswith('tw-')] == ['tw-0'] and publish.join(docs, 'tw') == two['tw'], sorted(docs))
+    docs = publish.stored(store)
+    check('a smaller file leaves no old part behind', [k for k in docs if k.startswith(('tw-', 'history-'))] == ['tw-0', 'history-0'] and publish.join(docs, 'tw') == two['tw'] and publish.join(docs, 'history') == two['history'], sorted(docs))
     check('a market that failed keeps its data and the run says so', publish.join(docs, 'us') == one['us'] and 'us' in str(code) and 'us: NOT updated' in text, (code, text))
     code, text = day(dict.fromkeys(publish.MARKETS, 'no network'))
-    check('a run without any market changes nothing', store.read('market') == docs and code != 0, code)
+    check('a run without any market changes nothing', publish.stored(store) == docs and code != 0, code)
     store.commit({'market/us-0': dict(docs['us-0'], gz=b'broken')})
     check('a damaged copy is noticed', publish.join(store.read('market'), 'us') is None)
     code, text = day(one)

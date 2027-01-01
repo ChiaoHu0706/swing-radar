@@ -1,19 +1,33 @@
 rules_version = '2';
 // 誰看得到什麼。預設全部拒絕，下面沒寫到的都不行（包括每日更新自己用的 updater/ 和 1.3 版留下的 members/）。
 //   market/   行情資料，任何人都能讀，網站不需要登入；只有每日更新能寫（它用專案的服務帳戶，不經過這份規則）
+//   history/  一年份的籌碼，規定和 market/ 相同。分開放是因為網站每次都讀整個 market/，這一份用到才下載
 //   watch/    自選股，每個 Google 帳號一份，文件名稱是帳號的 uid；只有本人能讀、寫、刪，也不能列出別人的
+//   extras/   存起來的自訂條件與每一檔的股數，規定和 watch/ 相同。分開放是因為舊版的頁面寫回清單時，會把不認得的內容洗掉
 service cloud.firestore {
   match /databases/{database}/documents {
     match /market/{part} {
       allow read: if true;
     }
 
+    match /history/{part} {
+      allow read: if true;
+    }
+
+    function mine(uid) { return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+    // 只收一段有長度上限的文字和寫入時間
+    function tidy(d, most) { return d.keys().hasOnly(['list', 'at']) && d.keys().hasAll(['list', 'at']) && d.list is string && d.list.size() <= most && d.at == request.time; }
+
+    // 100 檔最長約 3 萬字
     match /watch/{uid} {
-      function mine() { return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com'; }
-      // 只收一段有長度上限的文字和寫入時間：100 檔最長約 3 萬字
-      function tidy(d) { return d.keys().hasOnly(['list', 'at']) && d.keys().hasAll(['list', 'at']) && d.list is string && d.list.size() <= 40000 && d.at == request.time; }
-      allow get, delete: if mine();
-      allow create, update: if mine() && tidy(request.resource.data);
+      allow get, delete: if mine(uid);
+      allow create, update: if mine(uid) && tidy(request.resource.data, 40000);
+    }
+
+    // 20 組條件加 200 檔的股數最長約 5 萬字
+    match /extras/{uid} {
+      allow get, delete: if mine(uid);
+      allow create, update: if mine(uid) && tidy(request.resource.data, 60000);
     }
   }
 }

@@ -152,10 +152,12 @@ $old = [ordered]@{}
 $pool = { $script:closes = [ordered]@{ tw = [ordered]@{ '2330' = 1.0; '5347' = 1.0; '9999' = 1.0 }; us = [ordered]@{ AAPL = 1.0 } }; $script:otcCodes = @{ '5347' = 1 } }; & $pool; $old = [ordered]@{}
 $cells = { param($n, $set) $a = @(0..($n - 1) | ForEach-Object { '0' }); foreach ($i in $set.Keys) { $a[$i] = $set[$i] }; '["' + ($a -join '","') + '"]' }
 $t86 = { param($day, $total) '{"stat":"OK","date":"' + $day + '","data":[' + (& $cells 19 @{ 0 = '2330'; 4 = '-1,500,400'; 7 = '400'; 10 = '2,000,000'; 11 = '-499,600'; 18 = $total }) + ',' + (& $cells 19 @{ 0 = '00878'; 4 = '9,000' }) + ']}' }
-$otcDay = { param($day) '{"tables":[{"date":"' + $day + '","data":[' + (& $cells 24 @{ 0 = '5347'; 10 = '3,000'; 13 = '-1,000'; 22 = '0'; 23 = '2,000' }) + ']}]}' }
+$otcDay = { param($day) '{"tables":[{"date":"' + $day + '","data":[' + (& $cells 24 @{ 0 = '5347'; 10 = '3,000'; 13 = '-1,000'; 22 = '-400'; 23 = '1,600' }) + ']}]}' }
 $script:sessions = @(20261230, 20261231); $answers = @{ 'T86`?date=20261230' = & $t86 '20261230' '400'; 'T86`?date=20261231' = & $t86 '20261231' '400'; 'dailyTrade*2026/12/30' = & $otcDay '115/12/30'; 'dailyTrade*2026/12/31' = & $otcDay '115/12/30' }
 $got = @{}; foreach ($r in (Get-MacroChips)) { $got[$r.code] = $r }
 Test-That 'net purchases are in lots, and a day counts once both exchanges have it' (($got['2330'].d -join ',') -eq '20261230' -and "$($got['2330'].foreign) $($got['2330'].trust) $($got['2330'].dealer)" -eq '-1500 2000 -500' -and "$($got['5347'].foreign) $($got['5347'].trust)" -eq '3 -1' -and "$($got['9999'].foreign)" -eq '0' -and $got.Count -eq 3) (ConvertTo-RowJson $got['2330'])
+# PowerShell 7 writes the number -0.0 as -0, Windows PowerShell as 0: the type is what both can check
+Test-That 'a sale of less than half a lot is 0 and not -0' ("$($got['5347'].dealer)" -eq '0' -and $got['5347'].dealer[0] -is [int]) (ConvertTo-RowJson $got['5347'])
 $old = [ordered]@{ 'chip-2330' = [pscustomobject]@{ kind = 'chip'; code = '2330'; d = @(20261230); foreign = @(7); trust = @(8); dealer = @(9) } }; $answers = @{ 'T86`?date=20261231' = & $t86 '20261231' '400'; 'dailyTrade*2026/12/31' = & $otcDay '115/12/31' }
 $r = @(Get-MacroChips | Where-Object { $_.code -eq '2330' })[0]; Test-That 'only the sessions still missing are asked for' (($r.d -join ',') -eq '20261230,20261231' -and ($r.foreign -join ',') -eq '7,-1500') (ConvertTo-RowJson $r)
 $old = [ordered]@{}; $answers['T86`?date=20261231'] = & $t86 '20261231' '9,999'; $script:sessions = @(20261231); $why = Get-Why { Get-MacroChips }; Test-That 'institutions that do not add up are refused' ($why -match 'institutions of 2330 on 20261231 do not add up') $why
@@ -163,6 +165,18 @@ $loan = { param($left) '{"stat":"OK","date":"20261231","tables":[{},{"data":[' +
 $answers = @{ MI_MARGN = & $loan '1,050'; 'margin/balance' = '{"date":"20261231","tables":[{"data":[' + (& $cells 20 @{ 0 = '5347'; 2 = '50'; 3 = '5'; 4 = '3'; 5 = '2'; 6 = '50'; 14 = '1' }) + ']}]}' }
 $r = @(Get-MacroMargin); Test-That 'margin balances are read, and a stock without margin trading gets no row' ((@($r | ForEach-Object { "$($_.code) $($_.long) $($_.short)" } | Sort-Object) -join ',') -eq '2330 1050 25,5347 50 1') (@($r | ForEach-Object { ConvertTo-RowJson $_ }) -join ' ')
 $answers.MI_MARGN = & $loan '1,060'; $why = Get-Why { Get-MacroMargin }; Test-That 'a margin balance that does not add up is refused' ($why -match 'margin balance of 2330') $why
+
+# The year of the same figures: new days come from macro.json, older ones are fetched, known ones are kept, and what nobody knows is null
+$near = [ordered]@{ 'chip-2330' = [pscustomobject]@{ kind = 'chip'; code = '2330'; d = @(20261230, 20261231); foreign = @(5, 6); trust = @(0, 1); dealer = @(2, -3) }; 'chip-5347' = [pscustomobject]@{ kind = 'chip'; code = '5347'; d = @(20261231); foreign = @(8); trust = @(8); dealer = @(8) } }
+$was = [ordered]@{ 'days-chip' = [pscustomobject]@{ kind = 'days'; d = @(20261224, 20261228, 20261230) }; 'chip-2330' = [pscustomobject]@{ kind = 'chip'; code = '2330'; foreign = @(1, 2, 99); trust = @(1, 2, 99); dealer = @(1, 2, 99) } }
+$asked = New-Object Collections.ArrayList; $read = { param($d) [void]$asked.Add($d); if ($d -eq '20261223') { return }; if ('20261222', '20261218', '20261217' -contains $d) { throw 'refused' }; @{ '2330' = @(3, 4, 5) } }
+$w = New-Object Collections.ArrayList; $got = @{}; foreach ($r in (Join-Year 'chip' $chipKeys @(20261222, 20261223, 20261224, 20261228, 20261229, 20261230, 20261231) $was $near $read 0 $w)) { $got[$r.symbol] = ConvertTo-RowJson $r }
+Test-That 'the year of figures: a missing day is asked for once, newest first' (($asked -join ',') -eq '20261229,20261223,20261222' -and $w.Count -eq 1 -and $w[0] -match 'chip of 20261222 could not be read: refused') "$($asked -join ',') $w"
+$asked.Clear(); $w.Clear(); $far = @(Join-Year 'chip' $chipKeys @(20261216, 20261217, 20261218, 20261221, 20261222, 20261231) ([ordered]@{}) $near $read 0 $w)
+Test-That 'the year of figures: one bad day is stepped over, and the host is left alone once it refuses twice' (($asked -join ',') -eq '20261222,20261221,20261218,20261217' -and ($far[0].d -join ',') -eq '20261221,20261231' -and $w.Count -eq 3) "$($asked -join ',') $($far[0].d -join ',') $w"
+Test-That 'the year of figures: today''s file goes before the stored one, and unknown is not zero' ($got['days-chip'] -eq '{"symbol":"days-chip","kind":"days","d":[20261224,20261228,20261229,20261230,20261231]}' -and $got['chip-2330'] -match '"foreign":\[1,2,3,5,6\],"trust":\[1,2,4,0,1\],"dealer":\[1,2,5,2,-3\]' -and $got['chip-5347'] -match '"foreign":\[null,null,0,null,8\]' -and $got['chip-9999'] -eq $null) (@($got.Values) -join ' ')
+$got = @{}; foreach ($r in (Join-Year 'margin' $marginKeys @(20261230, 20261231) ([ordered]@{}) ([ordered]@{}) { param($d) @{ '2330' = @(0, 0) } } $null $w)) { $got[$r.symbol] = ConvertTo-RowJson $r }
+Test-That 'the year of figures: a stock without margin trading gets no row' ($got['margin-2330'] -match '"long":\[0,0\],"short":\[0,0\]' -and $got.Count -eq 2) (@($got.Values) -join ' ')
 
 $fill = @(1..100 | ForEach-Object { & $cells 10 @{ 0 = '115/06/01'; 1 = '1101'; 4 = '1'; 6 = '1' } }) -join ','
 $answers = @{ 'TWT48U_ALL' = '[{"Code":"2330","Date":"1160315","Exdividend":"息","CashDividend":"6.0"},{"Code":"2330","Date":"1151216","Exdividend":"息","CashDividend":"5.0"}]'; 'exright_prepost' = '[]'

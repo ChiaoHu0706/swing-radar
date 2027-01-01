@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.9.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--edge:#cfd6de;--blue:#1c64c4;--pick:#e6f0fc;--track:#e1e7ee;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--edge:#3a4653;--blue:#7fb2f5;--pick:#1c3350;--track:#242b34;--on:#465363}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:20%;font-weight:650}
+td:last-child{background:var(--soft)}
+figure{margin:14px 0 22px}
+figcaption{margin-bottom:6px;font-size:14px;color:var(--mute)}
+.ui{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:14px;border:1px solid var(--line);border-radius:10px;font-size:14px;line-height:1.5}
+.old{background:var(--soft)}
+.box,.sel,.btn{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:3px 11px;border:1px solid var(--edge);border-radius:8px;background:var(--bg);white-space:nowrap}
+.sel::after{content:"";width:7px;height:7px;margin:-4px 0 0 14px;border:solid var(--mute);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.box{min-width:130px;color:var(--mute)}
+.sel i,.small{color:var(--mute);font-style:normal}
+.btn.on{border-color:var(--blue);color:var(--blue)}
+.n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--blue);color:var(--bg);font-size:12px;line-height:18px;text-align:center}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--track)}
+.seg span{padding:3px 11px;border-radius:6px}
+.seg .on{background:var(--on);color:var(--blue);box-shadow:0 1px 2px #0002}
+.old .seg{background:none}
+.old .seg .on{color:inherit}
+@media (prefers-color-scheme:dark){.seg .on{color:#fff}}
+.tag{padding:3px 12px;border:1px solid var(--edge);border-radius:16px;font-size:13px}
+.line{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;padding:2px;border-radius:8px;background:var(--track)}
+.two div{padding:10px 16px;border-radius:6px;line-height:1.45}
+.two b,.two small{display:block}
+.two .on{background:var(--on);color:var(--blue);box-shadow:0 1px 2px #0002}
+@media (prefers-color-scheme:dark){.two .on{color:#fff}}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+:root{--up:#c0332b;--down:#12824a;--warm:#d8760e}
+@media (prefers-color-scheme:dark){:root{--up:#ff7b72;--down:#4cc38a;--warm:#f0a04b}}
+.up{color:var(--up)}.down{color:var(--down)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px 18px;margin-right:auto;font-size:15px}
+.tabs .on{color:var(--blue);border-bottom:2px solid var(--blue)}
+.switch{display:inline-block;width:30px;height:16px;margin-left:6px;border-radius:9px;background:var(--blue);vertical-align:-3px}
+.switch::after{content:"";display:block;width:12px;height:12px;margin:2px 2px 0 16px;border-radius:50%;background:#fff}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%}
+.tiles>div{padding:10px;border:1px solid var(--line);border-radius:10px}
+.tiles svg{display:block;width:100%;height:64px;margin:6px 0}
+.tiles .f{display:flex;justify-content:space-between;gap:6px}
+.sums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;width:100%}
+.sums b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.ends{width:100%}
+.ends>div{display:flex;gap:2px;height:12px;margin-bottom:6px}
+.ends i{border-radius:2px}
+.ends p{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 16px;margin:0;font-size:14px}
+.heat{display:grid;grid-template-columns:minmax(64px,110px) repeat(8,minmax(0,1fr)) 64px;gap:2px;align-items:center;width:100%;font-size:13px;text-align:center;font-variant-numeric:tabular-nums}
+.heat span{padding:5px 0;border-radius:4px}
+.heat b{text-align:left;font-weight:600}
+@media (max-width:560px){.sums{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles>div:last-child{display:none}.heat{grid-template-columns:60px repeat(4,minmax(0,1fr)) 60px}.heat span:nth-of-type(9n+1),.heat span:nth-of-type(9n+2),.heat span:nth-of-type(9n+3),.heat span:nth-of-type(9n+4){display:none}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.9.0</h1>
+<p>2027 年 1 月 1 日。找股票更快、圖看得更多、回測更完整，自選股也能算總損益。</p>
+</div></header>
+<main>
+<h2>找股票和看圖</h2>
+<figure aria-label="搜尋、滑鼠特效開關與圖牆的示意圖">
+<figcaption>分頁右邊多了搜尋和滑鼠特效的開關；清單可以換成圖牆</figcaption>
+<div class="ui"><div class="tabs"><span class="on">波段選股</span><span>自選股</span><span>族群權值</span></div><span class="box"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M7 12.2A5.2 5.2 0 1 0 7 1.8a5.2 5.2 0 0 0 0 10.4ZM10.8 10.8 14 14"/></svg>輝達</span><span>滑鼠特效<i class="switch"></i></span>
+<span class="line"><span class="seg"><span>清單</span><span class="on">圖牆</span></span><span class="seg"><span>1 個月</span><span class="on">3 個月</span><span>半年</span><span>1 年</span><span>週 K</span></span></span>
+<div class="tiles" aria-hidden="true">
+<div><b>甲公司</b> <span class="up">+1.4%</span><svg viewBox="0 0 120 50" preserveAspectRatio="none"><g stroke-width="5"><path stroke="var(--up)" d="M8 42V34M24 36V26M56 28V18M88 20V10M104 14V6"/><path stroke="var(--down)" d="M40 24V32M72 16V24"/></g><path fill="none" stroke="var(--warm)" stroke-width="1.5" d="M4 44 30 38 60 30 90 22 116 15"/></svg><div class="f small"><span>多頭續強</span><b>95 分</b></div></div>
+<div><b>乙公司</b> <span class="up">+0.6%</span><svg viewBox="0 0 120 50" preserveAspectRatio="none"><g stroke-width="5"><path stroke="var(--up)" d="M8 36V24M24 26V14M104 30V22"/><path stroke="var(--down)" d="M40 12V20M56 18V26M72 24V32M88 28V34"/></g><path fill="none" stroke="var(--warm)" stroke-width="1.5" d="M4 40 30 34 60 30 90 29 116 28"/></svg><div class="f small"><span>拉回月線</span><b>100 分</b></div></div>
+<div><b>丙公司</b> <span class="down">−0.9%</span><svg viewBox="0 0 120 50" preserveAspectRatio="none"><g stroke-width="5"><path stroke="var(--up)" d="M8 40V36M24 38V33M56 36V30M72 30V12M88 14V6"/><path stroke="var(--down)" d="M40 32V37M104 7V12"/></g><path fill="none" stroke="var(--warm)" stroke-width="1.5" d="M4 40 30 38 60 35 90 27 116 20"/></svg><div class="f small"><span>帶量突破</span><b>100 分</b></div></div>
+</div></div>
+</figure>
+
+<h2>自選股的持股總覽</h2>
+<figure aria-label="持股總覽的示意圖">
+<figcaption>填了股數就會出現（數字是舉例）</figcaption>
+<div class="ui"><div class="sums"><div><span class="small">市值</span><b>1,000,000</b></div><div><span class="small">最新一天</span><b class="down">−6,000</b></div><div><span class="small">損益</span><b class="up">+80,000</b></div><div><span class="small">全部停損時的損益</span><b class="down">−20,000</b></div></div></div>
+</figure>
+
+<h2>規則回測：先碰到停損還是目標</h2>
+<figure aria-label="停損與目標回測的示意圖">
+<figcaption>換成「停損與目標」時，每條規則的結果（數字是舉例）</figcaption>
+<div class="ui"><span class="seg"><span>持有固定天數</span><span class="on">停損與目標</span></span><span class="seg"><span class="on">全部日子</span><span>分強弱看</span></span>
+<div class="ends"><div aria-hidden="true"><i style="flex:45;background:var(--warm)"></i><i style="flex:30;background:var(--edge)"></i><i style="flex:25;background:var(--blue)"></i></div><p><span>停損 <b>45%</b></span><span>都沒碰到 <b>30%</b></span><span>目標 <b>25%</b></span></p></div></div>
+</figure>
+
+<h2>族群輪動</h2>
+<figure aria-label="族群輪動的示意圖">
+<figcaption>每一格是那一週比全部個股強或弱幾個百分點（數字是舉例）</figcaption>
+<div class="ui"><div class="heat">
+<b>族群一</b><span style="background:color-mix(in srgb,var(--down) 30%,var(--soft))">−3.1</span><span style="background:color-mix(in srgb,var(--down) 18%,var(--soft))">−1.4</span><span style="background:color-mix(in srgb,var(--down) 8%,var(--soft))">−0.5</span><span style="background:color-mix(in srgb,var(--up) 6%,var(--soft))">+0.3</span><span style="background:color-mix(in srgb,var(--up) 14%,var(--soft))">+1.2</span><span style="background:color-mix(in srgb,var(--up) 24%,var(--soft))">+2.6</span><span style="background:color-mix(in srgb,var(--up) 20%,var(--soft))">+2.0</span><span style="background:color-mix(in srgb,var(--up) 34%,var(--soft))">+3.8</span><span class="up">升 12 名</span>
+<b>族群二</b><span style="background:color-mix(in srgb,var(--up) 32%,var(--soft))">+3.5</span><span style="background:color-mix(in srgb,var(--up) 22%,var(--soft))">+2.2</span><span style="background:color-mix(in srgb,var(--up) 12%,var(--soft))">+1.0</span><span style="background:color-mix(in srgb,var(--up) 8%,var(--soft))">+0.6</span><span style="background:color-mix(in srgb,var(--down) 8%,var(--soft))">−0.6</span><span style="background:color-mix(in srgb,var(--down) 16%,var(--soft))">−1.3</span><span style="background:color-mix(in srgb,var(--down) 26%,var(--soft))">−2.7</span><span style="background:color-mix(in srgb,var(--down) 22%,var(--soft))">−2.1</span><span class="down">降 9 名</span>
+</div></div>
+</figure>
+<p class="small">以上是示意圖，實際的樣子請看網站。</p>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.8.1）</th><th>修改後（2.9.0）</th></tr></thead>
+<tbody>
+<tr><th>找個股</th><td data-k="修改前">只能在「波段選股」找，而且只找目前的市場。</td><td data-k="修改後">任何一頁都能搜尋三個市場，可以打代號、中文或英文名稱。</td></tr>
+<tr><th>換下一檔</th><td data-k="修改前">要先關掉，回清單再點。</td><td data-k="修改後">按「上一檔」「下一檔」，順序和清單相同。</td></tr>
+<tr><th>看很多張圖</th><td data-k="修改前">清單只有一條小線。</td><td data-k="修改後">圖牆一頁 20 檔，每一檔都有 K 棒、均線與成交量。</td></tr>
+<tr><th>型態的意思</th><td data-k="修改前">只有名稱。</td><td data-k="修改後">按「?」看怎麼判斷，以及過去出現後的表現。</td></tr>
+<tr><th>K 線圖</th><td data-k="修改前">只有日線、均線與成交量。</td><td data-k="修改後">可以加 RSI、KD、MACD，也可以看週 K。</td></tr>
+<tr><th>法人買賣超</th><td data-k="修改前">只有最近 20 個交易日。</td><td data-k="修改後">可以載入一年的紀錄，半年、1 年與週 K 也看得到。</td></tr>
+<tr><th>自選股</th><td data-k="修改前">只看得到每一檔的漲跌幅。</td><td data-k="修改後">填股數後，合計市值、損益，以及全部碰到停損時的損益。</td></tr>
+<tr><th>族群</th><td data-k="修改前">只有 20 日漲跌的排行。</td><td data-k="修改後">多了最近 8 週的輪動，看哪些轉強、哪些轉弱。</td></tr>
+<tr><th>規則回測</th><td data-k="修改前">只能看持有固定天數的結果。</td><td data-k="修改後">可以改成照停損與目標出場，也可以把大盤強和弱的日子分開看。</td></tr>
+<tr><th>籌碼條件</th><td data-k="修改前">不能回測。</td><td data-k="修改後">可以回測，只用前一個交易日為止的數字。</td></tr>
+<tr><th>自訂條件</th><td data-k="修改前">只存在一台裝置。</td><td data-k="修改後">登入 Google 後和自選股、股數一起同步。</td></tr>
+<tr><th>滑鼠特效</th><td data-k="修改前">要到 Windows 的設定才關得掉。</td><td data-k="修改後">頁面上有開關，會記在這台裝置。</td></tr>
+</tbody>
+</table>
+
+<h2>修正的問題</h2>
+<ul>
+<li><b>登入時自選股可能被清空。</b>同一個瀏覽器開著兩個分頁、都停在「自選股」，第一次用 Google 登入時，兩頁會互相把對方搬走的清單當成刪除，裝置和帳號裡的清單都會不見。2.2.0 以後的版本都有這個問題。</li>
+<li><b>別的分頁登入後，這一頁的星號不見。</b>一頁停在「波段選股」，另一頁第一次登入後，停著的那頁星號會全部消失，再加的自選股也不會進帳號。現在會跟著連上帳號。</li>
+</ul>
+
+<h2>要知道的事</h2>
+<ul>
+<li><b>資料庫的權限規則要和網頁一起發布。</b>沒有發布的話，股數與自訂條件不會同步，籌碼條件也不能回測。</li>
+<li>一年份的籌碼要慢慢補，約一週補滿。補滿前，籌碼條件的回測可能會顯示「次數太少」。這段期間每次更新約多花 3 分鐘。</li>
+<li>一年份的籌碼用到才下載，約多半 MB。</li>
+<li>股數會存到你的帳號裡，網站管理者在後台看得到。不想讓人看到就不要登入，只存在這台裝置。</li>
+<li>Windows 桌面程式用的是同一份畫面，要重新打包並安裝才會換新。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態與停損目標的算法都沒有改，所以候選名單不變。</li>
+<li>權值占比圖與頁首沒有改。已經存起來的自選股、成本與自訂條件照常可以用。</li>
+</ul>
+</main>
+</body>
+</html>
