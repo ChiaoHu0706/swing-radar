@@ -55,6 +55,11 @@
         futuresChg: fut.has(d) && fut.has(days[i + 1]) ? fut.get(d) - fut.get(days[i + 1]) : null, turnover: turn.get(d) ?? null, turnover20: all.length >= 20 && d === last(arr(t.d)) ? mean(all.slice(-20)) : null})).slice(0, 5);
     },
   });
+  // 期貨這次沒有抓到時的說明。daily/macro.ps1 只在抓不到時留這一列，來源恢復後就消失
+  const futuresNote = (macro, flows) => {
+    const r = row(macro, 'futures-note'), x = flows.find((f) => f.futures != null), to = x ? ymd(x.date).slice(5) : ''; if (!r) return null;
+    return {zh: `${r.refused ? '期貨資料來源目前拒絕連線' : '期貨資料這次沒有抓到'}，請自行查證${to && ` ${to} 之後的數字`}`, en: `${r.refused ? 'The futures source refuses the connection at the moment' : 'The futures figures could not be fetched this time'}, please check ${to ? `the days after ${to}` : 'them'} yourself`};
+  };
   dash.calc('flowsOtc', {
     title: L('上櫃法人買賣超', 'OTC flows'), description: L('上櫃三大法人最新一日的買賣超，單位億元。', 'Net purchases of institutions in OTC stocks on the latest day, in NT$100 million.'),
     inputs: ['macro'], fn: (macro) => { const r = row(macro, 'flows-otc'); return r ? [{date: last(arr(r.d)), foreign: last(arr(r.foreign)), trust: last(arr(r.trust)), dealer: last(arr(r.dealer)), total: last(arr(r.total))}] : []; },
@@ -244,7 +249,7 @@
   * 上市（${f0 ? ymd(f0.date) : '缺'}）：外資 ${yi(f0?.foreign)}；投信 ${yi(f0?.trust)}；自營商 ${yi(f0?.dealer)}；合計 ${yi(f0?.total)}
   * 近幾日外資：${F.filter((r) => r.foreign != null).map((r) => `${ymd(r.date).slice(5)} ${yi(r.foreign)}`).join('、') || '缺'}
   * 上櫃（${O ? ymd(O.date) : '缺'}）：外資 ${yi(O?.foreign)}；投信 ${yi(O?.trust)}；自營商 ${yi(O?.dealer)}
-  * 外資臺股期貨未平倉（${x0 ? ymd(x0.date) : '缺'}）：${lots(x0?.futures)}${x0?.futuresChg == null ? '' : turned(x0.futures, x0.futuresChg)}
+  * 外資臺股期貨未平倉（${x0 ? ymd(x0.date) : '缺'}）：${lots(x0?.futures)}${x0?.futuresChg == null ? '' : turned(x0.futures, x0.futuresChg)}${d.futuresNote ? `；${d.futuresNote.zh}` : ''}
   * ${gauge('TWD=X', '美元兌新台幣')}，數字上升代表新台幣貶值
 * **關鍵權值（${ymd(newest('tw'))} 收盤）：** ${big('tw')}
 * **領漲 / 領跌族群（${ymd(newest('tw'))} 漲跌中位數）：** ${ends('tw')}
@@ -298,5 +303,5 @@ ${list('later', '行事曆上沒有重要事件')}
 * **結尾互動：** 文末提出 1 個跨市場討論問題，引導讀者留言交流（例如：「你覺得這次加密貨幣的回調是美股的先行指標，還是獨立洗盤？」）。
 `;
   }
-  App.model.review = {brief, slotNow, SLOTS, taipei, calendar, known, newest, expiries, corr, EVENTS};
+  App.model.review = {brief, slotNow, SLOTS, taipei, calendar, futuresNote, known, newest, expiries, corr, EVENTS};
 })();

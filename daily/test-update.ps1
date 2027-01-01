@@ -219,6 +219,12 @@ $file = Join-Path (Join-Path $work 'last-good') 'macro.json'; $write = { param($
 ${function:Get-MacroFear} = { throw 'down' }
 & $write 20261226; $r = Update-Macro; $t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); Test-That 'a source that fails keeps its last rows' ($r.ok -and $r.rows -eq 25 -and $t -match '"symbol":"kept".*"got":20261226,"d":\[20261225\],"c":\[19\]' -and $r.warnings.Count -eq 1) "$($r.warnings)"
 & $write 20261220; $r = Update-Macro; Test-That 'but not for longer than a week' ($r.ok -and $r.rows -eq 24) "$($r.rows) $($r.warnings)"
+# The page says why there are no newer futures positions. The note is written anew by every run that fails, and goes with the first that does not
+${function:Get-MacroFear} = { New-Row 'r-Fear' 'x' ([ordered]@{ v = 1 }) }; $note = { $r = Update-Macro; "$($r.rows) $([regex]::Matches([IO.File]::ReadAllText((Join-Path $work 'macro.json')), '"futures-note","kind":"note","refused":(true|false)').ForEach({ $_.Groups[1].Value }) -join ',')" }
+${function:Get-MacroFutures} = { throw 'https://x/v1/y : Response status code does not indicate success: 403 (Forbidden).' }; & $write 20261226; $got = & $note; Test-That 'a futures source that refuses is noted as such' ($got -eq '25 true') $got
+$t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); & $write 20261226; [IO.File]::WriteAllText($file, $t); ${function:Get-MacroFutures} = { throw 'the open interest of 20261231 does not add up' }; $got = & $note; Test-That 'another failure is not called a refusal, and the earlier note is gone' ($got -eq '25 false') $got
+$t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); & $write 20261226; [IO.File]::WriteAllText($file, $t); ${function:Get-MacroFutures} = { New-Row 'r-Futures' 'x' ([ordered]@{ v = 1 }) }; $got = & $note; Test-That 'no note once the source answers' ($got -eq '25 ') $got
+${function:Get-MacroFear} = { throw 'down' }
 ${function:Get-MacroPicks} = { throw 'down' }; & $write 20260101; $t = [IO.File]::ReadAllText($file).Replace('"part":"fear"', '"part":"picks"'); [IO.File]::WriteAllText($file, $t)
 $r = Update-Macro; Test-That 'the record of the candidates is kept however long it fails' ($r.ok -and $r.rows -eq 24 -and [IO.File]::ReadAllText((Join-Path $work 'macro.json')) -match '"symbol":"kept"') "$($r.rows) $($r.warnings)"
 foreach ($n in $names[0..4]) { Set-Item "function:Get-Macro$n" { throw 'down' } }

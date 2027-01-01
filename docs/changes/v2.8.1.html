@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.8.1 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+a{color:var(--key)}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:26%;font-weight:650}
+td:last-child{background:var(--soft)}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td[data-k]::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.8.1</h1>
+<p>2027 年 1 月 1 日。外資期貨抓不到新資料時，頁面與覆盤 prompt 會寫明原因。</p>
+</div></header>
+<main>
+<h2>發生了什麼事</h2>
+<p>每日覆盤裡的「外資臺股期貨未平倉」來自期貨交易所。從 2027 年 1 月 1 日起，期交所拒絕 GitHub 機器的連線，而這個網站的每日更新就是在 GitHub 上執行，所以抓不到新的數字。</p>
+<div class="note"><strong>這一版沒有讓新的期貨數字回來。</strong>找過的官方來源都不能用，所以改成寫明原因，請你自己查證。</div>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.8.0）</th><th>修改後（2.8.1）</th></tr></thead>
+<tbody>
+<tr><th>台股籌碼</th><td data-k="修改前">停在舊的數字，還寫著「外資期貨隔天才有數字」。7 天後變成空白。</td><td data-k="修改後">表格下方寫明「期貨資料來源目前拒絕連線，請自行查證 12/31 之後的數字」，附上期交所查詢頁的連結。</td></tr>
+<tr><th>今天的重點</th><td data-k="修改前">沒有數字時，外資期貨那一句直接消失。</td><td data-k="修改後">沒有數字時，寫出抓不到的原因。</td></tr>
+<tr><th>覆盤 prompt</th><td data-k="修改前">只寫舊的數字，或是「缺」。</td><td data-k="修改後">後面加上同一句說明，請 AI 自行查證。</td></tr>
+</tbody>
+</table>
+
+<h2>找過哪些官方來源</h2>
+<table>
+<thead><tr><th>來源</th><th>結果</th></tr></thead>
+<tbody>
+<tr><th>期交所的公開資料介面與下載頁</th><td>拒絕 GitHub 機器的連線。</td></tr>
+<tr><th>政府資料開放平臺</th><td>有登記這份資料，但檔案放在期交所網站，一樣被拒絕。</td></tr>
+<tr><th>證交所、櫃買中心</th><td>公開資料裡沒有期貨未平倉。</td></tr>
+<tr><th>金管會</th><td>只有每個月的統計。</td></tr>
+<tr><th>期貨公會</th><td>只有成交量。</td></tr>
+</tbody>
+</table>
+
+<h2>要知道的事</h2>
+<ul>
+<li>頁面上的期貨數字目前到 12 月 31 日，會留到 1 月 8 日，之後只剩說明。</li>
+<li>要看最新的數字，請到期交所的<a href="https://www.taifex.com.tw/cht/3/futContractsDate">三大法人查詢頁</a>。</li>
+<li>每次更新都會再試。期交所恢復回應後，新的數字會出現，說明也會自動消失。</li>
+<li>如果是因為別的原因抓不到，會寫「期貨資料這次沒有抓到」。</li>
+<li>Windows 桌面程式用的是同一份畫面，要重新打包並安裝才會看到說明。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>三大法人買賣超、成交值等其他台股資料照常更新。</li>
+<li>分數、型態與所有計算方式都沒有改。</li>
+<li>每天更新的時間沒有改。</li>
+</ul>
+</main>
+</body>
+</html>

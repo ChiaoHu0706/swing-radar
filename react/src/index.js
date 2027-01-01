@@ -10,7 +10,7 @@ import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.8.0';
+const VERSION = '2.8.1';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -409,6 +409,10 @@ function buildReview(macro, sets, stocks) {
   const flows = [...new Set([...net.keys(), ...futures.keys(), ...turnover.keys()])].sort((x, y) => y - x).slice(0, 6)
     .map((date) => ({ foreign: null, trust: null, dealer: null, total: null, ...net.get(date), date, futures: futures.get(date)?.foreign ?? null, turnover: turnover.get(date)?.c ?? null }))
     .map((f, i, list) => ({ ...f, futuresChg: f.futures == null || list[i + 1]?.futures == null ? null : f.futures - list[i + 1].futures })).slice(0, 5);
+  // 期貨這次沒有抓到時的說明。daily/macro.ps1 只在抓不到時留這一列，來源恢復後就消失
+  const lost = find('futures-note');
+  const held = flows.find((f) => f.futures != null);
+  const futuresNote = lost ? `${lost.refused ? '期貨資料來源目前拒絕連線' : '期貨資料這次沒有抓到'}，請自行查證${held ? ` ${day(held.date)} 之後的數字` : ''}` : '';
   const turnover20 = meanOf([...turnover.values()].map((r) => r.c), 20);
   const otc = last(series(find('flows-otc'), ['foreign', 'trust', 'dealer'])) ?? null;
 
@@ -438,7 +442,7 @@ function buildReview(macro, sets, stocks) {
   }).sort((a, b) => a.at - b.at);
 
   const news = macro.filter((r) => r.kind === 'news').map((r) => ({ key: r.symbol, topic: r.topic, at: Date.parse(r.at), title: r.title, source: r.source, url: /^https:\/\//.test(r.url) ? r.url : null })).sort((a, b) => b.at - a.at);
-  return { gauges, mood, flows, turnover20, otc, leaders, heavy, links: buildLinks(sets), events, known: knownUntil(macro), news };
+  return { gauges, mood, flows, futuresNote, turnover20, otc, leaders, heavy, links: buildLinks(sets), events, known: knownUntil(macro), news };
 }
 
 // 每月固定的結算日。guess 是依規則推算的日期，遇假日會提前或順延
@@ -481,7 +485,7 @@ const readManual = (text, today) => {
 
 // 每個數字都附日期，抓不到的寫「缺」。內容和 site/model-review.js 的 brief 相同，改的時候兩邊一起改
 function composeBrief(review, { slot, etf, liq }, now) {
-  const { mood, flows, turnover20, otc, leaders, heavy, links } = review;
+  const { mood, flows, futuresNote, turnover20, otc, leaders, heavy, links } = review;
   const lack = '缺（本站沒有可靠的自動來源，請先上網查證；查不到就註明資料缺漏，不要推測）';
   const typed = (text) => (text.trim() ? `${text.trim()}（${stamp(now).slice(0, 10)} 手動填入）` : lack);
   const val = (v, digits) => (v == null ? '缺' : num(v, digits));
@@ -582,7 +586,7 @@ function composeBrief(review, { slot, etf, liq }, now) {
   * 上市（${net ? fullDay(net.date) : '缺'}）：外資 ${bought(net?.foreign)}；投信 ${bought(net?.trust)}；自營商 ${bought(net?.dealer)}；合計 ${bought(net?.total)}
   * 近幾日外資：${flows.filter((f) => f.foreign != null).map((f) => `${day(f.date)} ${bought(f.foreign)}`).join('、') || '缺'}
   * 上櫃（${otc ? fullDay(otc.date) : '缺'}）：外資 ${bought(otc?.foreign)}；投信 ${bought(otc?.trust)}；自營商 ${bought(otc?.dealer)}
-  * 外資臺股期貨未平倉（${held ? fullDay(held.date) : '缺'}）：${lots(held?.futures)}${held?.futuresChg == null ? '' : turned(held.futures, held.futuresChg)}
+  * 外資臺股期貨未平倉（${held ? fullDay(held.date) : '缺'}）：${lots(held?.futures)}${held?.futuresChg == null ? '' : turned(held.futures, held.futuresChg)}${futuresNote && `；${futuresNote}`}
   * ${gauge('TWD=X', '美元兌新台幣')}，數字上升代表新台幣貶值
 * **關鍵權值（${session('tw')} 收盤）：** ${big('tw')}
 * **領漲 / 領跌族群（${session('tw')} 漲跌中位數）：** ${ends('tw')}
@@ -3261,7 +3265,7 @@ const useAgenda = () => {
 const GaugeMove = ({ gauge: g, span = 'chg', label }) => <Move label={label} value={g[span]} digits={g.unit ? 1 : 2} unit={g.moveUnit} />;
 const Sentences = ({ parts }) => parts.filter((p) => p.length).map((p, i) => <span key={i}>{p.map((x, k) => <Fragment key={k}>{k > 0 && '、'}{x}</Fragment>)}。</span>);
 function Glance() {
-  const { gauges, mood, flows, leaders } = useSelector((s) => s.radar.review);
+  const { gauges, mood, flows, futuresNote, leaders } = useSelector((s) => s.radar.review);
   const { list, current } = useAgenda();
   const by = Object.fromEntries(gauges.map((g) => [g.key, g]));
   const quote = (key, full) => {
@@ -3286,7 +3290,7 @@ function Glance() {
     ['台股', [
       [...quote('^TWII', true), ...quote('otc')],
       net ? [bought('外資', net.foreign), bought('投信', net.trust), <>{bought('自營商', net.dealer)}{late(net)}</>] : [],
-      held ? [<>外資期貨{netLots(held.futures)}{held.futuresChg != null && `，較前一日${netTurn(held.futures, held.futuresChg)}`}{late(held)}</>] : [],
+      held ? [<>外資期貨{netLots(held.futures)}{held.futuresChg != null && `，較前一日${netTurn(held.futures, held.futuresChg)}`}{late(held)}</>] : futuresNote ? [<>外資期貨：{futuresNote}</>] : [],
       ends('tw'),
     ]],
     ['美股', [quote('^GSPC', true), [...quote('^IXIC'), ...quote('^SOX'), ...quote('^DJI')], ends('us')]],
@@ -3408,7 +3412,7 @@ const Jump = ({ page, parts }) => (
   </nav>
 );
 function Review() {
-  const { mood, flows, turnover20, otc } = useSelector((s) => s.radar.review);
+  const { mood, flows, futuresNote, turnover20, otc } = useSelector((s) => s.radar.review);
   const days = flows.filter((f) => f.total != null);
   const total = (k) => signed(days.reduce((all, f) => all + f[k], 0), 1, '');
   return (
@@ -3444,11 +3448,12 @@ function Review() {
               </div>
             </List.Item>
           )} />
+        {futuresNote && <p className="small">{futuresNote}。查詢：<Typography.Link href="https://www.taifex.com.tw/cht/3/futContractsDate" target="_blank" rel="noopener noreferrer">期交所三大法人</Typography.Link></p>}
         <p className="muted small">
           {days.length > 1 && `近 ${days.length} 日合計：外資 ${total('foreign')}、投信 ${total('trust')}、自營商 ${total('dealer')}。`}
           {turnover20 != null && `成交值 20 日均值 ${num(turnover20, 0)}。`}
           {otc && `上櫃 ${day(otc.date)}：外資 ${signed(otc.foreign, 1, '')}、投信 ${signed(otc.trust, 1, '')}、自營商 ${signed(otc.dealer, 1, '')}。`}
-          {flows[0]?.total != null && flows[0].futures == null && '外資期貨隔天才有數字。'}
+          {!futuresNote && flows[0]?.total != null && flows[0].futures == null && '外資期貨隔天才有數字。'}
         </p>
       </Card>
       <Agenda />

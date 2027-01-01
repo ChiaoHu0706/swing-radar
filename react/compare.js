@@ -430,7 +430,7 @@ const briefOf = (from, rows, form, now) => {
   const known = { ...from, macro: rows, all: ratedBy(from).all };
   const calc = (id) => (known[id] ||= calcs[id].fn(...calcs[id].inputs.map(calc)));
   const data = Object.fromEntries(['cross', 'mood', 'flows', 'flowsOtc', 'leaders', 'heavy', 'news', 'corr'].map((id) => [id, calc(id)]));
-  return review.brief(form, { ...data, calendar: review.calendar(rows, known.all, now), known: review.known(rows), newest: review.newest(known.all) }, now);
+  return review.brief(form, { ...data, calendar: review.calendar(rows, known.all, now), known: review.known(rows), futuresNote: review.futuresNote(rows, data.flows), newest: review.newest(known.all) }, now);
 };
 let briefs = 0;
 const lines = new Set();
@@ -502,6 +502,13 @@ const justOver = agenda([fomc], at(2027, 1, 28, 12), '開完會 17 小時');
 says('剛開完的 FOMC', justOver.past, '01/28 03:00｜美國 FOMC 利率決策');
 says('剛開完、還不知道下一次', justOver.later, '下一次 FOMC 日期：缺');
 says('沒有財報', lost.later, '大型公司財報：近 10 天沒有列出');
+// 期貨這次沒有抓到：寫出原因，有舊數字時也寫是哪一天之後要查
+const futuresLine = (what, refused, rows) => brief(`期貨${what}`, { rows: [...rows, { symbol: 'futures-note', kind: 'note', refused }] }).find((x) => x.includes('外資臺股期貨未平倉'));
+const noFutures = without((r) => r.symbol === 'futures');
+says('期貨來源拒絕連線', futuresLine('來源拒絕連線', true, macro), '；期貨資料來源目前拒絕連線，請自行查證 09/17 之後的數字');
+says('期貨來源拒絕連線，舊數字也過期了', futuresLine('來源拒絕連線，沒有舊數字', true, noFutures), '（缺）：缺；期貨資料來源目前拒絕連線，請自行查證');
+says('期貨因為別的原因沒有抓到', futuresLine('沒有抓到', false, noFutures), '（缺）：缺；期貨資料這次沒有抓到，請自行查證');
+expect('期貨抓得到時不寫說明', brief('期貨正常').some((x) => /期貨資料(來源|這次)/.test(x)), false);
 says('台指期結算當天早上', agenda([], at(2027, 1, 20, 1), '結算日').soon, '01/20｜台指期與選擇權月結算（推算日');
 
 // 只有 Firebase 版會清掉隔天的自填內容，這裡直接檢查結果

@@ -32,7 +32,7 @@
   draw('glance', (box) => {
     const s = dash.data('cross');
     if (s.status !== 'ok') return box.replaceChildren(...(s.status === 'error' ? [el('p', {className: 'sw-muted', textContent: fail()})] : []));
-    const by = Object.fromEntries(s.data.map((r) => [r.key, r])), m = ok('mood')?.[0], flows = ok('flows') || [], f = flows.find((r) => r.total != null), x = flows.find((r) => r.futures != null), lead = ok('leaders') || [], cal = ok('calendar') || [];
+    const by = Object.fromEntries(s.data.map((r) => [r.key, r])), m = ok('mood')?.[0], flows = ok('flows') || [], f = flows.find((r) => r.total != null), x = flows.find((r) => r.futures != null), lead = ok('leaders') || [], cal = ok('calendar') || [], lost = R.futuresNote(ok('macro') || [], flows);
     const quote = (key, value) => { const r = by[key]; return r ? [[`${L(r.name, r.en)} `, ...(value ? [`${fix(r.close, places(r))}${r.unit} `] : []), move(r)]] : []; };
     const ends = (k) => { const up = lead.find((r) => r.market === k && r.side === 'up'), down = lead.filter((r) => r.market === k && r.side === 'down').at(-1); return up && down ? [[L('最強族群 ', 'Strongest group '), `${T(up.name)} `, num(pct(up.chg), up.chg), L('，最弱 ', ', weakest '), `${T(down.name)} `, num(pct(down.chg), down.chg)]] : []; };
     const yi = (zh, en, v) => (v == null ? [] : [[L(zh, `${en} `), num(L(`${v > 0 ? '買超' : v < 0 ? '賣超' : '持平'} ${fix(Math.abs(v), 1)} 億`, sign(v, 1)), v)]]);
@@ -42,7 +42,7 @@
     const soon = cal.filter((r) => r.when === 'soon'), key = [...soon.filter((r) => r.high), ...soon.filter((r) => !r.high && r.type === 'data'), ...soon.filter((r) => !r.high && r.type !== 'data')].slice(0, 4).sort((a, b) => a.at - b.at);
     const lines = [
       ['tw', part([...quote('^TWII', true), ...at('^TWII')], [...quote('otc')], f ? [...yi('外資', 'Foreign', f.foreign), ...yi('投信', 'trusts', f.trust), ...yi('自營商', 'dealers', f.dealer), ...(late(f, '^TWII') ? [[late(f, '^TWII')]] : [])] : [],
-        x ? [[L(`外資期貨淨${x.futures >= 0 ? '多' : '空'}單 ${fix(Math.abs(x.futures), 0)} 口`, `Foreign futures net ${x.futures >= 0 ? 'long' : 'short'} ${fix(Math.abs(x.futures), 0)}`), ...(x.futuresChg == null ? [] : [L('，淨部位較前一日 ', ', net change '), num(sign(x.futuresChg, 0), x.futuresChg)])]] : [], ends('tw'))],
+        x ? [[L(`外資期貨淨${x.futures >= 0 ? '多' : '空'}單 ${fix(Math.abs(x.futures), 0)} 口`, `Foreign futures net ${x.futures >= 0 ? 'long' : 'short'} ${fix(Math.abs(x.futures), 0)}`), ...(x.futuresChg == null ? [] : [L('，淨部位較前一日 ', ', net change '), num(sign(x.futuresChg, 0), x.futuresChg)])]] : lost ? [[L(`外資期貨：${lost.zh}`, lost.en)]] : [], ends('tw'))],
       ['us', part([...quote('^GSPC', true), ...at('^GSPC')], [...quote('^IXIC'), ...quote('^SOX'), ...quote('^DJI')], ends('us'))],
       ['crypto', part([...(['BTC', 'ETH'].flatMap((k) => { const r = by[k]; return !r ? [] : r.live == null ? quote(k, true) : [[`${L(r.name, r.en)} ${fix(r.live)} `, L('24 小時 ', '24h '), num(pct(r.live24, 2), r.live24)]]; }))], m?.fear == null ? [] : [[L('恐懼與貪婪指數 ', 'Fear and greed index '), el('b', {textContent: String(m.fear)}), m.fearWeek == null ? '' : L(`，一週前 ${m.fearWeek}`, `, ${m.fearWeek} a week ago`)]], m?.rateBtc == null ? [] : [[L('BTC 資金費率 ', 'BTC funding '), el('b', {textContent: pct(m.rateBtc, 4)})]])],
       ['macro', part([...quote('^TNX', true)], [...quote('DX-Y.NYB', true), ...quote('^VIX', true), ...quote('TWD=X', true)])],
@@ -107,7 +107,7 @@
   // ---------- 台股籌碼 ----------
   table('flows', 'flows', 7, (rows) => rows.map((r) => row(r.date, td(MD(day(r.date)), 't'), ...['foreign', 'trust', 'dealer', 'total'].map((k) => td(sign(r[k], 1), tint(r[k]))), td(r.futures == null ? '—' : sign(r.futures, 0), tint(r.futures)), td(fix(r.turnover, 0)))));
   draw('flowNote', (n) => {
-    const o = ok('flowsOtc')?.[0], f = ok('flows')?.[0], bits = [], days = (ok('flows') || []).filter((r) => r.total != null), all = (k) => sign(d3.sum(days, (r) => r[k]), 1);
+    const o = ok('flowsOtc')?.[0], f = ok('flows')?.[0], lost = R.futuresNote(ok('macro') || [], ok('flows') || []), bits = lost ? [L(`${lost.zh}。`, `${lost.en}.`)] : [], days = (ok('flows') || []).filter((r) => r.total != null), all = (k) => sign(d3.sum(days, (r) => r[k]), 1);
     if (days.length > 1) bits.push(L(`近 ${days.length} 日合計：外資 ${all('foreign')}、投信 ${all('trust')}、自營商 ${all('dealer')} 億元。`, `Over ${days.length} days: foreign ${all('foreign')}, trusts ${all('trust')}, dealers ${all('dealer')}.`));
     if (f?.futuresChg != null) bits.push(L(`外資台指期淨部位較前一日 ${sign(f.futuresChg, 0)} 口。`, `Foreign net futures changed by ${sign(f.futuresChg, 0)} contracts from the day before.`));
     if (f?.turnover20 != null) bits.push(L(`成交值 20 日均值 ${fix(f.turnover20, 0)} 億元。`, `20-day average turnover is ${fix(f.turnover20, 0)}.`));
@@ -207,7 +207,7 @@
   App.view.composePrompt = (form) => {
     const d = Object.fromEntries(NEED.map((id) => [id, ok(id) || []])), macro = ok('macro'), all = ok('all');
     if (!d.cross.length) return '';
-    return R.brief(form, {...d, calendar: macro && all ? R.calendar(macro, all, Date.now()) : [], known: macro && R.known(macro), newest: all && R.newest(all)});
+    return R.brief(form, {...d, calendar: macro && all ? R.calendar(macro, all, Date.now()) : [], known: macro && R.known(macro), futuresNote: macro && R.futuresNote(macro, d.flows), newest: all && R.newest(all)});
   };
   draw('prompt', (area) => { const text = App.view.composePrompt(App.view.review); if (area.value !== text) area.value = text; });
   draw('promptSize', (n) => { const len = App.view.composePrompt(App.view.review).length; n.textContent = len ? L(`共 ${d3.format(',')(len)} 字`, `${d3.format(',')(len)} characters`) : L('資料還沒載入', 'Data not loaded yet'); });

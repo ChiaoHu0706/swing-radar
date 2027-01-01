@@ -120,6 +120,8 @@ function Get-MacroOtcFlows {
 }
 # Open interest of TAIEX futures, long minus short, in contracts. The exchange's open data holds the latest session only, so the days add up from run to run.
 # The file is written early in the morning after. The web page had the figures by the afternoon, but it wants a browser check since January 2027 and is left alone.
+# Since then the exchange also refuses the machines of GitHub, at every address: this one, the web page and the download registered as data.gov.tw/dataset/11596.
+# No other official source has these positions, so Update-Macro notes why they are missing, and every run asks again.
 function Get-MacroFutures {
   $new = @{}
   foreach ($x in (Get-Items 'https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate' 3000)) {
@@ -231,6 +233,8 @@ function Update-Macro {
       $kept = @($old.Values | Where-Object { $_.part -eq $part -and ([int]$_.got -ge $oldest -or $keepers -contains $part) }); foreach ($r in $kept) { [void]$rows.Add($r) }
       if ($part -eq 'turnover' -and $kept.Count) { $script:sessions = @($kept[0].d) }
       $why = $_.Exception; while ($why.InnerException) { $why = $why.InnerException }; [void]$warn.Add("$part failed, $($kept.Count) earlier rows kept: $($why.Message)")
+      # Tells the page and the prompt why there are no newer positions. Without "part" it is not kept for the next run, so it goes as soon as the source answers
+      if ($part -eq 'futures') { [void]$rows.Add((New-Row 'futures-note' 'note' ([ordered]@{ refused = $why.Message -match '\b403\b' }))) }
     }
   }
   if ($fresh -lt $parts.Count - 6) { throw "only $fresh of $($parts.Count) parts answered: $($warn -join ' | ')" }
