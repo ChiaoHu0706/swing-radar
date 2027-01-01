@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.6.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.6.0</h1>
+<p>2027 年 1 月 1 日。K 線圖、自訂選股條件、規則回測，以及台股基本面。</p>
+</div></header>
+<main>
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.5.0）</th><th>修改後（2.6.0）</th></tr></thead>
+<tbody>
+<tr><th>走勢圖</th><td data-k="修改前">只有收盤、月線、季線三條線，固定 120 個交易日。</td><td data-k="修改後">K 線圖，附成交量、停損與目標參考、除權息位置，台股再加上三大法人買賣超。期間可以選 1 個月到 1 年。</td></tr>
+<tr><th>篩選個股</th><td data-k="修改前">只能用內建的候選規則，加上族群與型態。</td><td data-k="修改後">從 32 種條件自己組合，例如「RSI 50 到 70、外資連買至少 3 天、不是處置股」，可以取名存起來。</td></tr>
+<tr><th>規則有沒有用</th><td data-k="修改前">只有上線後每天的紀錄，還在累積。</td><td data-k="修改後">把內建規則和自己的條件套回過去約一年半，和同一天全部個股的平均比，並畫出誤差範圍。</td></tr>
+<tr><th>台股基本面</th><td data-k="修改前">沒有。</td><td data-k="修改後">本益比、殖利率、淨值比、月營收、每股盈餘、營業利益率、大戶持股、股東人數，也能當成篩選條件。</td></tr>
+<tr><th>分頁名稱</th><td data-k="修改前">候選成績</td><td data-k="修改後">成績與回測，裡面分成「每天的紀錄」和「規則回測」。</td></tr>
+<tr><th>每日更新</th><td data-k="修改前">21 個部分。</td><td data-k="修改後">25 個部分，多了月營收、本益比、每股盈餘與股權分散表。</td></tr>
+</tbody>
+</table>
+
+<div class="note"><strong>回測目前的結果：</strong>內建的候選規則 20 個交易日後，台股比平均多 2.7 個百分點（誤差 ±3.1）、美股多 0.3（±1.8）、加密貨幣少 1.0（±6.8）。三個市場都在誤差範圍內，還不能說這套規則有效。</div>
+
+<h2>怎麼用</h2>
+<ul>
+<li><strong>K 線圖：</strong>點開任何一檔就看得到。游標移到圖上，或按左右鍵，看那一天的開高低收與成交量。</li>
+<li><strong>自訂條件：</strong>「波段選股」按「自訂條件」，從範例開始最快。每個條件都要符合才會列出來。</li>
+<li><strong>規則回測：</strong>在自訂條件按「用過去的資料測試」，或到「成績與回測」分頁。橫線碰到中間的直線，表示差距可能只是碰巧。</li>
+</ul>
+
+<h2>要知道的限制</h2>
+<ul>
+<li>籌碼、處置股、基本面與除權息日沒有過去的資料，回測時會略過並註明。</li>
+<li>回測的名單是用現在追蹤的個股往回算，已經下市的不在裡面，所以平均會偏高。沒有計入股利、手續費與稅。</li>
+<li>自訂條件存在這台裝置，還沒有跟著 Google 帳號同步。網站和 Windows 桌面程式也是各存各的。</li>
+<li>Windows 桌面程式要重新打包並安裝，才會有這些新功能。</li>
+<li>營收、每股盈餘與大戶持股只抓得到最新一期，歷史從這一版開始累積。「比上週」要等第二週才會出現。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態、停損與目標的算法都沒有改。</li>
+<li>自選股、帳號同步與資料庫的存取規則不用動。</li>
+</ul>
+</main>
+</body>
+</html>

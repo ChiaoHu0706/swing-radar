@@ -92,8 +92,8 @@ app.whenReady().then(async () => {
   check('換過螢幕，視窗仍在畫面裡', inside(win) && Math.abs(win.getBounds().width - 900) < 3, win.getBounds());
   check('視窗標題', win.getTitle() === '波段雷達 Swing Radar', win.getTitle());
   await until('視窗顯示出來', () => win.isVisible());
-  await until('加密貨幣現價', async () => (await text()).includes('現價 110'));
-  for (const tab of ['自選股', '族群權值', '每日覆盤', '候選成績', '波段選股']) {
+  await until('加密貨幣現價', () => run("const x = document.querySelectorAll('.markets button')[2].innerText; return x.includes('110') && x.includes('現價')"));
+  for (const tab of ['自選股', '族群權值', '每日覆盤', '成績與回測', '波段選股']) {
     await run(`press('${tab}', '[role=tab]')`);
     await wait(200);
     check(`「${tab}」打得開`, await run(`return document.querySelector('[role=tab][aria-selected=true]').textContent.includes('${tab}') && document.querySelector('[role=tabpanel]').innerText.length > 30`));

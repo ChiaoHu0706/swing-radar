@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.6.2 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+figure{margin:16px 0}
+figcaption{margin-bottom:6px;font-size:14px;color:var(--mute)}
+.tile{display:inline-grid;max-width:100%;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#0e2238;font-variant-numeric:tabular-nums;line-height:20px;white-space:nowrap}
+.tile small{font-size:13px;color:#55606d}
+.tile .down{color:#0a7f3f}
+.old{grid-auto-flow:column;align-items:baseline;gap:8px}
+.old b{font-size:17px;line-height:24px}
+.new{grid-template-columns:auto 96px;gap:0 16px}
+.new b{margin-right:8px;font-size:21px;line-height:28px}
+.new span{font-size:14px}
+.new svg{width:96px;height:24px;align-self:center}
+.new path{fill:none;stroke:#1c64c4;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.end{text-align:right}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}.old small:nth-of-type(n+3){display:none}.new{grid-template-columns:auto}.new .end,.new svg{display:none}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.6.2</h1>
+<p>2027 年 1 月 1 日。最上面那一列加大，資訊更詳細。</p>
+</div></header>
+<main>
+<h2>頁首長什麼樣子</h2>
+<figure>
+<figcaption>修改前（以台股為例）</figcaption>
+<div class="tile old"><small>台股</small><b>38,835.27</b><small class="down">−0.62%</small><small>加權指數</small><small>12/31</small></div>
+</figure>
+<figure>
+<figcaption>修改後</figcaption>
+<div class="tile new">
+<small>台股　加權指數　12/31 收盤</small><small class="end">60 日 <span class="down">−19.9%</span></small>
+<div><b>38,835.27</b><span class="down">−0.62%　−240.64</span></div>
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0,12 L8,8 L16,20 L24,16 L32,34 L40,30 L48,62 L54,48 L62,70 L70,58 L78,74 L86,66 L93,78 L100,84"/></svg>
+</div>
+</figure>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.6.1）</th><th>修改後（2.6.2）</th></tr></thead>
+<tbody>
+<tr><th>高度</th><td data-k="修改前">電腦 56 像素，手機 67。</td><td data-k="修改後">電腦 80 像素，手機 84。</td></tr>
+<tr><th>漲跌</th><td data-k="修改前">只有百分比。</td><td data-k="修改後">百分比之外，再加漲跌點數。</td></tr>
+<tr><th>資料時間</th><td data-k="修改前">只寫日期，手機上看不到。</td><td data-k="修改後">寫出是哪一天的收盤，或是現價。手機也看得到日期。</td></tr>
+<tr><th>近 60 日</th><td data-k="修改前">沒有。</td><td data-k="修改後">寬的螢幕多了近 60 個交易日的漲跌與走勢。</td></tr>
+<tr><th>分頁名稱</th><td data-k="修改前">14 像素。窄的手機上，最後一個分頁會被收起來。</td><td data-k="修改後">電腦與平板 16 像素。窄的手機上，五個分頁都看得到。</td></tr>
+</tbody>
+</table>
+
+<h2>要知道的事</h2>
+<ul>
+<li>頁首變高，1440×900 的螢幕，第一個畫面看得到的台股從 10 檔變成 9 檔。</li>
+<li>螢幕越窄，顯示的項目越少。寬不到 410 像素的手機，以及直放的平板，只有漲跌幅，沒有點數。</li>
+<li>加密貨幣是比特幣的現價，漲跌是和 24 小時前比。近 60 日是用每天的收盤計算。</li>
+<li>Windows 桌面程式用的是同一份畫面，要重新打包並安裝才會換新。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>點市場一樣是切換整個網站看的市場。</li>
+<li>整頁的 K 線圖仍然放得進第一個畫面。</li>
+<li>分數、資料來源與每日更新都沒有改。</li>
+</ul>
+</main>
+</body>
+</html>

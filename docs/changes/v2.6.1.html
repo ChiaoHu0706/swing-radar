@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.6.1 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa;--up:#c92a31}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26;--up:#f0696c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+.place{margin:16px 0;padding:16px 20px;border:1px solid var(--line);border-radius:12px}
+.bar{position:relative;height:12px;margin:0 6px 6px;background:linear-gradient(var(--line),var(--line)) center/100% 4px no-repeat}
+.bar *{position:absolute}
+.bar i{top:4px;left:33.3%;width:11.7%;height:4px;background:var(--up)}
+.bar u{top:0;left:33.3%;width:2px;height:12px;background:var(--mute)}
+.bar b{top:0;left:45%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--up);box-shadow:0 0 0 2px var(--bg)}
+.ends{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.place p{margin:10px 0 0;font-size:14px;color:var(--mute)}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.6.1</h1>
+<p>2027 年 1 月 1 日。四個頁面重新排版，期貨資料換了來源。</p>
+</div></header>
+<main>
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.6.0）</th><th>修改後（2.6.1）</th></tr></thead>
+<tbody>
+<tr><th>頁首</th><td data-k="修改前">占掉約五分之一的畫面，下面又重複一次指數。</td><td data-k="修改後">縮成一列。電腦上的高度從 184 變成 56 像素，手機從 190 變成 67。</td></tr>
+<tr><th>波段選股（電腦）</th><td data-k="修改前">第一個畫面看得到 3 檔台股。</td><td data-k="修改後">看得到 10 檔。大盤位置與「今天的變化」收成一條，按了才展開名單。</td></tr>
+<tr><th>波段選股（手機）</th><td data-k="修改前">要滑超過一個畫面，才看得到第一檔。</td><td data-k="修改後">第一個畫面就有 4 檔台股。</td></tr>
+<tr><th>清單的欄位</th><td data-k="修改前">分數長條，前幾名都是滿分，看不出差別。</td><td data-k="修改後">換成「60 日強弱」與「離停損」，分數只留數字。</td></tr>
+<tr><th>自選股</th><td data-k="修改前">停損、目標和位置是分開的文字，手機上每檔很高。</td><td data-k="修改後">用一條橫線畫出現價在停損和目標之間的哪裡。手機上每檔的高度少了六成。</td></tr>
+<tr><th>個股整頁</th><td data-k="修改前">筆電的第一個畫面放不下整張 K 線圖。</td><td data-k="修改後">圖的高度配合螢幕，重點數字移到圖的右邊。手機與平板多了跳到各段的按鈕。</td></tr>
+<tr><th>期貨未平倉</th><td data-k="修改前">抓期交所網站的下載頁，2027 年 1 月 1 日起被擋下。</td><td data-k="修改後">改用期貨交易所的公開資料介面。</td></tr>
+</tbody>
+</table>
+
+<h2>自選股的橫線怎麼看</h2>
+<div class="place">
+<div class="bar" role="img" aria-label="左端是停損，右端是目標，直線是成本，圓點是現在的價格"><i></i><u></u><b></b></div>
+<div class="ends"><span>停損 358.2（−21.2%）</span><span>目標 573.5（+26.2%）</span></div>
+<p>左端是停損，右端是目標，直線是你的成本，圓點是現在的價格。圓點在直線右邊就是賺錢。百分比是從現在的價格算起，還要漲跌多少才會碰到。</p>
+</div>
+
+<div class="note"><strong>期貨的數字會比以前晚一天。</strong>新的介面隔天清晨才更新，所以當天的外資期貨未平倉，要到隔天下午那次更新才會出現。頁面與覆盤 prompt 都會標出是哪一天的。</div>
+
+<h2>怎麼用</h2>
+<ul>
+<li><strong>今天的變化：</strong>按「新進候選」「掉出候選」或「型態改變」展開名單，再按一次收起來。</li>
+<li><strong>離停損：</strong>最新收盤到停損參考的距離，也就是 2 倍的平均每日波幅。數字越大，代表波動越大。</li>
+<li><strong>手機改成本：</strong>按「成本」那一格再輸入，按 Enter 或點別處就存好。</li>
+<li><strong>Windows 桌面程式：</strong>用的是同一份畫面，要重新打包並安裝才會換新。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態、停損與目標的算法都沒有改。</li>
+<li>權值占比圖維持原本的設計。</li>
+<li>點個股仍然先開右側預覽，再從「看整頁」打開整頁。</li>
+<li>自選股、帳號同步與資料庫的存取規則不用動。</li>
+</ul>
+</main>
+</body>
+</html>

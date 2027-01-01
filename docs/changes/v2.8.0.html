@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.8.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--edge:#cfd6de;--blue:#1c64c4;--pick:#e6f0fc;--track:#e1e7ee;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--edge:#3a4653;--blue:#7fb2f5;--pick:#1c3350;--track:#242b34;--on:#465363}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:20%;font-weight:650}
+td:last-child{background:var(--soft)}
+figure{margin:14px 0 22px}
+figcaption{margin-bottom:6px;font-size:14px;color:var(--mute)}
+.ui{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:14px;border:1px solid var(--line);border-radius:10px;font-size:14px;line-height:1.5}
+.old{background:var(--soft)}
+.box,.sel,.btn{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:3px 11px;border:1px solid var(--edge);border-radius:8px;background:var(--bg);white-space:nowrap}
+.sel::after{content:"";width:7px;height:7px;margin:-4px 0 0 14px;border:solid var(--mute);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.box{min-width:130px;color:var(--mute)}
+.sel i,.small{color:var(--mute);font-style:normal}
+.btn.on{border-color:var(--blue);color:var(--blue)}
+.n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--blue);color:var(--bg);font-size:12px;line-height:18px;text-align:center}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--track)}
+.seg span{padding:3px 11px;border-radius:6px}
+.seg .on{background:var(--on);color:var(--blue);box-shadow:0 1px 2px #0002}
+.old .seg{background:none}
+.old .seg .on{color:inherit}
+@media (prefers-color-scheme:dark){.seg .on{color:#fff}}
+.tag{padding:3px 12px;border:1px solid var(--edge);border-radius:16px;font-size:13px}
+.line{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;padding:2px;border-radius:8px;background:var(--track)}
+.two div{padding:10px 16px;border-radius:6px;line-height:1.45}
+.two b,.two small{display:block}
+.two .on{background:var(--on);color:var(--blue);box-shadow:0 1px 2px #0002}
+@media (prefers-color-scheme:dark){.two .on{color:#fff}}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.8.0</h1>
+<p>2027 年 1 月 1 日。按鈕、輸入框和選單重新整理，一眼看得出哪個是篩選、哪個是切換。</p>
+</div></header>
+<main>
+<h2>波段選股的篩選列</h2>
+<figure aria-label="修改前的示意圖">
+<figcaption>修改前（2.7.0）</figcaption>
+<div class="ui old"><span class="seg"><span class="on">只看候選</span><span>全部</span></span><span class="box">代號或名稱</span><span class="sel">族群、題材、集團</span><span class="sel">型態</span><span class="sel">依分數排序</span><span class="btn">自訂條件</span></div>
+</figure>
+<figure aria-label="修改後的示意圖">
+<figcaption>修改後（2.8.0），套用兩個篩選時</figcaption>
+<div class="ui"><span class="seg"><span class="on">候選 38</span><span>全部 200</span></span><span class="box"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M7 12.2A5.2 5.2 0 1 0 7 1.8a5.2 5.2 0 0 0 0 10.4ZM10.8 10.8 14 14"/></svg>代號或名稱</span><span class="sel"><i>族群</i>系統整合（3）</span><span class="sel"><i>型態</i>拉回月線（3）</span><span class="btn">自訂條件</span><span class="sel"><i>排序</i>分數</span>
+<span class="line"><b>符合 3 檔</b><span class="tag">族群：系統整合 ×</span><span class="tag">型態：拉回月線 ×</span><span style="color:var(--blue)">全部清除</span></span></div>
+</figure>
+
+<h2>成績與回測的切換</h2>
+<figure aria-label="修改前的示意圖">
+<figcaption>修改前（2.7.0）</figcaption>
+<div class="ui old"><span class="seg"><span class="on">每天的紀錄</span><span>規則回測</span></span></div>
+</figure>
+<figure aria-label="修改後的示意圖">
+<figcaption>修改後（2.8.0）</figcaption>
+<div class="ui"><div class="two"><div class="on"><b>每天的紀錄</b><small>名單選出來以後，實際漲跌多少</small></div><div><b>規則回測</b><small>把規則套回過去，看有沒有贏過平均</small></div></div></div>
+</figure>
+<p class="small">以上是示意圖，實際的樣子請看網站。</p>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.7.0）</th><th>修改後（2.8.0）</th></tr></thead>
+<tbody>
+<tr><th>切換鈕</th><td data-k="修改前">底色和頁面背景一樣，沒選到的那格像一般文字。</td><td data-k="修改後">有底色，看得出是一組、選的是哪一個。全站都套用。</td></tr>
+<tr><th>篩選列</th><td data-k="修改前">篩選、排序和展開的按鈕長得一樣，也看不出符合幾檔。</td><td data-k="修改後">名稱寫在選單裡，選了會變色。下面列出套用中的篩選與檔數，按一下就移除。</td></tr>
+<tr><th>選單的檔數</th><td data-k="修改前">只有族群有，而且不管其他篩選。</td><td data-k="修改後">族群和型態都有，會跟著其他篩選變。沒有符合的型態不能選。</td></tr>
+<tr><th>排序</th><td data-k="修改前">只能用選單。</td><td data-k="修改後">電腦上也可以直接按欄位名稱，由大到小排。</td></tr>
+<tr><th>自訂條件</th><td data-k="修改前">範圍離條件名稱很遠，寫「不限 到 不限」。存檔、測試、清除擠在同一排。</td><td data-k="修改後">寫「最少」「最多」，兩個條件排一列。測試與清除放左邊，取名與存檔放右邊。</td></tr>
+<tr><th>規則回測</th><td data-k="修改前">結論是一行小字，和差距的圖疊在一起。</td><td data-k="修改後">多一欄「結論」，圖和數字排在同一行。</td></tr>
+<tr><th>段落按鈕</th><td data-k="修改前">很小，手機上最後一個會被切掉。</td><td data-k="修改後">加大成圓角按鈕，手機上全部放得下。</td></tr>
+<tr><th>圖示</th><td data-k="修改前">用文字符號（＋、✕、▾、‹）。</td><td data-k="修改後">同一套線條圖示。</td></tr>
+</tbody>
+</table>
+
+<h2>要知道的事</h2>
+<ul>
+<li>有套用篩選時，清單上方會多一列標籤，大約 40 像素高。沒有篩選時，清單開始的位置比以前高一點。</li>
+<li>欄位排序只有由大到小。手機上沒有欄位名稱，一樣用「排序」選單。</li>
+<li>Windows 桌面程式用的是同一份畫面，要重新打包並安裝才會換新。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態、回測的算法、資料來源與每日更新都沒有改。</li>
+<li>權值占比圖、K 線圖與頁首沒有改。已經存起來的自訂條件照常可以用。</li>
+</ul>
+</main>
+</body>
+</html>

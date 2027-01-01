@@ -1,4 +1,4 @@
-﻿# Per-stock figures for the page: institutions and margin (Taiwan), ex-dividend days, result dates, and the daily record of the candidates.
+﻿# Per-stock figures for the page: institutions, margin and fundamentals (Taiwan), ex-dividend days, and the daily record of the candidates.
 # Loaded by market-update.ps1. The parts run inside Update-Macro (macro.ps1), end up in macro.json and use its helpers; $old is the last good macro.json.
 # These rows keep whole days or lists per stock, so they are only read by the page for the stock that is shown.
 
@@ -98,6 +98,78 @@ function Get-MacroUsDividends {
     foreach ($x in $script:divs[$c]) { if ($x -and $x.day -ge $from) { $map["$c $($x.day)"] = @{ code = $c; day = [int]$x.day; type = '息'; cash = $x.cash; ref = $null } } }
   }
   New-Dividends 'us' $map
+}
+
+# ---------- Fundamentals (Taiwan) ----------
+# One row per stock that grows with every publication, because the sources only show the latest one. $New holds what was read: code -> period -> values.
+function Join-Stocks([string]$Kind, [string[]]$Keys, $New, [int]$Keep) {
+  foreach ($q in (Get-Pool 'tw')) {
+    $had = $old["$Kind-$($q.code)"]; $add = $New[$q.code]; if (-not $add) { if (-not $had) { continue }; $add = @{} }
+    $f = Join-Days $had $Keys $add $Keep; $f.Insert(0, 'code', $q.code); New-Row "$Kind-$($q.code)" $Kind $f
+  }
+}
+# A number, or null where the source leaves a blank, "--" or "N/A". An if without an else would leave the null out of a list and move the values after it to the wrong stock.
+function ConvertTo-Known($s) { if (([string]$s).Trim() -match '^-?[\d,]*\.?\d+$') { ConvertTo-Num $s } else { $null } }
+function Get-PoolCodes { $pool = @{}; foreach ($q in (Get-Pool 'tw')) { $pool[$q.code] = 1 }; if (-not $pool.Count) { throw 'no stock list' }; $pool }
+
+# Monthly revenue in NT$1,000. Early in a month only some companies have reported, so every line goes by its own month.
+# The line also names the month before and the same month last year; these fill gaps and never replace what is there.
+function Get-MacroRevenue {
+  $pool = Get-PoolCodes; $new = @{}
+  foreach ($url in 'https://openapi.twse.com.tw/v1/opendata/t187ap05_L', 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O') {
+    $n = 0
+    foreach ($x in (Get-Items $url 3000)) {
+      $n++; $c = ([string]$x.'公司代號').Trim(); $m = [string]$x.'資料年月'; if (-not $pool.ContainsKey($c) -or $m -notmatch '^\d{5}$') { continue }
+      $month = [DateTime]::new([int]$m.Substring(0, 3) + 1911, [int]$m.Substring(3), 1); $now0 = ConvertTo-Known $x.'營業收入-當月營收'; if ($null -eq $now0) { continue }
+      $ytd = ConvertTo-Known $x.'累計營業收入-前期比較增減(%)'; $was = @(if ($old["revenue-$c"]) { $old["revenue-$c"].d })
+      $add = @{ $month.ToString('yyyyMM', $inv) = [ordered]@{ v = $now0; ytd = $(if ($null -eq $ytd) { $null } else { [Math]::Round($ytd, 2) }) } }
+      foreach ($p in @(@(-1, '營業收入-上月營收'), @(-12, '營業收入-去年當月營收'))) {
+        $d = $month.AddMonths($p[0]).ToString('yyyyMM', $inv); $v = ConvertTo-Known $x.($p[1]); if ($null -ne $v -and $was -notcontains [int]$d) { $add[$d] = [ordered]@{ v = $v; ytd = $null } }
+      }
+      $new[$c] = $add
+    }
+    if (-not $n) { throw "no revenue from $url" }
+  }
+  Join-Stocks 'revenue' @('v', 'ytd') $new 25
+}
+# Price-earnings, yield and price-book of the last session, as the exchanges work them out. A company with a loss has no price-earnings ratio.
+function Get-MacroValue {
+  $pool = Get-PoolCodes; $map = @{}; $day = 0
+  foreach ($q in @(@('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', 'Code', 'PEratio', 'DividendYield', 'PBratio'), @('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis', 'SecuritiesCompanyCode', 'PriceEarningRatio', 'YieldRatio', 'PriceBookRatio'))) {
+    $n = 0
+    foreach ($x in (Get-Items $q[0] 3000)) {
+      $n++; $c = ([string]$x.($q[1])).Trim(); if (-not $pool.ContainsKey($c)) { continue }; $day = [Math]::Max($day, [int](ConvertFrom-RocDate $x.Date))
+      $pe = ConvertTo-Known $x.($q[2]); $map[$c] = @{ pe = $(if ($pe -gt 0) { $pe } else { $null }); yield = ConvertTo-Known $x.($q[3]); pb = ConvertTo-Known $x.($q[4]) }
+    }
+    if (-not $n) { throw "no ratios from $($q[0])" }
+  }
+  $codes = @($map.get_Keys() | Sort-Object); $o = [ordered]@{ market = 'tw'; day = $day; code = $codes }; foreach ($k in 'pe', 'yield', 'pb') { $o[$k] = @(foreach ($c in $codes) { $map[$c][$k] }) }; New-Row 'value-tw' 'value' $o
+}
+# Earnings per share from the start of the year to the end of that quarter (20263 is the first three quarters of 2026), and the operating margin. Banks and insurers report no operating profit.
+function Get-MacroEps {
+  $pool = Get-PoolCodes; $new = @{}
+  foreach ($q in @(@('https://openapi.twse.com.tw/v1/opendata/t187ap14_L', '公司代號', '年度', '基本每股盈餘(元)'), @('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap14_O', 'SecuritiesCompanyCode', 'Year', '基本每股盈餘'))) {
+    $n = 0
+    foreach ($x in (Get-Items $q[0] 3000)) {
+      $n++; $c = ([string]$x.($q[1])).Trim(); $v = ConvertTo-Known $x.($q[3]); if (-not $pool.ContainsKey($c) -or $null -eq $v) { continue }
+      $sales = ConvertTo-Known $x.'營業收入'; $gain = ConvertTo-Known $x.'營業利益'
+      $new[$c] = @{ "$([int]$x.($q[2]) + 1911)$([int]$x.'季別')" = [ordered]@{ v = $v; margin = $(if ($sales -gt 0 -and $null -ne $gain) { [Math]::Round(100 * $gain / $sales, 2) } else { $null }) } }
+    }
+    if (-not $n) { throw "no earnings from $($q[0])" }
+  }
+  Join-Stocks 'eps' @('v', 'margin') $new 9
+}
+# Who holds the shares, once a week: the part held in accounts with more than 400 lots and with more than 1,000 lots, and the number of accounts
+function Get-MacroHolders {
+  $pool = Get-PoolCodes; $sum = @{}
+  foreach ($line in (Get-Text 'https://opendata.tdcc.com.tw/getOD.ashx?id=1-5' 5000).Split("`n")) {
+    $v = $line.Split(','); if ($v.Count -lt 6) { continue }; $c = $v[1].Trim(); if (-not $pool.ContainsKey($c)) { continue }
+    $x = $sum[$c]; if (-not $x) { $x = $sum[$c] = @{ day = $v[0].Trim(); big = 0.0; top = $null; n = $null } }; $level = [int]$v[2]
+    if ($level -ge 12 -and $level -le 15) { $x.big += ConvertTo-Num $v[5]; if ($level -eq 15) { $x.top = ConvertTo-Num $v[5] } } elseif ($level -eq 17) { $x.n = ConvertTo-Num $v[3] }
+  }
+  $new = @{}; foreach ($c in $sum.Keys) { $x = $sum[$c]; if ($null -ne $x.n -and $null -ne $x.top -and $x.day -match '^\d{8}$') { $new[$c] = @{ $x.day = [ordered]@{ big = [Math]::Round($x.big, 2); top = $x.top; n = $x.n } } } }
+  if ($new.Count -lt $pool.Count / 2) { throw "holders of only $($new.Count) of $($pool.Count) stocks" }
+  Join-Stocks 'holders' @('big', 'top', 'n') $new 26
 }
 
 # ---------- Record of the candidates ----------

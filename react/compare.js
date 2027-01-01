@@ -25,7 +25,7 @@ const source = read('src', 'index.js');
 const from = source.indexOf('/* ========== 設定');
 const to = source.indexOf('/* ========== 資料：axios');
 if (from < 0 || to < from) throw new Error('src/index.js 的分段註解改了，找不到計算的部分');
-const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS }; })()`, { process: { env: {} } });
+const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, dateTicks, historyOf, backtest, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText }; })()`, { process: { env: {} } });
 
 /* ---------- 模擬行情（固定亂數，每次都相同） ---------- */
 let seed = 20270101;
@@ -258,6 +258,98 @@ for (market of ['tw', 'us', 'crypto']) {
   calcs.tracked.fn(b).forEach((w, i) => { for (const k of ['hold', 'lists', 'names', 'avg', 'index', 'edge', 'win', 'better']) expect(`成績 ${market} ${w.hold} ${k}`, app.trackSummary(a)[i][k], w[k]); });
 }
 expect('沒有紀錄', json(app.buildTracks([])), '{}');
+
+/* ---------- 規則回測 ---------- */
+const tests = engine.test(sets);
+for (const place of ['tw', 'us', 'crypto']) {
+  const bench = closes[`${place}:${{ tw: '^TWII', us: '^GSPC', crypto: 'BTC' }[place]}`];
+  const own = got.filter((s) => s.market === place);
+  const history = app.historyOf(own, closes, bench);
+  for (const r of app.backtest(history, (s) => s.candidate)) {
+    const w = tests.find((x) => x.market === place && x.hold === r.hold);
+    for (const [k, other = k] of [['dates'], ['count', 'n'], ['avg'], ['pool'], ['edge'], ['err'], ['win'], ['better']]) expect(`回測 ${place} ${r.hold} ${k}`, r[k], w?.[other]);
+  }
+  // 過去某一天的評分只能用到那天為止的日線，和把之後的日線刪掉再算相同
+  for (const s of own.slice(0, 12)) {
+    const bars = closes[s.key];
+    for (const i of [70, 101, bars.d.length - 2]) {
+      const cut = Object.fromEntries(Object.entries(bars).map(([k, a]) => [k, a.slice(0, i + 1)]));
+      expect(`過去的評分 ${s.key} ${i}`, json(app.rate(bars, bench, i)), json(app.rate(cut, bench)));
+    }
+  }
+  expect(`全部符合時沒有差距 ${place}`, app.backtest(history, () => true).every((r) => Math.abs(r.edge) < 1e-9), true);
+  expect(`沒有符合的 ${place}`, app.backtest(history, () => false).map((r) => `${r.verdict}${r.dates}`).join(), 'few0,few0,few0');
+}
+
+/* ---------- 自訂條件 ---------- */
+const nothing = { chips: {}, closes, disposal: { listed: null, stocks: {} }, dates: app.buildDates([]), basics: {} };
+const loaded = { ...nothing, chips: held, disposal: { listed: days.at(-1), stocks: { [want.find((w) => w.market === 'tw').symbol]: { active: true } } }, dates: book };
+const passing = (rules, place, source) => got.filter((s) => s.market === place && app.meets(s, app.rulesFor(app.readRules(rules), place), app.moreOf(s, source))).map((s) => s.symbol).join();
+const plain = (place, test) => want.filter((w) => w.market === place).filter(test).map((w) => w.symbol).sort().join();
+const sorted = (text) => text.split(',').sort().join();
+const near = { gap20: (w) => 100 * (w.close / w.ma20 - 1), gap60: (w) => 100 * (w.close / w.ma60 - 1), high: (w) => 100 * (w.close / w.hi20 - 1) };
+for (const place of ['tw', 'us', 'crypto']) {
+  for (const key of ['score', 'rsi', 'volr', 'chg', 'ret20', 'rs20', 'rs60', 'atrp', 'gap20', 'gap60', 'high']) {
+    const of = near[key] || ((w) => w[key]);
+    const values = want.filter((w) => w.market === place).map(of).filter((v) => v != null).sort((a, b) => a - b);
+    const [min, max] = [values[Math.floor(values.length * 0.3)], values[Math.floor(values.length * 0.8)]];
+    expect(`條件 ${place} ${key}`, sorted(passing([{ key, min, max }], place, nothing)), plain(place, (w) => of(w) != null && of(w) >= min && of(w) <= max));
+    expect(`條件 ${place} ${key} 只有上限`, sorted(passing([{ key, max }], place, nothing)), plain(place, (w) => of(w) != null && of(w) <= max));
+  }
+  expect(`條件 ${place} 候選`, sorted(passing([{ key: 'candidate' }], place, nothing)), plain(place, (w) => w.candidate));
+  expect(`條件 ${place} 型態`, sorted(passing([{ key: 'setup', list: ['過熱', '空頭走勢', '沒有這種'] }], place, nothing)), plain(place, (w) => ['過熱', '空頭走勢'].includes(w.setup)));
+  expect(`條件 ${place} 沒填範圍`, sorted(passing([{ key: 'rsi' }, { key: 'setup' }], place, nothing)), plain(place, () => true));
+}
+const chipOf = (w) => calcs.chipsum.fn(calcs.chips.fn(chips, sets.tw, [w]))[0];
+market = 'tw';
+const spans = new Set();
+for (const [key, size, of] of [['foreign', 2, (c) => c.foreignn], ['trust', 2, (c) => c.trustn], ['share', 0.1, (c) => c.totalp]]) {
+  for (const [min, max] of [[size, null], [null, -size]]) {
+    const list = plain('tw', (w) => { const c = chipOf(w); const v = c && of(c); return v != null && (min == null || v >= min) && (max == null || v <= max); });
+    spans.add(list ? '有符合' : `${key} 沒有符合`);
+    expect(`條件 籌碼 ${key} ${min} ${max}`, sorted(passing([{ key, min, max }], 'tw', loaded)), list);
+  }
+}
+expect('籌碼條件要有符合的', [...spans].join(), '有符合');
+expect('不是處置股', passing([{ key: 'free' }], 'tw', loaded).split(',').length, want.filter((w) => w.market === 'tw').length - 1);
+expect('沒有載入就不算符合', [passing([{ key: 'free' }], 'tw', nothing), passing([{ key: 'foreign', min: 1 }], 'tw', nothing), passing([{ key: 'quiet', min: 1 }], 'us', nothing)].join(), ',,');
+expect('這個市場沒有的條件不套用', sorted(passing([{ key: 'free' }, { key: 'foreign', min: 3 }], 'us', nothing)), plain('us', () => true));
+const broken = [null, 3, { key: 'nope' }, { key: 'rsi', min: '50', max: 70 }, { key: 'rsi', min: 1 }, { key: 'constructor' }, { key: 'setup', list: ['過熱', 5, '沒有'] }];
+expect('壞掉的條件', json(app.readRules(broken)), json([{ key: 'rsi', min: null, max: 70, list: [] }, { key: 'setup', min: null, max: null, list: ['過熱'] }]));
+expect('壞掉的存檔', [null, '', '{', '{}', '[1,null,{"name":"x"},{"name":" ","rules":[{"key":"free"}]}]'].map((t) => app.readScreens(t).length).join(), '0,0,0,0,0');
+const kept = app.EXAMPLES.reduce((list, x) => app.putScreen(list, x.name, app.readRules(x.rules)), []);
+expect('存檔讀回來相同', json(app.readScreens(json(kept))), json(kept));
+expect('同名蓋過去', json(app.putScreen(kept, kept[1].name, [app.newRule('score')]).map((x) => x.rules.length)), json([3, 1, 2]));
+expect('條件的文字', kept[0].rules.map(app.ruleText).concat(app.ruleText({ key: 'high', min: -2, max: null, list: [] })).join('｜'), 'RSI 14 50 到 70｜外資連買至少 3 天｜不是處置股｜離 20 日高點至少 −2%');
+
+/* ---------- 基本面 ---------- */
+const basics = app.buildBasics([
+  { kind: 'revenue', code: 'tw0', d: [202512, 202601, 202611, 202612, 202701], v: [1000, 800, 1100, 2000, 1000], ytd: [null, null, 5, 6.5, 25] },
+  { kind: 'revenue', code: 'tw1', d: '[202511,202610,202611]', v: '[0,400,500]', ytd: '[null,null,null]' },
+  { kind: 'eps', code: 'tw0', d: [20253, 20262, 20263], v: [5, 4, 6.5], margin: [10, null, 12.5] },
+  { kind: 'eps', code: 'tw1', d: [20261], v: [-1.2], margin: [null] },
+  { kind: 'holders', code: 'tw0', d: [20261224, 20261231], big: [60, 61.5], top: [50, 49], n: [1000, 990] },
+  { kind: 'holders', code: 'tw1', d: [20261231], big: [40], top: [30], n: [500] },
+  { kind: 'value', market: 'tw', day: 20261231, code: ['tw0', 'tw2'], pe: [15.5, null], yield: [3.2, 0], pb: [1.8, 0.7] },
+]);
+expect('基本面 營收', json(basics.tw0.sales), json({ month: 202701, amount: 1e6, yoy: 25, mom: -50, ytd: 25 }));
+expect('基本面 去年沒有營收', json(basics.tw1.sales), json({ month: 202611, amount: 5e5, yoy: null, mom: 25, ytd: null }));
+expect('基本面 每股盈餘', json([basics.tw0.report, basics.tw1.report]), json([{ quarter: 20263, eps: 6.5, was: 5, margin: 12.5 }, { quarter: 20261, eps: -1.2, was: null, margin: null }]));
+expect('基本面 大戶', json([basics.tw0.held, basics.tw1.held]), json([{ day: 20261231, before: 20261224, big: 61.5, bigChg: 1.5, top: 49, topChg: -1, people: 990, peopleChg: -10 }, { day: 20261231, before: null, big: 40, bigChg: null, top: 30, topChg: null, people: 500, peopleChg: null }]));
+expect('基本面 本益比', json([basics.tw0, basics.tw1, basics.tw2].map((b) => [b.pe, b.yield, b.pb, b.valued])), json([[15.5, 3.2, 1.8, 20261231], [null, null, null, null], [null, 0, 0.7, 20261231]]));
+expect('基本面 沒有資料', json(app.buildBasics([])), '{}');
+expect('季別與月份', [20261, 20262, 20263, 20264].map(app.quarterText).concat(app.monthText(202611)).join(), '2026 年第一季,2026 年上半年,2026 年前三季,2026 年全年,2026 年 11 月');
+const rich = { ...nothing, basics };
+expect('基本面條件', [[{ key: 'pe', max: 20 }], [{ key: 'yoy', min: 10 }, { key: 'margin', min: 12 }], [{ key: 'eps', max: 0 }], [{ key: 'yield', max: 0 }], [{ key: 'big', min: 40 }], [{ key: 'ytd', min: 30 }]].map((rules) => passing(rules, 'tw', rich).split(',').sort().join('+')).join(), 'tw0,tw0,tw1,tw2,tw0+tw1,');
+
+/* ---------- K 線圖 ---------- */
+for (const s of got.filter((x) => x.market === 'tw').slice(0, 20)) {
+  const k = app.candlesOf(closes[s.key], 60);
+  expect(`K 線 ${s.key}`, [k.d.length, k.d.at(-1), k.c.at(-1), k.ma20.at(-1), k.ma60.at(-1)].join(), [Math.min(60, closes[s.key].d.length), s.date, s.close, s.ma20, s.ma60].join());
+  expect(`K 線漲跌 ${s.key}`, k.chg.at(-1), s.chg);
+}
+expect('日期刻度', app.dateTicks(days.slice(-20)).map((t) => t.i).join(), '4,9,14,19');
+expect('月份刻度', app.dateTicks(days).map((t) => t.text).join(), '3 月,5 月,7 月,9 月');
 
 /* ---------- 自選股的變化提示與帳號同步 ---------- */
 // 兩邊的代號寫法不同：site/ 是 tw|2330，這裡是 tw:2330

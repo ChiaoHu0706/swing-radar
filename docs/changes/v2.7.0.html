@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.7.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+.looks{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:16px 0}
+figure{margin:0}
+figcaption{margin-top:6px;font-size:14px;color:var(--mute)}
+.looks svg{display:block;width:100%;border:1px solid var(--line);border-radius:10px;background:#fff}
+.looks .night{background:#141414}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.7.0</h1>
+<p>2027 年 1 月 1 日。滑鼠移動時，多了跟著走的柔光和小光點。</p>
+</div></header>
+<main>
+<h2>長什麼樣子</h2>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<radialGradient id="halo"><stop offset="0" stop-color="#4a8dff" stop-opacity=".3"/><stop offset=".2" stop-color="#4a8dff" stop-opacity=".14"/><stop offset=".5" stop-color="#4a8dff" stop-opacity=".045"/><stop offset="1" stop-color="#4a8dff" stop-opacity="0"/></radialGradient>
+<radialGradient id="a"><stop offset=".3" stop-color="#38b4ff"/><stop offset=".55" stop-color="#38b4ff" stop-opacity=".35"/><stop offset="1" stop-color="#38b4ff" stop-opacity="0"/></radialGradient>
+<radialGradient id="b"><stop offset=".3" stop-color="#4a8dff"/><stop offset=".55" stop-color="#4a8dff" stop-opacity=".35"/><stop offset="1" stop-color="#4a8dff" stop-opacity="0"/></radialGradient>
+<radialGradient id="c"><stop offset=".3" stop-color="#8f86ff"/><stop offset=".55" stop-color="#8f86ff" stop-opacity=".35"/><stop offset="1" stop-color="#8f86ff" stop-opacity="0"/></radialGradient>
+<g id="light">
+<circle cx="222" cy="92" r="95" fill="url(#halo)"/>
+<circle cx="44" cy="106" r="3" fill="url(#a)" opacity=".15"/><circle cx="55" cy="97" r="3" fill="url(#b)" opacity=".2"/><circle cx="63" cy="93" r="4" fill="url(#c)" opacity=".24"/><circle cx="76" cy="82" r="4" fill="url(#a)" opacity=".3"/><circle cx="85" cy="80" r="5" fill="url(#b)" opacity=".35"/><circle cx="97" cy="69" r="5" fill="url(#b)" opacity=".4"/><circle cx="106" cy="69" r="4" fill="url(#c)" opacity=".46"/><circle cx="117" cy="59" r="6" fill="url(#a)" opacity=".52"/><circle cx="128" cy="62" r="6" fill="url(#b)" opacity=".58"/><circle cx="139" cy="54" r="5" fill="url(#a)" opacity=".64"/><circle cx="150" cy="58" r="7" fill="url(#c)" opacity=".7"/><circle cx="161" cy="54" r="6" fill="url(#b)" opacity=".76"/><circle cx="171" cy="61" r="8" fill="url(#a)" opacity=".82"/><circle cx="182" cy="60" r="6" fill="url(#b)" opacity=".87"/><circle cx="192" cy="69" r="8" fill="url(#b)" opacity=".91"/><circle cx="201" cy="73" r="6" fill="url(#c)" opacity=".94"/><circle cx="211" cy="82" r="9" fill="url(#a)" opacity=".97"/><circle cx="218" cy="89" r="7" fill="url(#b)"/>
+<path d="M223 95v16l4-3.6 2.6 6 2.4-1-2.6-6h5.6z" fill="#fff" stroke="#000"/>
+</g>
+</defs>
+</svg>
+<div class="looks">
+<figure><svg viewBox="0 0 320 150" role="img" aria-label="滑鼠經過的地方留下一串由小到大的藍色光點，滑鼠周圍有一圈柔光"><use href="#light"/></svg><figcaption>淺色</figcaption></figure>
+<figure><svg class="night" viewBox="0 0 320 150" role="img" aria-label="深色背景上同樣的光點與柔光"><use href="#light"/></svg><figcaption>深色</figcaption></figure>
+</div>
+<p>這是示意圖，實際的樣子請在網站上移動滑鼠。</p>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.6.2）</th><th>修改後（2.7.0）</th></tr></thead>
+<tbody>
+<tr><th>移動滑鼠</th><td data-k="修改前">沒有效果。</td><td data-k="修改後">一圈柔光跟著滑鼠，後面拖著一串會淡掉的小光點。</td></tr>
+<tr><th>停下來</th><td data-k="修改前">沒有效果。</td><td data-k="修改後">不到一秒就淡掉，不會留在數字上。</td></tr>
+</tbody>
+</table>
+
+<h2>要知道的事</h2>
+<ul>
+<li>光只畫在畫面的最上層，按鈕、清單和圖表的操作都和以前一樣。</li>
+<li>顏色是藍色系，不用紅色和綠色，免得看成漲跌。</li>
+<li>手機和平板用手指操作，沒有這個效果。</li>
+<li>不想看到的話，在 Windows 的「設定 → 協助工具 → 視覺效果」關掉「動畫效果」，這個網站的其他動畫也會一起關掉。</li>
+<li>Windows 桌面程式用的是同一份畫面，要重新打包並安裝才會換新。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>版面、分數、資料來源與每日更新都沒有改。</li>
+</ul>
+</main>
+</body>
+</html>

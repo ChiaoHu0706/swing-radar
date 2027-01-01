@@ -118,22 +118,19 @@ function Get-MacroOtcFlows {
   $f = & $pick '外資及陸資合計'; $t = & $pick '投信'; $d = & $pick '自營商合計'
   New-Row 'flows-otc' 'days' (Join-Days $old['flows-otc'] @('foreign', 'trust', 'dealer', 'total') @{ (ConvertFrom-RocDate $j[0].Date) = @{ foreign = $f; trust = $t; dealer = $d; total = [Math]::Round($f + $t + $d, 2) } } 40)
 }
-# Open interest of TAIEX futures, long minus short, in contracts. The answer is Big5 text of which only the three investor names are not plain numbers.
+# Open interest of TAIEX futures, long minus short, in contracts. The exchange's open data holds the latest session only, so the days add up from run to run.
+# The file is written early in the morning after. The web page had the figures by the afternoon, but it wants a browser check since January 2027 and is left alone.
 function Get-MacroFutures {
-  if (-not $script:sessions) { throw 'the list of sessions is missing' }
-  $days = @($script:sessions | Select-Object -Last 10); $slash = { param($d) $s = [string]$d; $s.Substring(0, 4) + '/' + $s.Substring(4, 2) + '/' + $s.Substring(6) }; $new = @{}
-  # Refused as a whole when the last day is not out yet: then the session before is asked for
-  foreach ($end in @($days[-1], $days[-2])) {
-    $r = Invoke-WebRequest -Uri 'https://www.taifex.com.tw/cht/3/futContractsDateDown' -Method Post -Body "queryStartDate=$(& $slash $days[0])&queryEndDate=$(& $slash $end)&commodityId=TXF" -ContentType 'application/x-www-form-urlencoded' -UserAgent 'Mozilla/5.0' -UseBasicParsing @limit
-    foreach ($line in ([Text.Encoding]::GetEncoding(28591).GetString($r.RawContentStream.ToArray()) -split '\r?\n')) {
-      $f = $line.Split(','); if ($f.Count -lt 15 -or $f[0] -notmatch '^\d{4}/\d\d/\d\d$') { continue }
-      $key = switch ([BitConverter]::ToString([Text.Encoding]::GetEncoding(28591).GetBytes($f[2].Trim())).Substring(0, 11)) { 'A6-DB-C0-E7' { 'dealer' } 'A7-EB-AB-48' { 'trust' } 'A5-7E-B8-EA' { 'foreign' } }
-      if ($key) { $d = $f[0] -replace '/', ''; if (-not $new.ContainsKey($d)) { $new[$d] = @{} }; $new[$d][$key] = [int](ConvertTo-Num $f[13]) }
-    }
-    if ($new.Count) { break }; Start-Sleep -Seconds 1
+  $new = @{}
+  foreach ($x in (Get-Items 'https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate' 3000)) {
+    if ($x.ContractCode -ne '臺股期貨') { continue }
+    $d = [string]$x.Date; $key = switch -Regex ($x.Item) { '^自營商' { 'dealer' } '^投信' { 'trust' } '^外資' { 'foreign' } }
+    if (-not $key -or $d -notmatch '^\d{8}$') { throw "unexpected row '$($x.Item)' of '$d'" }
+    $net = ConvertTo-Num $x.'OpenInterest(Net)'
+    if ((ConvertTo-Num $x.'OpenInterest(Long)') - (ConvertTo-Num $x.'OpenInterest(Short)') -ne $net) { throw "the open interest of $d does not add up" }
+    if (-not $new.ContainsKey($d)) { $new[$d] = @{} }; $new[$d][$key] = $net
   }
-  foreach ($d in @($new.get_Keys())) { if ($new[$d].Count -ne 3) { $new.Remove($d) } }
-  if (-not $new.Count) { throw 'no open interest' }
+  if (-not $new.Count -or @($new.Values | Where-Object { $_.Count -ne 3 }).Count) { throw 'no open interest' }
   New-Row 'futures' 'days' (Join-Days $old['futures'] @('foreign', 'trust', 'dealer') $new 40)
 }
 
@@ -225,18 +222,19 @@ function Update-Macro {
   $warn = New-Object Collections.ArrayList; $old = Get-LastGood 'macro'; $rows = New-Object Collections.ArrayList; $fresh = 0; $script:sessions = $null
   $today = [int]$now.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd', $inv); $oldest = [int]$now.ToOffset([TimeSpan]::FromHours(8)).AddDays(-7).ToString('yyyyMMdd', $inv)
   # turnover comes before flows, futures, chips and margin, which take the list of sessions from it.
-  # The record of the candidates cannot be fetched again, so it is kept however long that part fails.
-  $parts = [ordered]@{ yahoo = 'Get-MacroYahoo'; turnover = 'Get-MacroTurnover'; flows = 'Get-MacroFlows'; futures = 'Get-MacroFutures'; otc = 'Get-MacroOtc'; otcflows = 'Get-MacroOtcFlows'; disposal = 'Get-MacroDisposal'; chips = 'Get-MacroChips'; margin = 'Get-MacroMargin'; dividends = 'Get-MacroDividends'; usdividends = 'Get-MacroUsDividends'; picks = 'Get-MacroPicks'; coins = 'Get-MacroCoins'; cap = 'Get-MacroCap'; fear = 'Get-MacroFear'; funding = 'Get-MacroFunding'; sectors = 'Get-MacroSectors'; calendar = 'Get-MacroCalendar'; fomc = 'Get-MacroFomc'; earnings = 'Get-MacroEarnings'; news = 'Get-MacroNews' }
+  # The record of the candidates and the earlier months, quarters and weeks cannot be fetched again, so they are kept however long that part fails.
+  $keepers = 'picks', 'revenue', 'eps', 'holders'
+  $parts = [ordered]@{ yahoo = 'Get-MacroYahoo'; turnover = 'Get-MacroTurnover'; flows = 'Get-MacroFlows'; futures = 'Get-MacroFutures'; otc = 'Get-MacroOtc'; otcflows = 'Get-MacroOtcFlows'; disposal = 'Get-MacroDisposal'; chips = 'Get-MacroChips'; margin = 'Get-MacroMargin'; dividends = 'Get-MacroDividends'; usdividends = 'Get-MacroUsDividends'; revenue = 'Get-MacroRevenue'; value = 'Get-MacroValue'; eps = 'Get-MacroEps'; holders = 'Get-MacroHolders'; picks = 'Get-MacroPicks'; coins = 'Get-MacroCoins'; cap = 'Get-MacroCap'; fear = 'Get-MacroFear'; funding = 'Get-MacroFunding'; sectors = 'Get-MacroSectors'; calendar = 'Get-MacroCalendar'; fomc = 'Get-MacroFomc'; earnings = 'Get-MacroEarnings'; news = 'Get-MacroNews' }
   foreach ($part in $parts.Keys) {
     try { $got = @(& $parts[$part]); foreach ($r in $got) { $r['part'] = $part; $r['got'] = $today; [void]$rows.Add($r) }; $fresh++ }
     catch {
-      $kept = @($old.Values | Where-Object { $_.part -eq $part -and ([int]$_.got -ge $oldest -or $part -eq 'picks') }); foreach ($r in $kept) { [void]$rows.Add($r) }
+      $kept = @($old.Values | Where-Object { $_.part -eq $part -and ([int]$_.got -ge $oldest -or $keepers -contains $part) }); foreach ($r in $kept) { [void]$rows.Add($r) }
       if ($part -eq 'turnover' -and $kept.Count) { $script:sessions = @($kept[0].d) }
       $why = $_.Exception; while ($why.InnerException) { $why = $why.InnerException }; [void]$warn.Add("$part failed, $($kept.Count) earlier rows kept: $($why.Message)")
     }
   }
   if ($fresh -lt $parts.Count - 6) { throw "only $fresh of $($parts.Count) parts answered: $($warn -join ' | ')" }
-  $meta = @(@('美債殖利率、美元指數、VIX、美元兌新台幣', 'Yahoo Finance 日線，未收盤的當日不列入；匯率是國際報價，和台北外匯市場收盤略有差距'), @('台股籌碼、處置股與除權息', '證交所、櫃買中心、期貨交易所'), @('美股除息日與財報日', 'Yahoo Finance'), @('候選名單紀錄', '每天依本站規則算出的候選股與之後的漲跌，從開始記錄那天起累積'), @('加密貨幣', 'CoinGecko（價格、市值、資金費率、類別），Alternative.me（恐懼與貪婪指數）'), @('行事曆與消息', 'Forex Factory、聯準會、Yahoo Finance、鉅亨網；消息只列標題與連結'))
+  $meta = @(@('美債殖利率、美元指數、VIX、美元兌新台幣', 'Yahoo Finance 日線，未收盤的當日不列入；匯率是國際報價，和台北外匯市場收盤略有差距'), @('台股籌碼、處置股與除權息', '證交所、櫃買中心、期貨交易所'), @('台股基本面', '證交所與櫃買中心的月營收、每季財報與本益比，集保結算所每週公布的股權分散表'), @('美股除息日與財報日', 'Yahoo Finance'), @('候選名單紀錄', '每天依本站規則算出的候選股與之後的漲跌，從開始記錄那天起累積'), @('加密貨幣', 'CoinGecko（價格、市值、資金費率、類別），Alternative.me（恐懼與貪婪指數）'), @('行事曆與消息', 'Forex Factory、聯準會、Yahoo Finance、鉅亨網；消息只列標題與連結'))
   $text = '{"rows":[' + "`n" + (@($rows | ForEach-Object { ConvertTo-RowJson $_ }) -join ",`n") + "`n" + '],"meta":[' + ((@($meta | ForEach-Object { '{"label":' + (ConvertTo-JsonText $_[0]) + ',"value":' + (ConvertTo-JsonText $_[1]) + '}' })) -join ',') + ']}'
   [void]($text | ConvertFrom-Json); $path = Join-Path $OutDir 'macro.json'; [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
   [ordered]@{ ok = $true; asOf = $today; rows = $rows.Count; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }
