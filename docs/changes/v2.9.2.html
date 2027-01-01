@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.9.2 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--blue:#1c64c4;--up:#c92a31}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--blue:#7fb2f5;--up:#f0696c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0 4px}
+figure{margin:0;padding:14px;border:1px solid var(--line);border-radius:10px}
+figcaption{margin-bottom:6px;font-weight:650}
+.line{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto 40px;align-items:center;gap:10px;min-height:52px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.line small{display:block;color:var(--mute);line-height:1.4}
+.line .move{color:var(--up)}
+.line .go{display:grid;place-items:center;min-height:36px;border-radius:8px;color:var(--mute)}
+.line .text{color:var(--blue);font-size:13px}
+.line .on{background:var(--soft);color:var(--blue)}
+.line svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.star{color:var(--mute);text-align:center}
+@media (max-width:640px){.pair{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.9.2</h1>
+<p>2027 年 1 月 1 日。「波段選股」清單右邊的「整頁」改成圖示。</p>
+</div></header>
+<main>
+<h2>修改前後</h2>
+<div class="pair">
+<figure>
+<figcaption>修改前（2.9.1）</figcaption>
+<div class="line"><span class="star">☆</span><span><b>台積電</b> 2330<small>晶圓代工</small></span><span class="move">+1.00%</span><b>85</b><span class="go text">整頁</span></div>
+<div class="line"><span class="star">☆</span><span><b>聯發科</b> 2454<small>IC設計服務</small></span><span class="move">+1.38%</span><b>80</b><span class="go text">整頁</span></div>
+</figure>
+<figure>
+<figcaption>修改後（2.9.2）</figcaption>
+<div class="line"><span class="star">☆</span><span><b>台積電</b> 2330<small>晶圓代工</small></span><span class="move">+1.00%</span><b>85</b><span class="go"><svg viewBox="0 0 16 16" role="img" aria-label="展開圖示"><path d="M9.5 2.5h4v4M13.5 2.5 9.3 6.7M6.5 13.5h-4v-4M2.5 13.5l4.2-4.2"/></svg></span></div>
+<div class="line"><span class="star">☆</span><span><b>聯發科</b> 2454<small>IC設計服務</small></span><span class="move">+1.38%</span><b>80</b><span class="go on"><svg viewBox="0 0 16 16" role="img" aria-label="滑過時的展開圖示"><path d="M9.5 2.5h4v4M13.5 2.5 9.3 6.7M6.5 13.5h-4v-4M2.5 13.5l4.2-4.2"/></svg></span></div>
+</figure>
+</div>
+<p>圖中的數字是示意。第二列是滑鼠移上去的樣子。</p>
+<h2>怎麼用</h2>
+<ul>
+<li>點一列的其他地方，一樣在右側開預覽。</li>
+<li>點最右邊的箭頭，直接到那一檔的整頁。滑鼠停在上面會顯示「用整頁看」加上名稱。</li>
+<li>手機的清單寬度不夠，沒有這個圖示，從預覽右上角的「看整頁」打開。</li>
+</ul>
+</main>
+</body>
+</html>

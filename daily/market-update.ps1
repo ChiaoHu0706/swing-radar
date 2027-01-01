@@ -1,13 +1,13 @@
-﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json, history.json and summary.json to -OutDir.
+﻿# Daily market snapshot for the dashboard. Writes tw.json, us.json, crypto.json, ratings.json, macro.json, history.json, wide.json with bars.json, and summary.json to -OutDir.
 # Each market stands alone: one that fails or does not pass its checks is reported with ok=false and must not be published. The files of the last good run move to last-good\, where a gap can be filled from.
 # Sources: TWSE / TPEx open data, Yahoo Finance chart API, SSGA (SPY, DIA) and Invesco (QQQ, SOXQ) holdings, Binance, CoinGecko. Reads classes.json and keeps index-weights.json beside this script. -Only limits a test run to some markets.
 # The files carry no fetch time, so an unchanged market gives the same sha256 and need not be uploaded again.
 # Runs on Windows PowerShell 5.1 and on PowerShell 7 (Windows, Linux).
 # Only finished daily bars are kept. -LoadOnly defines the functions and stops, for tests.
-param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings', 'macro', 'history'), [switch]$LoadOnly)
+param([string]$OutDir = (Join-Path (Get-Location).Path 'data'), [int]$Bars = 400, [string[]]$Only = @('tw', 'us', 'crypto', 'ratings', 'macro', 'history', 'wide'), [switch]$LoadOnly)
 
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings', 'macro', 'history' -notcontains $m) { throw "-Only knows tw, us, crypto, ratings, macro and history, not '$m'" } }
+foreach ($m in $Only) { if ('tw', 'us', 'crypto', 'ratings', 'macro', 'history', 'wide' -notcontains $m) { throw "-Only knows tw, us, crypto, ratings, macro, history and wide, not '$m'" } }
 $watch = [Diagnostics.Stopwatch]::StartNew()
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = 12
@@ -221,22 +221,37 @@ function Get-Index($Obj) { $ix = @{}; foreach ($p in $Obj.PSObject.Properties) {
 $stamp = $now.ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)
 
 # ---------- Taiwan ----------
-function Update-Tw {
-  $warn = New-Object Collections.ArrayList; $items = New-Object Collections.ArrayList
+# Every ordinary share of both exchanges with the prices of its latest day, asked for once a run: Update-Tw picks the pool from it, Update-Wide (wide.ps1) takes all of it.
+# "idle" are the ones without a price that day. "n" is the number of shares.
+function Read-TwLists {
+  if ($script:twLists) { return $script:twLists }
   $csv = (Get-Text 'https://www.twse.com.tw/exchangeReport/STOCK_DAY_ALL?response=open_data').Trim() -split '\r?\n' | Select-Object -Skip 1 | ConvertFrom-Csv -Header date, code, name, shares, value, open, high, low, close, chg, deals
   $twse = ConvertFrom-RocDate $csv[0].date; $shares = @{}; $ind = @{}; $en = @{}
   foreach ($r in (Get-Json 'https://openapi.twse.com.tw/v1/opendata/t187ap03_L')) { $p = @($r.PSObject.Properties); $code = $p[1].Value.Trim(); $shares[$code] = ConvertTo-Num $p[$p.Count - 1].Value; $ind[$code] = [string]$p[5].Value; $en[$code] = ([string]$p[27].Value).Trim() }
   foreach ($r in (Get-Json 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O')) { $code = $r.SecuritiesCompanyCode.Trim(); $ind[$code] = [string]$r.SecuritiesIndustryCode; $en[$code] = ([string]$r.Symbol).Trim() }
+  $idle = New-Object Collections.ArrayList
   $listed = @(foreach ($r in $csv) {
-    $code = $r.code.Trim(); $px = ConvertTo-Num $r.close
-    if ($shares.ContainsKey($code) -and $px -gt 0) { [pscustomobject]@{ code = $code; name = $r.name.Trim(); board = 'twse'; date = $twse; o = ConvertTo-Num $r.open; h = ConvertTo-Num $r.high; l = ConvertTo-Num $r.low; c = $px; v = ConvertTo-Num $r.shares; value = ConvertTo-Num $r.value; cap = $shares[$code] * $px } }
+    $code = $r.code.Trim(); $px = ConvertTo-Num $r.close; if (-not $shares.ContainsKey($code)) { continue }
+    if ($px -gt 0) { [pscustomobject]@{ code = $code; name = $r.name.Trim(); board = 'twse'; date = $twse; o = ConvertTo-Num $r.open; h = ConvertTo-Num $r.high; l = ConvertTo-Num $r.low; c = $px; v = ConvertTo-Num $r.shares; value = ConvertTo-Num $r.value; cap = $shares[$code] * $px; n = $shares[$code] } }
+    else { [void]$idle.Add([pscustomobject]@{ code = $code; name = $r.name.Trim(); board = 'twse'; n = $shares[$code] }) }
   })
   $otc = @(foreach ($r in (Get-Json 'https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes')) {
-    $code = $r.SecuritiesCompanyCode.Trim(); $px = ConvertTo-Num $r.Close
-    if ($code -match '^[1-9]\d{3}$' -and $px -gt 0) { [pscustomobject]@{ code = $code; name = $r.CompanyName.Trim(); board = 'tpex'; date = ConvertFrom-RocDate $r.Date; o = ConvertTo-Num $r.Open; h = ConvertTo-Num $r.High; l = ConvertTo-Num $r.Low; c = $px; v = ConvertTo-Num $r.TradingShares; value = ConvertTo-Num $r.TransactionAmount; cap = (ConvertTo-Num $r.Capitals) * $px } }
+    $code = $r.SecuritiesCompanyCode.Trim(); $px = ConvertTo-Num $r.Close; if ($code -notmatch '^[1-9]\d{3}$') { continue }; $n = ConvertTo-Num $r.Capitals
+    if ($px -gt 0) { [pscustomobject]@{ code = $code; name = $r.CompanyName.Trim(); board = 'tpex'; date = ConvertFrom-RocDate $r.Date; o = ConvertTo-Num $r.Open; h = ConvertTo-Num $r.High; l = ConvertTo-Num $r.Low; c = $px; v = ConvertTo-Num $r.TradingShares; value = ConvertTo-Num $r.TransactionAmount; cap = $n * $px; n = $n } }
+    else { [void]$idle.Add([pscustomobject]@{ code = $code; name = $r.CompanyName.Trim(); board = 'tpex'; n = $n }) }
   })
   if ($listed.Count -lt 800 -or $otc.Count -lt 600) { throw "exchange lists look short: $($listed.Count) listed, $($otc.Count) OTC" }
-  $capSum = ($listed | Measure-Object cap -Sum).Sum; $otcSum = ($otc | Measure-Object cap -Sum).Sum
+  $script:twLists = [pscustomobject]@{ date = $twse; listed = $listed; otc = $otc; idle = @($idle); ind = $ind; en = $en; capSum = ($listed | Measure-Object cap -Sum).Sum; otcSum = ($otc | Measure-Object cap -Sum).Sum }
+  $script:twLists
+}
+# Industry, finer sector, themes and groups of one company
+function Get-TwClass([string]$Code, [string]$Number) {
+  $base = if ($industry.ContainsKey($Number)) { $industry[$Number] } else { '其他' }
+  @{ sector = $(if ($ixFine.ContainsKey($Code)) { $ixFine[$Code][0] } else { $base }); sub = $base; themes = ($ixTheme[$Code] -join $sep); group = ($ixGroup[$Code] -join $sep) }
+}
+function Update-Tw {
+  $warn = New-Object Collections.ArrayList; $items = New-Object Collections.ArrayList
+  $t = Read-TwLists; $twse = $t.date; $listed = $t.listed; $otc = $t.otc; $ind = $t.ind; $en = $t.en; $capSum = $t.capSum; $otcSum = $t.otcSum
   $pick = @{}
   $listed | Sort-Object value -Descending | Select-Object -First 100 | ForEach-Object { $pick[$_.code] = $_ }
   $listed | Sort-Object cap -Descending | Select-Object -First 50 | ForEach-Object { $pick[$_.code] = $_ }
@@ -274,9 +289,8 @@ function Update-Tw {
       for ($i = 0; $i -lt $b.v.Count; $i++) { $b.v[$i] = [Math]::Round([double]::Parse($b.v[$i], $inv) / 1000).ToString('0', $inv) }
       $holes = Get-Holes $b $ix; if ($holes.Count) { $had = $b.d.Count; [void](Repair-Bars $b $holes (Get-LastGood 'tw')[$s.code]); if ($b.d.Count -gt $had) { $filled += $s.code } }
       if ($b.c.Count -gt 1) { $mv = [double]::Parse((Get-Last $b 'c'), $inv) / [double]::Parse($b.c[$b.c.Count - 2], $inv) - 1; if ([Math]::Abs($mv) -gt 0.11) { $jump += '{0} {1:0.0}%' -f $s.code, (100 * $mv) } }
-      $base = if ($industry.ContainsKey([string]$ind[$s.code])) { $industry[[string]$ind[$s.code]] } else { '其他' }
-      $sector = if ($ixFine.ContainsKey($s.code)) { $ixFine[$s.code][0] } else { $base }; $sum = if ($s.board -eq 'twse') { $capSum } else { $otcSum }
-      [void]$items.Add(@{ meta = [ordered]@{ symbol = $s.code; name = $s.name; en = $full; abbr = $abbr; board = $s.board; bench = $false; weight = 100 * $s.cap / $sum; sector = $sector; sub = $base; themes = ($ixTheme[$s.code] -join $sep); group = ($ixGroup[$s.code] -join $sep) }; bars = $b })
+      $k = Get-TwClass $s.code $ind[$s.code]; $sum = if ($s.board -eq 'twse') { $capSum } else { $otcSum }
+      [void]$items.Add(@{ meta = [ordered]@{ symbol = $s.code; name = $s.name; en = $full; abbr = $abbr; board = $s.board; bench = $false; weight = 100 * $s.cap / $sum; sector = $k.sector; sub = $k.sub; themes = $k.themes; group = $k.group }; bars = $b })
     } catch { $fail += $s.code }
   }
   if ($fail.Count) { [void]$warn.Add('no bars: ' + ($fail -join ' ')) }; if ($fixed.Count) { [void]$warn.Add("latest bar corrected from the exchange: $($fixed.Count)") }
@@ -498,17 +512,20 @@ function Update-Ratings {
 # ---------- Cross-market figures ----------
 . (Join-Path $PSScriptRoot 'macro.ps1')
 . (Join-Path $PSScriptRoot 'stocks.ps1')
+# ---------- Every stock of Taiwan ----------
+. (Join-Path $PSScriptRoot 'wide.ps1')
 
+$script:twLists = $null; $script:facts = @{}; $script:dayMaps = @{}
 $script:closes = [ordered]@{}; $script:otcCodes = @{}; $script:splits = @{}; $script:divs = @{}; $script:exNext = @{}
 if ($LoadOnly) { return }
 $keep = Join-Path $OutDir 'last-good'; if (-not (Test-Path $keep)) { New-Item -ItemType Directory -Path $keep -Force | Out-Null }
 $OutDir = (Resolve-Path $OutDir).Path; $summary = Join-Path $OutDir 'summary.json'; if (Test-Path $summary) { Remove-Item $summary -Force }
-foreach ($m in $Only) { $p = Join-Path $OutDir "$m.json"; if (Test-Path $p) { Move-Item $p (Join-Path $keep "$m.json") -Force } }
+foreach ($m in $Only + @(if ($Only -contains 'wide') { 'bars' })) { $p = Join-Path $OutDir "$m.json"; if (Test-Path $p) { Move-Item $p (Join-Path $keep "$m.json") -Force } }
 $cls = [IO.File]::ReadAllText($classFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
 $ixFine = Get-Index $cls.fine; $ixTheme = Get-Index $cls.theme; $ixGroup = Get-Index $cls.group; $ixCoin = Get-Index $cls.crypto
 $built = if ($cls.builtAt) { [DateTime]::ParseExact([string]$cls.builtAt, 'yyyy-MM-dd', $inv) } else { (Get-Item $classFile).LastWriteTimeUtc }
 $result = [ordered]@{ generatedAt = $stamp; classesAgeDays = [int]([DateTime]::UtcNow - $built).TotalDays; markets = [ordered]@{} }
-foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }), @('history', { Update-History }))) {
+foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }), @('history', { Update-History }), @('wide', { Update-Wide }))) {
   if ($Only -notcontains $m[0]) { continue }
   try { $result.markets[$m[0]] = & $m[1] } catch { $result.markets[$m[0]] = [ordered]@{ ok = $false; reason = $_.Exception.Message } }
   # written after every market, so a run that is stopped half-way still says what it got

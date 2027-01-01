@@ -1,5 +1,6 @@
 // 本機預覽 React 版（dev/react.html）時，代替 axios 與 Firebase 登入元件：行情讀 data/，登入與帳號裡的清單都是假的，不連 Google。加密貨幣現價是真的。
 // 用法：/react/ 直接看；?fail=market 讓讀取失敗，?fail=quota 額度用完，?fail=us 讓美股少一段，?fail=macro 讓總經與籌碼整份缺少，?fail=history 讀不到一年份的籌碼，?empty 還沒有資料
+// 全部台股：?fail=wide 還沒有這份資料，?fail=broken 這份少一段，?fail=bars 點開的明細讀不到，?slow=2000 明細慢 2 秒才到
 // 按「用 Google 登入同步」就以 ?user= 的名字登入（預設 demo），「雲端」存在這個瀏覽器的 dev-cloud。?fail=auth 登入元件載不到，?fail=popup 登入視窗被擋，?fail=sync 存取被拒絕，?fail=extras 只有自訂條件與股數被拒絕
 // 開著的頁面可以改 devFail：另外還有 'offline' 連不上資料庫，'race' 寫入前被別的裝置搶先一次，'old' 登入太久，登入紀錄刪不掉
 import axios, { AxiosError } from 'axios-real';
@@ -10,11 +11,12 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const PART = 900000;
 
 /* ---------- 行情 ---------- */
+const zip = async (x) => new Uint8Array(await new Response(new Blob([x]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+const base64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
 async function partsOf(market) {
   const text = await (await fetch(`/data/${market}.json`)).arrayBuffer();
-  const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  const gz = await zip(text);
   const n = Math.ceil(gz.length / PART);
-  const base64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
   return Array.from({ length: n }, (_, i) => ({ document: { fields: { market: { stringValue: market }, i: { integerValue: String(i) }, n: { integerValue: String(n) }, sha: { stringValue: `x${text.byteLength}` }, gz: { bytesValue: base64(gz.subarray(i * PART, (i + 1) * PART)) } } } }));
 }
 async function market(place) {
@@ -22,8 +24,25 @@ async function market(place) {
   if (place === 'history') return window.devFail === place ? null : { status: 200, data: (await fetch(`/data/${place}.json`, { method: 'HEAD' })).ok ? await partsOf(place) : [{ readTime: '' }] };
   if (window.devFail === 'market') return null;
   if (window.devFail === 'quota') return { status: 429, data: {} };
-  const all = (await Promise.all(['tw', 'us', 'crypto', 'ratings', 'macro'].filter((m) => window.devFail !== m || m === 'us').map(partsOf))).flat().reverse();
+  const wide = window.devFail !== 'wide' && (await fetch('/data/wide.json', { method: 'HEAD' })).ok;
+  const all = (await Promise.all(['tw', 'us', 'crypto', 'ratings', 'macro', ...(wide ? ['wide'] : [])].filter((m) => window.devFail !== m || m === 'us').map(partsOf))).flat().reverse();
+  if (window.devFail === 'broken') all.find(({ document: { fields: f } }) => f.market.stringValue === 'wide').document.fields.n.integerValue = '2';
   return { status: 200, data: window.devFail === 'us' ? all.filter(({ document: { fields: f } }) => !(f.market.stringValue === 'us' && f.i.integerValue === '1')) : all };
+}
+// 熱門股以外的明細。data/bars.json 一行一檔，第一次要用時讀一次
+let lines = null;
+async function single(names) {
+  if (window.devFail === 'bars') return null;
+  lines ||= fetch('/data/bars.json').then((r) => r.text()).then((text) => new Map(text.split('\n').filter((x) => x.startsWith('{"symbol"')).map((x) => [x.slice(11, x.indexOf('"', 11)), x.replace(/,$/, '')])));
+  const all = await lines;
+  await wait(Number(query.get('slow')) || 0);
+  return {
+    status: 200,
+    data: await Promise.all(names.map(async (name) => {
+      const line = all.get(name.split('/').pop());
+      return line ? { found: { name, fields: { gz: { bytesValue: base64(await zip(line)) } } } } : { missing: name };
+    })),
+  };
 }
 
 /* ---------- 帳號裡的資料：watch/<uid> 是自選股，extras/<uid> 是自訂條件與股數 ---------- */
@@ -60,6 +79,7 @@ axios.defaults.adapter = async (config) => {
   const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
   let answer;
   if (url.endsWith(':runQuery')) answer = await market(body.structuredQuery.from[0].collectionId);
+  else if (url.endsWith(':batchGet')) answer = await single(body.documents);
   else if (url.endsWith('/init.json')) answer = window.devFail === 'auth' ? null : { status: 200, data: { projectId: 'demo' } };
   else if (url.endsWith(':commit')) answer = await account('post', body.writes[0].update.name.split('/').slice(-2).join('/'), body);
   else if (/\/documents\/(watch|extras)\//.test(url)) answer = await account(method, url.split('/').slice(-2).join('/'));

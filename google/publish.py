@@ -5,15 +5,17 @@
 #
 # market/<name>-<i>   one market, gzip, cut into parts because a document holds at most 1 MiB
 # history/history-<i> a year of institutional and margin figures, apart from the others because the page reads all of market/ every time
+# bars/<code>         one stock of Taiwan, gzip: daily bars, institutions, margin and fundamentals. The page asks for it when somebody opens that stock
 # updater/state       classification, index members and splits, for the next run
 import base64, datetime, gzip, hashlib, json, os, pathlib, subprocess, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'daily'))
 import cloud
 
-MARKETS = cloud.MARKETS + ('macro', 'history')  # macro（總經、籌碼、行事曆）與 history（一年份的籌碼）只有 Firebase 版有
+MARKETS = cloud.MARKETS + ('macro', 'history', 'wide')  # macro（總經、籌碼、行事曆）、history（一年份的籌碼）與 wide（全部台股）只有 Firebase 版有
 PART = 900000
 MAX_COMMIT = 9500000  # Firestore takes at most 10 MiB in one request
+MAX_WRITES = 400      # and at most 500 documents; the rest is for the ones to delete
 
 
 class Store:
@@ -100,6 +102,39 @@ def join(docs, market):
     return body if cloud.sha(body) == parts[0]['sha'] else None
 
 
+def lines(body):
+    """bars.json has one stock a line. Returns {code: line}."""
+    return {x[11:x.index('"', 11)]: x for x in (y.rstrip(',') for y in body.decode('utf-8').split('\n')) if x.startswith('{"symbol":"')}
+
+
+def stored_bars(store):
+    """What bars/ holds as {code: line}. A damaged document is left out, so the stock is fetched anew."""
+    out = {}
+    for code, d in store.read('bars').items():
+        try:
+            out[code] = gzip.decompress(d['gz']).decode('utf-8')
+        except (KeyError, OSError, EOFError, ValueError):
+            print('bars/%s: the stored copy is damaged' % code)
+    return out
+
+
+def save_bars(store, had, now):
+    """Writes the stocks that changed, some hundred in one step. Every document is complete in itself, so a reader never sees a mixture of two days."""
+    put, size, n = {}, 0, 0
+    for code, line in now.items():
+        if had.get(code) == line:
+            continue
+        gz = gzip.compress(line.encode('utf-8'), 9, mtime=0)
+        if len(put) == MAX_WRITES or size + len(gz) * 4 // 3 > MAX_COMMIT:
+            store.commit(put)
+            put, size = {}, 0
+        put['bars/' + code] = {'gz': gz}
+        size, n = size + len(gz) * 4 // 3, n + 1
+    gone = [c for c in had if c not in now][:500 - MAX_WRITES]
+    store.commit(put, ['bars/' + c for c in gone])
+    print('bars: %d of %d stocks written, %d removed' % (n, len(now), len(gone)))
+
+
 def fetch(only, first):
     """Runs the fetching program. Returns the markets that passed as {name: (summary, file content)} and the others as {name: reason}."""
     path = cloud.DATA / 'summary.json'
@@ -127,10 +162,12 @@ def fetch(only, first):
         elif cloud.sha(body) != s['sha256']:
             bad[m] = 'the file is not the one that was checked'
         # without it, lost sessions are not filled, an older day is not noticed and the record of the candidates (macro) or the year of figures (history) would start over
-        elif m in ('tw', 'us', 'macro', 'history') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
+        elif m in ('tw', 'us', 'macro', 'history', 'wide') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
             bad[m] = 'the last good file could not be read back'
+        elif m == 'wide' and cloud.sha(pathlib.Path(s['bars']).read_bytes()) != s['barsSha256']:
+            bad[m] = 'the file of the bars is not the one that was checked'
         else:
-            good[m] = (s, body)
+            good[m] = (dict(s, stocks=lines(pathlib.Path(s['bars']).read_bytes())) if m == 'wide' else s, body)
     return good, bad, summary.get('classesAgeDays') or 0
 
 
@@ -167,6 +204,9 @@ def main(pause=540):
             (cloud.DATA / (m + '.json')).write_bytes(body)
         elif m in present:
             print(m + ': the stored copy is damaged')
+    bars = stored_bars(store)
+    if bars:
+        (cloud.DATA / 'bars.json').write_text('{"rows":[\n' + ',\n'.join(bars.values()) + '\n]}', encoding='utf-8', newline='')
 
     good, bad, age = fetch(list(MARKETS), first)
     if bad and pause:
@@ -176,29 +216,38 @@ def main(pause=540):
             # 只有已經移到 last-good 的檔案才能刪；否則那是唯一的好資料
             if (cloud.DATA / 'last-good' / (m + '.json')).exists():
                 (cloud.DATA / (m + '.json')).unlink(missing_ok=True)
-        more, bad, _ = fetch(list(bad), first)
+        # the list of every stock takes the index and the pool from tw
+        more, bad, _ = fetch([m for m in MARKETS if m in bad or (m == 'wide' and 'tw' in bad)], first)
         good.update(more)
+        bad = {m: x for m, x in bad.items() if m not in good}
 
-    put, drop = {}, []
-    for m in MARKETS:
-        if m not in good:
-            print('%s: NOT updated, the page keeps what it has. Reason: %s' % (m, bad[m]))
-            continue
-        s, body = good[m]
-        old = [k for k, d in docs.items() if d.get('market') == m]
-        same = join(docs, m) == body
-        if not same:
-            new = cut(m, body, {'asOf': int(s['asOf']), 'rows': int(s['rows'])})
-            put.update(new)
-            drop += [p for p in (place(m) + '/' + k for k in old) if p not in new]
-        print('%s: ok, data to %s, %s rows, %s' % (m, s['asOf'], s['rows'], 'unchanged' if same else 'updated'))
-        for w in s.get('warnings') or []:
-            print('   note: ' + w)
-    size = sum(len(f['gz']) * 4 // 3 for f in put.values())
-    if size > MAX_COMMIT:
-        raise SystemExit('%d bytes are too many for one step, nothing was stored' % size)
-    store.commit(put, drop)
+    def save(markets):
+        put, drop = {}, []
+        for m in markets:
+            if m not in good:
+                print('%s: NOT updated, the page keeps what it has. Reason: %s' % (m, bad[m]))
+                continue
+            s, body = good[m]
+            old = [k for k, d in docs.items() if d.get('market') == m]
+            same = join(docs, m) == body
+            if not same:
+                new = cut(m, body, {'asOf': int(s['asOf']), 'rows': int(s['rows'])})
+                put.update(new)
+                drop += [p for p in (place(m) + '/' + k for k in old) if p not in new]
+            print('%s: ok, data to %s, %s rows, %s' % (m, s['asOf'], s['rows'], 'unchanged' if same else 'updated'))
+            for w in s.get('warnings') or []:
+                print('   note: ' + w)
+        size = sum(len(f['gz']) * 4 // 3 for f in put.values())
+        if size > MAX_COMMIT:
+            raise SystemExit('%d bytes are too many for one step, nothing was stored' % size)
+        store.commit(put, drop)
+
+    # 2,000 stocks do not fit into one step. They go last, and their list after them, so that a failure in between costs the other markets nothing
+    save([m for m in MARKETS if m != 'wide'])
     before = save_state(store, before)
+    if 'wide' in good:
+        save_bars(store, bars, good['wide'][0]['stocks'])
+    save(['wide'])
     if age > 45:
         cloud.classes()
         save_state(store, before)

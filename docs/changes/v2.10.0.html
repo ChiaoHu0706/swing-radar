@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.10.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--on:#e2edfb;--blue:#1c64c4}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--on:#1d3450;--blue:#7fb2f5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;margin:16px 0 4px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{color:var(--mute);font-weight:500}
+tbody th{font-weight:500}
+td:last-child{background:var(--soft)}
+.switch{display:inline-flex;gap:2px;margin:12px 0 4px;padding:3px;border-radius:8px;background:var(--soft)}
+.switch span{padding:4px 14px;border-radius:6px;color:var(--mute)}
+.switch .on{background:var(--on);color:var(--blue);font-weight:600}
+.switch small{margin-left:6px;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:var(--soft);font-size:13px}
+.scroll{overflow-x:auto}
+@media (max-width:640px){th,td{padding:8px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.10.0</h1>
+<p>2027 年 1 月 1 日。台股從約 200 檔擴大到全部，目前 2,000 檔有分數。</p>
+</div></header>
+<main>
+<h2>修改前後</h2>
+<div class="scroll">
+<table>
+<thead><tr><th></th><th>修改前（2.9.2）</th><th>修改後（2.10.0）</th></tr></thead>
+<tbody>
+<tr><th>台股的範圍</th><td>成交值與市值最大的約 200 檔</td><td>證交所與櫃買中心的全部個股，2,005 檔，其中 2,000 檔有分數</td></tr>
+<tr><th>候選股（2026/12/31）</th><td>38 檔</td><td>213 檔；只看熱門股時一樣是 38 檔</td></tr>
+<tr><th>搜尋、自選股、比較、圖牆</th><td>只找得到那 200 檔</td><td>2,000 檔都可以</td></tr>
+<tr><th>成交量很小的個股</th><td>幾乎不會出現</td><td>標上「量少」，可以用成交值排序或篩選</td></tr>
+<tr><th>打開網頁的下載量</th><td>約 2.0 MB</td><td>約 2.3 MB，時間差不到 0.1 秒</td></tr>
+</tbody>
+</table>
+</div>
+<h2>新增的切換</h2>
+<div class="switch"><span class="on">全部台股<small>2,000</small></span><span>熱門股<small>200</small></span></div>
+<p>在「波段選股」與「族群權值」最上面，預設看全部。熱門股就是以前的那 200 檔。選哪一種會記在這台裝置。</p>
+<h2>量少</h2>
+<p>近 20 日平均每天成交不到 500 萬元的，名稱旁邊會標 <span class="tag">量少</span>，可能買不到或賣不掉。213 檔候選裡有 71 檔。想整批避開，用「自訂條件」的「平均每天成交值」。</p>
+<h2>這些只有熱門股有</h2>
+<ul>
+<li>法人評級、財報日，以及超過 20 個交易日的籌碼。</li>
+<li>候選成績、規則回測、族群輪動與每日覆盤的計算，頁面上都有註明。</li>
+</ul>
+<h2>上線後會看到什麼</h2>
+<ul>
+<li>第一次要更新約 3 次才會補齊全部台股。這段時間清單會逐次變長，頁面會寫還差幾檔。</li>
+<li>熱門股以外的線圖點開才下載，通常不到一秒。</li>
+<li>美股與加密貨幣的範圍不變。</li>
+</ul>
+</main>
+</body>
+</html>

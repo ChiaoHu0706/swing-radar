@@ -1,4 +1,5 @@
 // 檢查 Firebase 版（react/）和 Claude 版（site/）的計算是否一致：同一批模擬資料交給兩邊，每檔的分數、型態與指標，自選股、處置股與現價，今天的變化、除權息與財報日、個股籌碼、部位試算、候選成績與帳號同步的規則，以及覆盤 prompt 的全文，都要相同。
+// 只有 Firebase 版才有的（回測、自訂條件、全部台股等）和另外一種算法比。
 // 執行：node react/compare.js。不需要安裝套件，也不會連網路。
 const fs = require('fs');
 const path = require('path');
@@ -25,7 +26,7 @@ const source = read('src', 'index.js');
 const from = source.indexOf('/* ========== 設定');
 const to = source.indexOf('/* ========== 資料：axios');
 if (from < 0 || to < from) throw new Error('src/index.js 的分段註解改了，找不到計算的部分');
-const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText }; })()`, { process: { env: {} } });
+const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText, buildWide, detailOf, basicsOf, sortsIn, THIN }; })()`, { process: { env: {} } });
 
 /* ---------- 模擬行情（固定亂數，每次都相同） ---------- */
 let seed = 20270101;
@@ -703,6 +704,97 @@ for (const key of Object.keys(sets)) {
   }
 }
 expect('漲跌的顏色', [[0.04, 'tw'], [-0.05, 'tw'], [1, 'tw'], [-3, 'tw'], [2, 'us'], [2.9, 'crypto'], [null, 'us']].map(([v, m]) => app.heatOf(v, m)).join(), 'z,d1,u2,d3,u3,u1,z');
+
+/* ---------- 全部台股 ---------- */
+// 每 3 檔留 1 檔當熱門股，其餘照 daily/wide.ps1 的格式做成一張表，讀回來要和整份日線都下載時相同
+const island = got.filter((s) => s.market === 'tw');
+const [inside, outside] = [island.filter((_, i) => i % 3 === 0), island.filter((_, i) => i % 3)];
+const abroad = got.filter((s) => s.market !== 'tw');
+const fileOf = new Map(opened.tw.map((r) => [r.symbol, r]));
+const taiex = opened.tw.find((r) => r.bench);
+const scale = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+const sketch = (list) => { const [lo, hi] = [Math.min(...list), Math.max(...list)]; return list.map((v) => scale[hi > lo ? Math.round((63 * (v - lo)) / (hi - lo)) : 32]).join(''); };
+const setups = Object.keys(app.SETUP_COLORS);
+const firms = island.slice(0, 60);
+const maybe = (i, n, v) => (i % n ? v : null);
+const books = app.buildBasics([
+  ...firms.flatMap(({ symbol }, i) => [
+    { kind: 'revenue', code: symbol, d: [202511, 202610, 202611], v: [maybe(i, 7, 1000), 900, 700 + random() * 900], ytd: [null, null, maybe(i, 4, (random() - 0.4) * 50)] },
+    { kind: 'eps', code: symbol, d: [20263], v: [(random() - 0.3) * 9], margin: [maybe(i, 5, random() * 40)] },
+    { kind: 'holders', code: symbol, d: [20261231], big: [30 + random() * 60], top: [30], n: [500] },
+  ]),
+  { kind: 'value', market: 'tw', day: 20261231, code: firms.map((s) => s.symbol), pe: firms.map((_, i) => maybe(i, 6, 5 + random() * 40)), yield: firms.map(() => random() * 8), pb: firms.map(() => 0.5 + random() * 4) },
+]);
+const full = { chips: held, closes, disposal: { listed: days.at(-1), stocks: { [outside[0].symbol]: { active: true } } }, basics: books, dates: app.buildDates(dated, [{ kind: 'dividend', market: 'tw', code: ['tw1'], day: [days.at(-1)], type: ['息'], cash: [1], ref: [null] }]) };
+const figures = new Map(island.map((s) => [s.key, app.moreOf(s, full)]));
+const column = (of) => island.map((s) => of(s, figures.get(s.key), fileOf.get(s.symbol)) ?? null);
+const turned = (s, _, row) => {
+  const was = app.rate(row, taiex, row.c.length - 2);
+  return was && (was.candidate !== s.candidate || (s.candidate && was.setup !== s.setup)) ? was : null;
+};
+const sheet = {
+  symbol: 'stocks', kind: 'stocks', market: 'tw', setups,
+  ...Object.fromEntries(['name', 'abbr', 'board', 'sub', 'themes', 'group', 'date', 'close', 'weight', 'score', 'rsi', 'k', 'volr', 'rs20', 'rs60', 'hi20', 'lo20', 'ma20', 'ma60', 'chg', 'ret20', 'value'].map((k) => [k, column((s) => s[k])])),
+  code: column((s) => s.symbol), sector: column((s) => (s.sector === '未分類' ? '' : s.sector)), spark: column((s) => sketch(s.spark)), setup: column((s) => setups.indexOf(s.setup)),
+  hits: column((s) => s.hits.reduce((sum, yes, i) => sum + (yes ? 2 ** i : 0), 0)), kd: column((s) => s.d), atr: column((s) => (s.atrp * s.close) / 100),
+  was: column((...x) => turned(...x)?.score), wasSetup: column((...x) => { const was = turned(...x); return was && setups.indexOf(was.setup); }),
+  foreign: column((_, { chip }) => chip?.foreign.streak), trust: column((_, { chip }) => chip?.trust.streak), share: column((_, { chip }) => chip?.total.share),
+  loan: column((s, { chip }) => app.CONDITIONS.loan.of(s, { chip })),
+  ...Object.fromEntries(['pe', 'pb', 'yield', 'yoy', 'ytd', 'eps', 'margin', 'big'].map((k) => [k, column((s, more) => app.CONDITIONS[k].of(s, more))])),
+};
+const tally = (day) => ({ symbol: 'counts', kind: 'counts', day, before: days.at(-2), listed: 205, rated: 200, waiting: 3, young: 1, stopped: 1 });
+const nation = app.buildWide([sheet, tally(days.at(-1))], opened.tw, inside);
+const everyone = [...abroad, ...inside, ...nation.stocks];
+expect('全部台股 檔數', nation.stocks.length, outside.length);
+for (const s of nation.stocks) {
+  const old = mine.get(s.key);
+  for (const k of new Set([...Object.keys(old), ...Object.keys(s)])) if (!['spark', 'wide', 'more', 'en'].includes(k)) expect(`全部台股 ${s.symbol} ${k}`, Array.isArray(s[k]) ? s[k].join() : s[k], Array.isArray(old[k]) ? old[k].join() : old[k]);
+  const [lo, hi] = [Math.min(...old.spark), Math.max(...old.spark)];
+  expect(`全部台股 ${s.symbol} 小走勢圖`, s.spark.length === old.spark.length && s.spark.every((v, i) => hi === lo || Math.abs(v / 63 - (old.spark[i] - lo) / (hi - lo)) < 0.009), true);
+}
+// 大盤概況：全部台股和熱門股分開算，美股與加密貨幣不受影響
+const [split, before3] = [app.buildRegimes(opened, everyone), app.buildRegimes(opened, [...abroad, ...inside])];
+expect('大盤概況 全部台股', json(split.all), json(regimes.tw));
+expect('大盤概況 其他', json({ ...split, all: undefined }), json(before3));
+expect('只看熱門股', [app.poolOf(everyone, 'tw', '', true), app.poolOf(everyone, 'tw', ''), app.poolOf(everyone, 'us', '', true)].map((x) => x.length).join(), [inside.length, island.length, abroad.filter((s) => s.market === 'us').length].join());
+// 今天的變化：兩邊合起來要和全部一起算相同，沒有跟上最新一天時不列
+const turns = (rows) => rows.map((x) => json(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))).sort().join();
+expect('全部台股 今天的變化', turns([...app.buildChanges({ tw: opened.tw }, inside), ...nation.changes]), turns(app.buildChanges({ tw: opened.tw }, island)));
+expect('全部台股 變化的種類', ['in', 'out', 'setup'].every((kind) => nation.changes.some((x) => x.kind === kind)), true);
+expect('全部台股 停在前一天', app.buildWide([sheet, tally(days.at(-2))], opened.tw, inside).changes.length, 0);
+expect('沒有全部台股的資料', [app.buildWide([], opened.tw, inside), app.buildWide([sheet], opened.tw, inside), app.buildWide([sheet, tally(days.at(-1))], [], inside)].map((x) => [x.stocks.length, x.counts].join()).join('|'), '0,|0,|0,');
+// 自訂條件：籌碼與基本面用表裡的數字，每一項都要和一檔一檔算的相同
+const figure = (key, s) => app.CONDITIONS[key].of(s, app.moreOf(s, full)) ?? null;
+for (const key of Object.keys(app.CONDITIONS).filter((k) => k !== 'quiet')) {
+  for (const s of nation.stocks) expect(`全部台股 ${s.symbol} 條件 ${key}`, figure(key, s), figure(key, mine.get(s.key)));
+  expect(`全部台股 條件 ${key} 要有不同的數字`, new Set(nation.stocks.map((s) => figure(key, s))).size > 1, true);
+}
+expect('全部台股 沒有財報日', [...new Set(nation.stocks.map((s) => figure('quiet', s)))].join(), '');
+// 成交值：近 20 日每天的收盤乘張數，單位是萬元
+for (const s of island.slice(0, 30)) { const r = fileOf.get(s.symbol); expect(`成交值 ${s.symbol}`, s.value, r.c.slice(-20).reduce((sum, c, i) => sum + c * 1000 * r.v.slice(-20)[i], 0) / 20 / 1e4); }
+expect('成交值的排序', [app.sortsIn('tw'), app.sortsIn('us')].map((list) => list.some(([key]) => key === 'value')).join(), 'true,false');
+// 一檔的明細：和整份下載的相同，比清單新的日子先不用
+const lumps = { foreign: lotsOf(20, 900), trust: lotsOf(20, 90), dealer: lotsOf(20, 50) };
+const fileFor = (symbol) => { const r = fileOf.get(symbol); return { symbol, got: days.at(-1), ...Object.fromEntries(['d', 'o', 'h', 'l', 'c', 'v'].map((k) => [k, r[k]])), chip: { d: days.slice(-20), ...lumps }, margin: { d: days.slice(-20), long: lumps.foreign.map(Math.abs), short: lumps.trust.map(Math.abs) }, eps: { d: [20261], v: [-1.2], margin: [null] }, value: { d: [20261231], pe: [null], yield: [0], pb: [0.7] } }; };
+const [whole3, short3] = [days.at(-1), days.at(-2)].map((day) => app.detailOf(fileFor('tw2'), day));
+expect('明細 日線', json(whole3.bars), json(closes['tw:tw2']));
+expect('明細 籌碼', json(whole3.chips), json(fileFor('tw2')).replace(/.*"chip":/, '{"chip":').replace(/,"eps".*/, '}'));
+expect('明細 基本面', json(whole3.basics), json(app.basicsOf({ eps: { d: [20261], v: [-1.2], margin: [null] }, value: { day: 20261231, pe: null, yield: 0, pb: 0.7 } })));
+expect('明細 少一天', [short3.bars.d.at(-1), short3.bars.c.length, short3.chips.chip.foreign.length, short3.chips.margin.short.length].join(), [days.at(-2), closes['tw:tw2'].c.length - 1, 19, 19].join());
+expect('明細 只有日線', json(app.detailOf(Object.fromEntries(['d', 'o', 'h', 'l', 'c', 'v'].map((k) => [k, fileOf.get('tw2')[k]])), days.at(-1))), json({ bars: closes['tw:tw2'], chips: {}, basics: null }));
+// 自選股：日線還沒下載時不知道有沒有分割，這段時間不提示，也不把樣子記下來
+const mark = nation.stocks.filter((s) => fileOf.get(s.symbol).d.includes(days.at(-9))).slice(0, 12);
+const pinned = mark.map((s, i) => ({ market: 'tw', symbol: s.symbol, name: s.name, en: '', day: days.at(-9), close: closes[s.key].c[closes[s.key].d.indexOf(days.at(-9))] * (i % 3 ? 1 : 2), atr: (s.atrp * s.close) / 100, cost: i % 2 ? s.close * 1.5 : null }));
+const [later, sooner] = [closes, {}].map((known) => app.follow(pinned, everyone, known, {}));
+const last3 = Object.fromEntries(later.map((w) => [w.key, { day: days.at(-9), state: 'hold', setup: '沒有這種', ban: false }]));
+expect('自選股 日線到了', json(later.map(({ stock: _, ...w }) => w)), json(app.follow(pinned, got, closes, {}).map(({ stock: _, ...w }) => w)));
+expect('自選股 換算過的', later.map((w) => w.state === 'moved').join(), pinned.map((_, i) => i % 3 === 0).join());
+expect('自選股 日線沒到', [sooner.every((w) => w.unsure), later.some((w) => w.unsure), app.watchNews(sooner, last3, {}).length, app.watchNews(later, last3, {}).length].join(), [true, false, 0, pinned.length].join());
+expect('自選股 先不記', json(app.settleSeen(sooner, last3, {}, true)), json(last3));
+// 除權息：兩份都有的個股用 macro 的，只有全部台股那一份有的也找得到
+const pay = (code, day) => ({ kind: 'dividend', market: 'tw', code, day, type: code.map(() => '息'), cash: code.map(() => 1), ref: code.map(() => null) });
+const both = app.buildDates([pay(['a', 'a'], [20260101, 20260201])], [pay(['a', 'b'], [20250101, 20260301])]);
+expect('除權息 合併', json([both.dividends.markets, both.dividends.stocks['tw:a'].map((x) => x.day), both.dividends.stocks['tw:b'].map((x) => x.day), both.results.markets]), json([['tw', 'wide'], [20260101, 20260201], [20260301], []]));
 
 // 模擬行情要涵蓋每一種型態與規則，否則相同也證明不了什麼
 for (const name of Object.keys(app.SETUP_COLORS)) if (!want.some((r) => r.setup === name)) expect('模擬行情的型態', `沒有「${name}」`, '有');

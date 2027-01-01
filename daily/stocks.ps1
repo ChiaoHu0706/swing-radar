@@ -65,10 +65,15 @@ function Read-MarginDay([string]$d) {
   }
   $map
 }
+# The same day is asked for once a run, for the pool here and for every stock in wide.ps1
+function Read-Day([string]$Kind, [string]$d) {
+  $k = "$Kind $d"; if ($script:dayMaps.ContainsKey($k)) { return $script:dayMaps[$k] }
+  $x = switch ($Kind) { 'chip' { Read-ChipDay $d } 'margin' { Read-MarginDay $d } 'bars' { Read-BarDay $d } }; if ($x) { $script:dayMaps[$k] = $x; $x }
+}
 # A stock no institution traded is not on the list, which is a zero. One that cannot be bought on margin is not on the list either and gets no row.
 $chipKeys = 'foreign', 'trust', 'dealer'; $marginKeys = 'long', 'short'
-function Get-MacroChips { Read-Sessions 'chip' $chipKeys { param($d) Read-ChipDay $d } 0 }
-function Get-MacroMargin { Read-Sessions 'margin' $marginKeys { param($d) Read-MarginDay $d } ([double]::NaN) }
+function Get-MacroChips { Read-Sessions 'chip' $chipKeys { param($d) Read-Day 'chip' $d } 0 }
+function Get-MacroMargin { Read-Sessions 'margin' $marginKeys { param($d) Read-Day 'margin' $d } ([double]::NaN) }
 
 # ---------- A year of the same figures, in a file of its own ----------
 # history.json is only loaded by the page when somebody tests a rule on these figures or looks at older days, so macro.json stays small.
@@ -122,13 +127,12 @@ function Update-History {
 # ---------- Ex-dividend days ----------
 # Prices are adjusted for new shares but not for cash, so the page has to say where a gap comes from. "ref" is the exchange's reference price of that morning.
 function New-Dividends([string]$Market, $Map) {
-  $all = @($Map.Values | Sort-Object { $_.code }, { $_.day }); $o = [ordered]@{ market = $Market }
+  $all = @($Map.Values | Where-Object { $_ } | Sort-Object { $_.code }, { $_.day }); $o = [ordered]@{ market = $Market }
   foreach ($k in 'code', 'day', 'type', 'cash', 'ref') { $o[$k] = @(foreach ($x in $all) { $x[$k] }) }; New-Row "dividend-$Market" 'dividend' $o
 }
 function Get-MacroDividends {
-  $pool = @{}; foreach ($q in (Get-Pool 'tw')) { $pool[$q.code] = 1 }; if (-not $pool.Count) { throw 'no stock list' }
-  $map = @{}; $tz = $now.ToOffset([TimeSpan]::FromHours(8)); $from = $tz.AddDays(-380).ToString('yyyyMMdd', $inv); $to = $tz.ToString('yyyyMMdd', $inv)
-  $put = { param($Code, $Day, $Type, $Cash, $Ref) $c = ([string]$Code).Trim(); if ($pool.ContainsKey($c)) { $map["$c $Day"] = @{ code = $c; day = [int]$Day; type = ([string]$Type).Trim() -replace '^除', ''; cash = $(if ($Cash -gt 0) { $Cash } else { $null }); ref = $(if ($Ref -gt 0) { $Ref } else { $null }) } } }
+  $pool = Get-PoolCodes; $map = @{}; $tz = $now.ToOffset([TimeSpan]::FromHours(8)); $from = $tz.AddDays(-380).ToString('yyyyMMdd', $inv); $to = $tz.ToString('yyyyMMdd', $inv)
+  $put = { param($Code, $Day, $Type, $Cash, $Ref) $c = ([string]$Code).Trim(); if ($c -match $share) { $map["$c $Day"] = @{ code = $c; day = [int]$Day; type = ([string]$Type).Trim() -replace '^除', ''; cash = $(if ($Cash -gt 0) { $Cash } else { $null }); ref = $(if ($Ref -gt 0) { $Ref } else { $null }) } } }
   # Announced days first: once a day has come, the entry with its reference price takes the place of the announcement
   foreach ($x in (Get-Items 'https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL' 3000)) { & $put $x.Code (ConvertFrom-RocDate $x.Date) $x.Exdividend (ConvertTo-Num $x.CashDividend) 0 }
   foreach ($x in (Get-Items 'https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost' 3000)) { & $put $x.SecuritiesCompanyCode (ConvertFrom-RocDate $x.ExRrightsExDividendDate) $x.ExRrightsExDividend (ConvertTo-Num $x.CashDividend) 0 }
@@ -136,7 +140,7 @@ function Get-MacroDividends {
   foreach ($x in $a.data) { & $put $x[1] (ConvertFrom-RocDate $x[0]) $x[6] $(if ($x[6] -eq '息') { ConvertTo-Num $x[5] } else { 0 }) (ConvertTo-Num $x[4]) }
   $b = (Get-Json "https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate=$(Format-Slash $from)&endDate=$(Format-Slash $to)&response=json" 5000).tables[0]; if (@($b.data).Count -lt 100) { throw 'no list of past ex-dividend days from TPEx' }
   foreach ($x in $b.data) { & $put $x[1] (ConvertFrom-RocDate $x[0]) $x[8] (ConvertTo-Num $x[6]) (ConvertTo-Num $x[4]) }
-  New-Dividends 'tw' $map
+  $script:facts.dividends = $map; $mine = @{}; foreach ($k in $map.Keys) { if ($pool.ContainsKey($map[$k].code)) { $mine[$k] = $map[$k] } }; New-Dividends 'tw' $mine
 }
 # US dividends come along with the daily bars (Update-Us) and the next day with the ratings (Update-Ratings), so nothing is fetched here
 function Get-MacroUsDividends {
@@ -150,6 +154,7 @@ function Get-MacroUsDividends {
 }
 
 # ---------- Fundamentals (Taiwan) ----------
+# The sources have every company. The rows are written for the pool; what was read stays in $script:facts for wide.ps1.
 # One row per stock that grows with every publication, because the sources only show the latest one. $New holds what was read: code -> period -> values.
 function Join-Stocks([string]$Kind, [string[]]$Keys, $New, [int]$Keep) {
   foreach ($q in (Get-Pool 'tw')) {
@@ -159,16 +164,17 @@ function Join-Stocks([string]$Kind, [string[]]$Keys, $New, [int]$Keep) {
 }
 # A number, or null where the source leaves a blank, "--" or "N/A". An if without an else would leave the null out of a list and move the values after it to the wrong stock.
 function ConvertTo-Known($s) { if (([string]$s).Trim() -match '^-?[\d,]*\.?\d+$') { ConvertTo-Num $s } else { $null } }
+$share = '^[1-9]\d{3}$'   # the code of an ordinary share
 function Get-PoolCodes { $pool = @{}; foreach ($q in (Get-Pool 'tw')) { $pool[$q.code] = 1 }; if (-not $pool.Count) { throw 'no stock list' }; $pool }
 
 # Monthly revenue in NT$1,000. Early in a month only some companies have reported, so every line goes by its own month.
 # The line also names the month before and the same month last year; these fill gaps and never replace what is there.
 function Get-MacroRevenue {
-  $pool = Get-PoolCodes; $new = @{}
+  [void](Get-PoolCodes); $new = @{}
   foreach ($url in 'https://openapi.twse.com.tw/v1/opendata/t187ap05_L', 'https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O') {
     $n = 0
     foreach ($x in (Get-Items $url 3000)) {
-      $n++; $c = ([string]$x.'公司代號').Trim(); $m = [string]$x.'資料年月'; if (-not $pool.ContainsKey($c) -or $m -notmatch '^\d{5}$') { continue }
+      $n++; $c = ([string]$x.'公司代號').Trim(); $m = [string]$x.'資料年月'; if ($c -notmatch $share -or $m -notmatch '^\d{5}$') { continue }
       $month = [DateTime]::new([int]$m.Substring(0, 3) + 1911, [int]$m.Substring(3), 1); $now0 = ConvertTo-Known $x.'營業收入-當月營收'; if ($null -eq $now0) { continue }
       $ytd = ConvertTo-Known $x.'累計營業收入-前期比較增減(%)'; $was = @(if ($old["revenue-$c"]) { $old["revenue-$c"].d })
       $add = @{ $month.ToString('yyyyMM', $inv) = [ordered]@{ v = $now0; ytd = $(if ($null -eq $ytd) { $null } else { [Math]::Round($ytd, 2) }) } }
@@ -179,7 +185,7 @@ function Get-MacroRevenue {
     }
     if (-not $n) { throw "no revenue from $url" }
   }
-  Join-Stocks 'revenue' @('v', 'ytd') $new 25
+  $script:facts.revenue = $new; Join-Stocks 'revenue' @('v', 'ytd') $new 25
 }
 # Price-earnings, yield and price-book of the last session, as the exchanges work them out. A company with a loss has no price-earnings ratio.
 function Get-MacroValue {
@@ -187,37 +193,38 @@ function Get-MacroValue {
   foreach ($q in @(@('https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL', 'Code', 'PEratio', 'DividendYield', 'PBratio'), @('https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis', 'SecuritiesCompanyCode', 'PriceEarningRatio', 'YieldRatio', 'PriceBookRatio'))) {
     $n = 0
     foreach ($x in (Get-Items $q[0] 3000)) {
-      $n++; $c = ([string]$x.($q[1])).Trim(); if (-not $pool.ContainsKey($c)) { continue }; $day = [Math]::Max($day, [int](ConvertFrom-RocDate $x.Date))
+      $n++; $c = ([string]$x.($q[1])).Trim(); if ($c -notmatch $share) { continue }; $day = [Math]::Max($day, [int](ConvertFrom-RocDate $x.Date))
       $pe = ConvertTo-Known $x.($q[2]); $map[$c] = @{ pe = $(if ($pe -gt 0) { $pe } else { $null }); yield = ConvertTo-Known $x.($q[3]); pb = ConvertTo-Known $x.($q[4]) }
     }
     if (-not $n) { throw "no ratios from $($q[0])" }
   }
-  $codes = @($map.get_Keys() | Sort-Object); $o = [ordered]@{ market = 'tw'; day = $day; code = $codes }; foreach ($k in 'pe', 'yield', 'pb') { $o[$k] = @(foreach ($c in $codes) { $map[$c][$k] }) }; New-Row 'value-tw' 'value' $o
+  $script:facts.value = @{ day = $day; map = $map }; $codes = @($map.get_Keys() | Where-Object { $pool.ContainsKey($_) } | Sort-Object); $o = [ordered]@{ market = 'tw'; day = $day; code = $codes }; foreach ($k in 'pe', 'yield', 'pb') { $o[$k] = @(foreach ($c in $codes) { $map[$c][$k] }) }; New-Row 'value-tw' 'value' $o
 }
 # Earnings per share from the start of the year to the end of that quarter (20263 is the first three quarters of 2026), and the operating margin. Banks and insurers report no operating profit.
 function Get-MacroEps {
-  $pool = Get-PoolCodes; $new = @{}
+  [void](Get-PoolCodes); $new = @{}
   foreach ($q in @(@('https://openapi.twse.com.tw/v1/opendata/t187ap14_L', '公司代號', '年度', '基本每股盈餘(元)'), @('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap14_O', 'SecuritiesCompanyCode', 'Year', '基本每股盈餘'))) {
     $n = 0
     foreach ($x in (Get-Items $q[0] 3000)) {
-      $n++; $c = ([string]$x.($q[1])).Trim(); $v = ConvertTo-Known $x.($q[3]); if (-not $pool.ContainsKey($c) -or $null -eq $v) { continue }
+      $n++; $c = ([string]$x.($q[1])).Trim(); $v = ConvertTo-Known $x.($q[3]); if ($c -notmatch $share -or $null -eq $v) { continue }
       $sales = ConvertTo-Known $x.'營業收入'; $gain = ConvertTo-Known $x.'營業利益'
       $new[$c] = @{ "$([int]$x.($q[2]) + 1911)$([int]$x.'季別')" = [ordered]@{ v = $v; margin = $(if ($sales -gt 0 -and $null -ne $gain) { [Math]::Round(100 * $gain / $sales, 2) } else { $null }) } }
     }
     if (-not $n) { throw "no earnings from $($q[0])" }
   }
-  Join-Stocks 'eps' @('v', 'margin') $new 9
+  $script:facts.eps = $new; Join-Stocks 'eps' @('v', 'margin') $new 9
 }
 # Who holds the shares, once a week: the part held in accounts with more than 400 lots and with more than 1,000 lots, and the number of accounts
 function Get-MacroHolders {
   $pool = Get-PoolCodes; $sum = @{}
   foreach ($line in (Get-Text 'https://opendata.tdcc.com.tw/getOD.ashx?id=1-5' 5000).Split("`n")) {
-    $v = $line.Split(','); if ($v.Count -lt 6) { continue }; $c = $v[1].Trim(); if (-not $pool.ContainsKey($c)) { continue }
+    $v = $line.Split(','); if ($v.Count -lt 6) { continue }; $c = $v[1].Trim(); if ($c -notmatch $share) { continue }
     $x = $sum[$c]; if (-not $x) { $x = $sum[$c] = @{ day = $v[0].Trim(); big = 0.0; top = $null; n = $null } }; $level = [int]$v[2]
     if ($level -ge 12 -and $level -le 15) { $x.big += ConvertTo-Num $v[5]; if ($level -eq 15) { $x.top = ConvertTo-Num $v[5] } } elseif ($level -eq 17) { $x.n = ConvertTo-Num $v[3] }
   }
   $new = @{}; foreach ($c in $sum.Keys) { $x = $sum[$c]; if ($null -ne $x.n -and $null -ne $x.top -and $x.day -match '^\d{8}$') { $new[$c] = @{ $x.day = [ordered]@{ big = [Math]::Round($x.big, 2); top = $x.top; n = $x.n } } } }
-  if ($new.Count -lt $pool.Count / 2) { throw "holders of only $($new.Count) of $($pool.Count) stocks" }
+  $n = @($pool.get_Keys() | Where-Object { $new.ContainsKey($_) }).Count; if ($n -lt $pool.Count / 2) { throw "holders of only $n of $($pool.Count) stocks" }
+  $script:facts.holders = $new
   Join-Stocks 'holders' @('big', 'top', 'n') $new 26
 }
 
@@ -244,7 +251,10 @@ public static class SwingScore {
     double p = At(bd, bc, d[i]), q = At(bd, bc, d[i - n]);
     return p > 0 && q > 0 ? 100 * (c[i] / c[i - n] - p / q) : double.NaN;
   }
-  // score, number of the setup, 1 for a candidate; null when there are too few bars
+  static readonly int[] Worth = { 8, 8, 8, 8, 8, 10, 5, 5, 5, 7, 8, 8, 12, -15 };
+  // 0 score, 1 number of the setup, 2 whether it is a candidate (1), then for wide.ps1: 3 the rules that are met, one bit each, 4 RSI, 5 K, 6 D, 7 volume of 5 days to that of 20,
+  // 8 and 9 percentage points ahead of the index in 20 and 60 days, 10 and 11 high and low of 20 days, 12 and 13 averages of 20 and 60 days, 14 ATR, 15 and 16 change of a day and of 20 days in percent.
+  // NaN is unknown. null when there are too few bars.
   public static double[] Rate(int[] d, double[] h, double[] l, double[] c, double[] v, int[] bd, double[] bc, int i) {
     if (i < 70) return null;
     double[] m5 = Sma(c, 5, i), m10 = Sma(c, 10, i), m20 = Sma(c, 20, i), m60 = Sma(c, 60, i), v5 = Sma(v, 5, i), v20 = Sma(v, 20, i);
@@ -267,22 +277,15 @@ public static class SwingScore {
     double up = 0, dn = 0, prevHigh = double.NegativeInfinity;
     for (int j = i - 19; j <= i; j++) { if (c[j] > c[j - 1]) up += v[j]; else if (c[j] < c[j - 1]) dn += v[j]; }
     for (int j = i - 22; j <= i - 3; j++) if (h[j] > prevHigh) prevHigh = h[j];
-    double stretch = (px - m20[i]) / atr; bool hot = stretch > 3 || rsi > 80;
-    int s = 0;
-    if (px > m20[i]) s += 8;
-    if (m5[i] > m10[i] && m10[i] > m20[i]) s += 8;
-    if (m20[i] > m60[i]) s += 8;
-    if (m20[i] > m20[i - 5]) s += 8;
-    if (m60[i] > m60[i - 10]) s += 8;
-    if (rsi >= 50 && rsi <= 70) s += 10;
-    if (dif - dea > 0) s += 5;
-    if (dif > 0) s += 5;
-    if (K > D) s += 5;
-    if (v20[i] != 0 && v5[i] / v20[i] >= 1) s += 7;
-    if (up > dn) s += 8;
-    if (Excess(d, c, bd, bc, i, 20) > 0) s += 8;
-    if (Excess(d, c, bd, bc, i, 60) > 0) s += 12;
-    if (hot) s -= 15;
+    double hi20 = double.NegativeInfinity, lo20 = double.PositiveInfinity;
+    for (int j = i - 19; j <= i; j++) { if (h[j] > hi20) hi20 = h[j]; if (l[j] < lo20) lo20 = l[j]; }
+    double stretch = (px - m20[i]) / atr, volr = v20[i] != 0 ? v5[i] / v20[i] : double.NaN, rs20 = Excess(d, c, bd, bc, i, 20), rs60 = Excess(d, c, bd, bc, i, 60); bool hot = stretch > 3 || rsi > 80;
+    bool[] met = {
+      px > m20[i], m5[i] > m10[i] && m10[i] > m20[i], m20[i] > m60[i], m20[i] > m20[i - 5], m60[i] > m60[i - 10], rsi >= 50 && rsi <= 70, dif - dea > 0, dif > 0, K > D,
+      volr >= 1, up > dn, rs20 > 0, rs60 > 0, hot
+    };
+    int s = 0, bits = 0;
+    for (int j = 0; j < met.Length; j++) if (met[j]) { s += Worth[j]; bits |= 1 << j; }
     bool trend = px > m60[i] && m20[i] > m60[i] && m60[i] > m60[i - 10], crossed = m5[i] > m20[i] && m5[i - 5] <= m20[i - 5], burst = false;
     for (int j = i - 2; j <= i; j++) if (c[j] > prevHigh && v[j] >= 1.3 * v20[j]) burst = true;
     int setup = 0;
@@ -293,7 +296,7 @@ public static class SwingScore {
     else if (trend && m5[i] > m10[i] && m10[i] > m20[i]) setup = 5;
     else if (crossed && px > m20[i]) setup = 6;
     s = Math.Max(0, s);
-    return new double[] { s, setup, s >= 70 && setup >= 3 && setup <= 5 ? 1 : 0 };
+    return new double[] { s, setup, s >= 70 && setup >= 3 && setup <= 5 ? 1 : 0, bits, rsi, K, D, volr, rs20, rs60, hi20, lo20, m20[i], m60[i], atr, 100 * (px / c[i - 1] - 1), 100 * (px / c[i - 20] - 1) };
   }
 }
 '@

@@ -1,7 +1,7 @@
 # Tests for the Firebase version: who may read what (firestore.rules) and how the daily update stores its data (publish.py).
 # Needs the Firestore emulator, nothing goes to a real project:
 #   firebase emulators:exec --only firestore --project demo-radar "python3 google/test_google.py"
-import base64, contextlib, io, json, os, pathlib, random, sys, tempfile, time, urllib.error, urllib.request
+import base64, contextlib, io, json, os, pathlib, random, sys, tempfile, time, types, urllib.error, urllib.request
 
 HOST = os.environ.get('FIRESTORE_EMULATOR_HOST')
 if not HOST:
@@ -49,20 +49,23 @@ def rules():
     ask(admin, 'PATCH', '/members/friend@example.com', {'fields': {'role': {'stringValue': 'viewer'}}})  # an entry left over from 1.3
     ask(admin, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'tw'}}})
     ask(admin, 'PATCH', '/history/history-0', {'fields': {'market': {'stringValue': 'history'}}})
+    ask(admin, 'PATCH', '/bars/1101', {'fields': {'gz': {'bytesValue': 'AAAA'}}})
     ask(admin, 'PATCH', '/updater/state', {'fields': {'at': {'stringValue': 'x'}}})
     stranger, friend, unverified = token('stranger@example.com'), token('friend@example.com'), token('friend@example.com', verified=False)
     yes, no = (lambda s: s == 200), (lambda s: s == 403)
     for name, who in (('nobody', None), ('a signed-in stranger', stranger), ('a signed-in address from the old list', friend), ('an unverified address', unverified)):
-        got = ask(who, 'GET', '/market'), ask(who, 'GET', '/market/tw-0'), ask(who, 'GET', '/history'), ask(who, 'GET', '/history/history-0')
+        got = ask(who, 'GET', '/market'), ask(who, 'GET', '/market/tw-0'), ask(who, 'GET', '/history'), ask(who, 'GET', '/history/history-0'), ask(who, 'GET', '/bars/1101'), ask(who, 'POST', ':batchGet', {'documents': ['projects/%s/databases/(default)/documents/bars/%s' % (PROJECT, c) for c in ('1101', '9999')]})
         check('%s reads the market data without sign-in rules' % name, all(map(yes, got)), got)
+        got = ask(who, 'GET', '/bars'), ask(who, 'POST', ':runQuery', {'structuredQuery': {'from': [{'collectionId': 'bars'}]}})
+        check('%s reads the single stocks by their code only, not all of them at once' % name, all(map(no, got)), got)
     for name, who in (('nobody', None), ('a signed-in stranger', stranger)):
-        got = [ask(who, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/market/tw-0'), ask(who, 'PATCH', '/history/history-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/history/history-0'), ask(who, 'GET', '/updater/state'), ask(who, 'GET', '/updater'), ask(who, 'PATCH', '/updater/state', {'fields': {}}), ask(who, 'PATCH', '/other/x', {'fields': {}}), ask(who, 'GET', '/other/x')]
+        got = [ask(who, 'PATCH', '/market/tw-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/market/tw-0'), ask(who, 'PATCH', '/history/history-0', {'fields': {'market': {'stringValue': 'us'}}}), ask(who, 'DELETE', '/history/history-0'), ask(who, 'PATCH', '/bars/1101', {'fields': {'gz': {'bytesValue': 'BBBB'}}}), ask(who, 'PATCH', '/bars/2330', {'fields': {'gz': {'bytesValue': 'BBBB'}}}), ask(who, 'DELETE', '/bars/1101'), ask(who, 'GET', '/updater/state'), ask(who, 'GET', '/updater'), ask(who, 'PATCH', '/updater/state', {'fields': {}}), ask(who, 'PATCH', '/other/x', {'fields': {}}), ask(who, 'GET', '/other/x')]
         check(name + ' cannot change data or read the updater', all(map(no, got)), got)
     got = [ask(who, 'GET', '/members/friend@example.com') for who in (None, stranger, friend)] + [ask(who, 'GET', '/members') for who in (None, friend)]
     check('the old list is closed to everyone', all(map(no, got)), got)
     got = [ask(who, 'PATCH', '/members/x@example.com', {'fields': {'role': {'stringValue': 'viewer'}}}) for who in (None, stranger, friend)] + [ask(who, 'DELETE', '/members/friend@example.com') for who in (None, friend)]
     check('nobody can change the old list', all(map(no, got)), got)
-    for path in ('/members/friend@example.com', '/market/tw-0', '/history/history-0', '/updater/state'):
+    for path in ('/members/friend@example.com', '/market/tw-0', '/history/history-0', '/bars/1101', '/updater/state'):
         ask(admin, 'DELETE', path)
 
     # what people keep: one document per Google account in each of these, named after its uid
@@ -94,20 +97,64 @@ def body(seed, size):
     return json.dumps({'rows': [r.getrandbits(8 * size).to_bytes(size, 'big').hex()], 'note': '台股'}, ensure_ascii=False).encode('utf-8')
 
 
+def bars(**closes):
+    """bars.json as the fetching program writes it, one stock a line: bars(c1101=10)."""
+    return ('{"rows":[\n' + ',\n'.join('{"symbol":"%s","got":20261225,"d":[20261225],"c":[%s]}' % (k[1:], v) for k, v in closes.items()) + '\n]}').encode('utf-8')
+
+
+def fetching():
+    """fetch() itself, with a program that only writes what it is told to."""
+    here, real = pathlib.Path(tempfile.mkdtemp()), (cloud.DATA, cloud.install, publish.subprocess)
+    cloud.DATA, cloud.install = here, lambda: None
+    (here / 'last-good').mkdir()
+
+    def once(list_sha=None, bars_sha=None, kept=True):
+        (here / 'wide.json').write_bytes(b'{"rows":[]}')
+        (here / 'bars.json').write_bytes(bars(c1101=10, c2330=2000))
+        (here / 'last-good' / 'wide.json').unlink(missing_ok=True)
+        if kept:
+            (here / 'last-good' / 'wide.json').write_bytes(b'{}')
+        wide = {'ok': True, 'asOf': 20261225, 'rows': 2, 'file': str(here / 'wide.json'), 'sha256': list_sha or cloud.sha(b'{"rows":[]}'), 'bars': str(here / 'bars.json'), 'barsSha256': bars_sha or cloud.sha(bars(c1101=10, c2330=2000))}
+
+        def run(*_, **__):
+            (here / 'summary.json').write_text(json.dumps({'markets': {'wide': wide}}), encoding='utf-8')
+            return types.SimpleNamespace(returncode=0, stdout='', stderr='')
+        publish.subprocess = types.SimpleNamespace(run=run, TimeoutExpired=real[2].TimeoutExpired, SubprocessError=real[2].SubprocessError)
+        return publish.fetch(['wide'], [])
+    try:
+        good, bad, _ = once()
+        check('the list of every stock comes with the lines of the single ones', not bad and list(good['wide'][0]['stocks']) == ['1101', '2330'] and json.loads(good['wide'][0]['stocks']['2330'])['c'] == [2000], (good, bad))
+        got = [once(list_sha='x')[1], once(bars_sha='x')[1], once(kept=False)[1]]
+        check('and is refused when one of the two files is another one, or the last list was lost', all(list(b) == ['wide'] for b in got), got)
+    finally:
+        cloud.DATA, cloud.install, publish.subprocess = real
+
+
 def update():
     here = pathlib.Path(tempfile.mkdtemp())
     cloud.DATA = here / 'data'
     cloud.STATE = {'classes': here / 'classes.json', 'weights': here / 'index-weights.json', 'splits': cloud.DATA / 'splits.json'}
     os.environ.update(FIREBASE_PROJECT=PROJECT, GOOGLE_TOKEN='owner')
     store, seen = publish.Store(PROJECT, 'owner', HOST), {}
+    commit = publish.Store.commit
 
-    def day(answers, age=1):
-        """One run with made-up answers: {market: file content, or the reason it failed}."""
+    def day(answers, age=1, single=bars(c1101=10, c2330=2000), refuse=False):
+        """One run with made-up answers: {market: file content, or the reason it failed}, and the file of the single stocks."""
+        seen.update(wrote=[], gone=[], steps=0)
+
         def fetch(only, first):
-            seen.update(first=list(first), had={m: (cloud.DATA / (m + '.json')).read_bytes() for m in only if (cloud.DATA / (m + '.json')).exists()})
-            good = {m: ({'asOf': 20261225, 'rows': 3, 'warnings': []}, answers[m]) for m in only if isinstance(answers[m], bytes)}
+            path = cloud.DATA / 'bars.json'
+            seen.update(first=list(first), had={m: (cloud.DATA / (m + '.json')).read_bytes() for m in only if (cloud.DATA / (m + '.json')).exists()}, bars=path.read_bytes() if path.exists() else None)
+            good = {m: ({'asOf': 20261225, 'rows': 3, 'warnings': [], 'stocks': publish.lines(single)}, answers[m]) for m in only if isinstance(answers[m], bytes)}
             return good, {m: answers[m] for m in only if m not in good}, age
-        publish.fetch = fetch
+
+        def noted(self, put, drop=()):
+            new, old = ([k[5:] for k in x if k.startswith('bars/')] for x in (put, drop))
+            if refuse and new:
+                raise SystemExit('Firestore answered 429: no quota')
+            seen.update(wrote=seen['wrote'] + new, gone=seen['gone'] + old, steps=seen['steps'] + (1 if new or old else 0))
+            commit(self, put, drop)
+        publish.fetch, publish.Store.commit = fetch, noted
         for p in here.rglob('*.json'):
             p.unlink()
         cloud.STATE['classes'].write_text('{"fine":{}}', encoding='utf-8')
@@ -119,15 +166,33 @@ def update():
         except SystemExit as e:
             return e.code, out.getvalue()
 
-    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000)}
+    one = {'tw': body(1, 1300000), 'us': body(2, 1000000), 'crypto': body(3, 90000), 'ratings': body(4, 20000), 'macro': body(6, 9000), 'history': body(7, 950000), 'wide': body(9, 200000)}
     code, _ = day(one)
     docs = publish.stored(store)
     check('the first run stores every market', code == 0 and seen['first'] == list(publish.MARKETS) and all(publish.join(docs, m) == one[m] for m in one), (code, sorted(docs)))
     check('the year of figures is kept apart', sorted(store.read('history')) == ['history-0', 'history-1'] and not any(k.startswith('history') for k in store.read('market')), sorted(store.read('history')))
+    check('every stock gets a document of its own', {k: publish.gzip.decompress(d['gz']) for k, d in store.read('bars').items()} == {k: v.encode() for k, v in publish.lines(bars(c1101=10, c2330=2000)).items()} and seen['bars'] is None, sorted(store.read('bars')))
     check('a large market is cut into parts', docs['tw-0']['n'] >= 2 and all(len(d['gz']) <= publish.PART for d in docs.values()), docs['tw-0']['n'])
     code, text = day(one)
-    check('the next run gets the last files back', seen['first'] == [] and seen['had'] == one)
-    check('an unchanged market is not written again', code == 0 and text.count('unchanged') == len(publish.MARKETS) and store.read('market')['tw-0']['at'] == docs['tw-0']['at'], text)
+    check('the next run gets the last files back', seen['first'] == [] and seen['had'] == one and seen['bars'] == bars(c1101=10, c2330=2000), seen['bars'])
+    check('an unchanged market is not written again', code == 0 and text.count('unchanged') == len(publish.MARKETS) and store.read('market')['tw-0']['at'] == docs['tw-0']['at'] and seen['wrote'] == [], (text, seen['wrote']))
+    day(one, single=bars(c1101=11, c2330=2000, c6488=500))
+    check('only the stocks that changed are written', seen['wrote'] == ['1101', '6488'] and b'[11]' in publish.stored_bars(store)['1101'].encode(), seen['wrote'])
+    day(one, single=bars(c1101=11, c6488=500))
+    check('one that is gone from the lists is removed', (seen['wrote'], seen['gone']) == ([], ['2330']) and sorted(store.read('bars')) == ['1101', '6488'], (seen['wrote'], seen['gone']))
+    store.commit({'bars/1101': {'gz': b'broken'}})
+    code, text = day(one, single=bars(c1101=11, c6488=500))
+    check('a damaged one is fetched and stored again', code == 0 and 'bars/1101: the stored copy is damaged' in text and seen['bars'] == bars(c6488=500) and seen['wrote'] == ['1101'], (text, seen['bars'], seen['wrote']))
+    most, publish.MAX_WRITES = publish.MAX_WRITES, 2
+    many = {'c%d' % n: n for n in range(1201, 1206)}
+    day(one, single=bars(c1101=11, c6488=500, **many))
+    check('many of them go in several steps', seen['wrote'] == [str(n) for n in range(1201, 1206)] and seen['steps'] == 3, (seen['wrote'], seen['steps']))
+    publish.MAX_WRITES = most
+    code, text = day(dict(one, macro=body(10, 8000), wide=body(11, 100000)), single=bars(c1101=12), refuse=True)
+    docs = publish.stored(store)
+    check('when they cannot be stored, the other markets are, and the list stays as it was', '429' in str(code) and publish.join(docs, 'macro') == body(10, 8000) and publish.join(docs, 'wide') == one['wide'], (code, text))
+    day(one)
+    docs = publish.stored(store)
     two = dict(one, tw=body(5, 30000), us='Yahoo answered 429', history=body(8, 5000))
     code, text = day(two)
     docs = publish.stored(store)
@@ -148,6 +213,7 @@ def update():
 
 
 rules()
+fetching()
 update()
 print('%d failed' % failed)
 sys.exit(1 if failed else 0)
