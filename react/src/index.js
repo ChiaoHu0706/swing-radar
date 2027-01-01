@@ -1593,7 +1593,7 @@ const onUser = (user) => (dispatch, getState) => {
   if (user) {
     if (account.ready && account.user?.id === user.id) return;
     const known = kept?.user.id === user.id;
-    dispatch(setAccount({ ...SIGNED_OUT, ready: true, user, joining: !known, wait: readWaiting(user.id).length }));
+    dispatch(setAccount({ ...SIGNED_OUT, ready: true, signing: false, user, joining: !known, wait: readWaiting(user.id).length }));
     if (kept && !known) {
       writeStored(MINE_KEY, null);
       dispatch(setWatch({ list: readOwn() }));

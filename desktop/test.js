@@ -50,7 +50,7 @@ export const initializeAuth = (app, { persistence }) => (app.projectId ? persist
 export class GoogleAuthProvider { setCustomParameters() {} static credentialFromResult(x) { return x; } static credential(id, accessToken) { return { id, accessToken }; } }
 export const onAuthStateChanged = (_, onUser) => { tell = onUser; setTimeout(() => onUser(auth.currentUser)); return () => {}; };
 export const signInWithPopup = async (by) => { if (!by.memory) throw Object.assign(new Error('popup'), { code: 'auth/popup-blocked' }); return { accessToken: 'ya29.test_token-1' }; };
-export const signInWithCredential = async (_, { id, accessToken }) => { if (id !== null || accessToken !== 'ya29.test_token-1') throw Object.assign(new Error('token'), { code: 'auth/wrong-token' }); auth.currentUser = { uid: 'u1', email: 'someone@example.com', getIdToken: async () => 'id-token' }; tell(auth.currentUser); };
+export const signInWithCredential = async (_, { id, accessToken }) => { if (globalThis.slow) await new Promise((r) => { globalThis.finish = r; }); if (id !== null || accessToken !== 'ya29.test_token-1') throw Object.assign(new Error('token'), { code: 'auth/wrong-token' }); auth.currentUser = { uid: 'u1', email: 'someone@example.com', getIdToken: async () => 'id-token' }; tell(auth.currentUser); };
 export const signOut = async () => { auth.currentUser = null; tell(null); };
 export const deleteUser = signOut;`;
 const account = { list: null, token: null };
@@ -187,16 +187,31 @@ app.whenReady().then(async () => {
   check('每次登入換一組金鑰', !opened[0].endsWith(used));
   await until('之前的登入頁不能再用', async () => (await text()).includes('那是之前打開的登入頁'));
   check('沒有登入', !(await text()).includes('someone@example.com'));
+
+  /* 登入快完成時又按了一次 */
+  opened.length = 0;
+  await run("press('用 Google 登入同步')");
+  await until('失敗後可以再登入', () => opened.length === 1);
+  const last = await signInAt(opened[0]);
+  await run('window.slow = true');
+  arrive(last);
+  await until('正在完成登入', () => run('return !!window.finish'));
+  await run("press('重新打開登入頁')");
+  await run('window.finish()');
+  await until('仍然登入成功', async () => (await text()).includes('someone@example.com'));
+  await run("press('登出')");
+  await until('登出後不會停在等待登入', async () => (await text()).includes('用 Google 登入同步') && !(await text()).includes('重新打開登入頁'), 3000);
   check('沒有連到其他網址', !strange.length, strange);
   check('畫面沒有錯誤', !errors.length, errors);
 
   /* 視窗的位置 */
   new BrowserWindow({ show: false }); // 全部關掉的話，程式會跟著結束
-  win.setBounds({ x: 120, y: 90, width: 900, height: 700 });
+  const kept = { x: area.x + 60, y: area.y + 40, width: 820, height: 640 }; // 和一開始放的不同
+  win.setBounds(kept);
   win.close();
   await wait(300);
   const place = JSON.parse(fs.readFileSync(path.join(home, 'window.json'), 'utf8'));
-  check('記得視窗的大小與位置', Math.abs(place.width - 900) < 3 && Math.abs(place.height - 700) < 3 && place.maximized === false, place);
+  check('記得視窗的大小與位置', Object.keys(kept).every((k) => Math.abs(place[k] - kept[k]) < 3) && place.maximized === false, place);
 }).catch((e) => check('測試中斷', false, String(e.stack || e))).finally(() => {
   done = true;
   console.log(bad ? `${bad} 項沒有通過` : '全部通過');

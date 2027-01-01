@@ -90,7 +90,7 @@
 
 1. 取得安裝檔 `Swing-Radar-Setup-<版號>.exe`，產生的方法見下面的[打包桌面程式](#打包桌面程式)。需要 64 位元的 Windows 10 以上。
 2. 按兩下安裝，不需要系統管理員權限，裝好會自動打開。安裝檔沒有購買數位簽章，從網路或通訊軟體收到的檔案，Windows 可能會顯示「已保護您的電腦」。確定檔案來源可信，再按「其他資訊 → 仍要執行」。
-3. 要移除時，到 Windows 的「設定 → 應用程式」解除安裝「波段雷達」。自選股與視窗大小會留在 `%APPDATA%\波段雷達`，不需要的話自己刪除。
+3. 要移除時，到 Windows 的「設定 → 應用程式」解除安裝「波段雷達」。自選股、成本、視窗大小與 Google 登入狀態會留在 `%APPDATA%\swing-radar-desktop`，不需要的話自己刪除。
 
 和瀏覽器不同的地方：
 
@@ -349,7 +349,7 @@ node react/compare.js
 GCLOUD_PROJECT=<專案 ID> bash desktop/build.sh
 ```
 
-安裝檔在 `desktop/out/`，約 110 MB。第一次會從 npm 與 GitHub 下載 Electron 和打包工具，裝在系統的暫存資料夾，不會放進專案。
+安裝檔在 `desktop/out/`，約 110 MB。第一次會從 npm 與 GitHub 下載 Electron 和打包工具。套件裝在系統的暫存資料夾，下載檔與打包工具另外留在 `%LOCALAPPDATA%\electron` 和 `%LOCALAPPDATA%\electron-builder`（約 180 MB），都不會放進專案，不再打包時可以刪除。
 
 **安裝檔裡有專案 ID**，拿到的人就知道網站的網址，所以 `desktop/out/` 不會上傳到 GitHub。
 
