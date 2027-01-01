@@ -45,4 +45,5 @@ jobs:
       - run: cd /tmp/swing-radar-desktop && node_modules/electron/dist/electron.exe test.js | tee test.log && grep -q 全部通過 test.log
         shell: bash
       - run: ./desktop/test-installer.ps1
+        if: ${{ !cancelled() }}
         shell: pwsh
