@@ -129,7 +129,10 @@ app.whenReady().then(async () => {
   check('安全設定和網站相同，擋下其他網址與動態程式', closed.other === 'blocked' && closed.host === 'blocked' && closed.script === 'blocked', closed);
   check('網頁拿不到電腦的功能', closed.bridge === 'askBrowser' && closed.node === 'undefined,undefined,undefined', closed);
   check('只允許寫入剪貼簿', closed.clipboard === 'granted' && closed.asks === 'denied' && closed.place === 'denied', closed);
-  if (process.env.CI) check('真的寫得進剪貼簿', await run("await navigator.clipboard.writeText('測試'); return true") && (await electron.clipboard.readText()) === '測試'); // 在自己的電腦上不動剪貼簿
+  if (process.env.CI) { // 在自己的電腦上不動剪貼簿
+    await run("await navigator.clipboard.writeText('測試'); return true");
+    await until('真的寫得進剪貼簿', async () => (await electron.clipboard.readText()) === '測試'); // Windows 稍後才更新，馬上讀會讀到舊的內容
+  }
   errors.length = 0; // 上面故意做了會被擋下的事
 
   /* Google 登入 */
