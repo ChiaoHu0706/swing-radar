@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.14.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa;--card:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26;--card:#1f2731}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+figure{margin:16px 0;padding:36px 16px 20px;border:1px solid var(--line);border-radius:12px;background:var(--soft);text-align:center}
+figcaption{margin-top:14px;color:var(--mute);font-size:14px}
+.toast{display:inline-flex;align-items:center;gap:14px;padding:8px 16px;border-radius:12px;background:var(--card);box-shadow:0 6px 16px #0002,0 1px 4px #0001}
+.toast b{color:var(--key);font-weight:500}
+.toast i{color:var(--mute);font-style:normal}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.14.0</h1>
+<p>2027 年 1 月 2 日。Windows 桌面程式的畫面會自動跟上網站，改版不用再重新安裝。</p>
+</div></header>
+<main>
+<p class="note"><b>已經安裝桌面程式的，要再裝一次這一版。</b>直接執行新的安裝檔蓋過去就好，自選股與登入狀態都會留著。之後的畫面就會自己更新。</p>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.13.0）</th><th>修改後（2.14.0）</th></tr></thead>
+<tbody>
+<tr><th>網站改版後</th><td data-k="修改前">程式停在安裝時的畫面，要重新打包並安裝。</td><td data-k="修改後">下次開啟程式、開新視窗或按 F5，就是網站的最新版。</td></tr>
+<tr><th>程式開著時</th><td data-k="修改前">不知道網站有新版。</td><td data-k="修改後">每 10 分鐘問一次，有新版會在畫面下方提示。</td></tr>
+<tr><th>連不上網站時</th><td data-k="修改前">用安裝時的畫面。</td><td data-k="修改後">用上次能用的畫面。</td></tr>
+</tbody>
+</table>
+
+<h2>開著的時候有新版</h2>
+<figure aria-label="提示的示意圖">
+<div class="toast"><span>網站有新版</span><b>換上新版</b><i aria-hidden="true">✕</i></div>
+<figcaption>提示出現在畫面下方，不會擋住操作，也可以關掉。</figcaption>
+</figure>
+<ul>
+<li>按「換上新版」才會換，不會看到一半被打斷。換上後會回到台股的「波段選股」分頁，篩選和沒有存起來的條件會清掉；正在看某一檔的整頁時，會留在那一檔。</li>
+<li>沒有按也沒關係，下次開啟程式就會換上。</li>
+<li>網站把新版撤回的話，提示會自己收掉。</li>
+</ul>
+
+<h2>遇到問題時會怎麼做</h2>
+<ul>
+<li>網站太慢，3 秒內沒有下載完：先打開上次的畫面，下載好再提示。</li>
+<li>新版沒有下載完整：不會換上，下次再下載。</li>
+<li>新版打不開，畫面空白、連續當掉或沒有反應：自動退回上一份，這次開著的時候不再試那一版。</li>
+<li>公司網路把網站擋掉，換成封鎖頁：不會換上，繼續用上次的畫面。</li>
+</ul>
+
+<h2>要知道的事</h2>
+<ul>
+<li>視窗、選單、登入方式和內建的瀏覽器在安裝檔裡，這些有改時仍然要換安裝檔，release note 會寫明。</li>
+<li>頁尾的版號是畫面的版本，選單「說明 → 關於波段雷達」是程式本身的版本，兩個不同是正常的。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>用瀏覽器看網站的人，只有一個小地方不同：捲到頁面最下面時，提示不會再蓋住「重新載入」按鈕。</li>
+<li>分數、型態、回測的算法、資料來源、每日更新與登入方式都沒有改。</li>
+</ul>
+</main>
+</body>
+</html>

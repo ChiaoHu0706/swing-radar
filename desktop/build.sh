@@ -12,7 +12,7 @@ mkdir -p "$WORK"
 rm -rf "$WORK/web" "$WORK/out"
 cp desktop/*.js desktop/*.json desktop/*.png desktop/*.nsh "$WORK/"
 cp -r dist "$WORK/web"
-# The program follows the same security policy as the website
+# The address of the website, and the security policy for the packed page. Newer pages bring the policy of the website with them
 node -e '
 const { headers } = require("./firebase.json").hosting.headers.find((x) => x.headers.some((h) => h.key === "Content-Security-Policy"));
 require("fs").writeFileSync(process.argv[1], JSON.stringify({ SITE: `https://${process.env.GCLOUD_PROJECT}.firebaseapp.com`, POLICY: headers.find((h) => h.key === "Content-Security-Policy").value }));

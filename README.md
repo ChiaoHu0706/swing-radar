@@ -1,6 +1,6 @@
 # 波段雷達 Swing Radar
 
-目前版本：2.13.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
+目前版本：2.14.0（變更內容見 [RELEASE_NOTES.md](RELEASE_NOTES.md)）
 
 ## 用途
 
@@ -25,7 +25,7 @@
 - 規則回測：把內建規則和自訂條件套回過去，附誤差範圍；可以看持有固定天數，或照停損與目標出場的結果（Firebase 版）
 - 加密貨幣現價，台股與美股附 Yahoo 盤中報價連結（Firebase 版）
 - 台股處置股警示（Firebase 版）
-- Windows 桌面程式，畫面與資料和 Firebase 版相同
+- Windows 桌面程式，畫面與資料和 Firebase 版相同，網站改版會自動跟上
 - 英文介面（Claude 版）
 - 每天自動更新
 
@@ -147,14 +147,16 @@
 
 1. 取得安裝檔 `Swing-Radar-Setup-<版號>.exe`，產生的方法見下面的[打包桌面程式](#打包桌面程式)。需要 64 位元的 Windows 10 以上。
 2. 按兩下安裝，不需要系統管理員權限，裝好會自動打開。安裝檔沒有購買數位簽章，從網路或通訊軟體收到的檔案，Windows 可能會顯示「已保護您的電腦」。確定檔案來源可信，再按「其他資訊 → 仍要執行」。
-3. 要移除時，到 Windows 的「設定 → 應用程式」解除安裝「波段雷達」。自選股、成本、視窗大小與 Google 登入狀態會留在 `%APPDATA%\swing-radar-desktop`，不需要的話自己刪除。
+3. 要移除時，到 Windows 的「設定 → 應用程式」解除安裝「波段雷達」。自選股、成本、視窗大小、Google 登入狀態與上次的畫面會留在 `%APPDATA%\swing-radar-desktop`，不需要的話自己刪除。
 
 和瀏覽器不同的地方：
 
-- **自選股是分開的。** 沒有登入時，程式和網站各有一份清單。想看到同一份，兩邊都在「自選股」分頁用同一個 Google 帳號登入，股數與自訂條件也會一起同步。2.8.0 以前打包的程式看不到帳號裡的股數與自訂條件，要重新打包並安裝。
+- **自選股是分開的。** 沒有登入時，程式和網站各有一份清單。想看到同一份，兩邊都在「自選股」分頁用同一個 Google 帳號登入，股數與自訂條件也會一起同步。比 2.9.0 舊的程式看不到帳號裡的股數與自訂條件，要換新的安裝檔。
 - **Google 登入會打開瀏覽器。** Google 不允許在程式的視窗裡登入，所以按「用 Google 登入同步」後，會用瀏覽器打開網站的登入頁。登入完成後，瀏覽器會問要不要開啟波段雷達，選「開啟」就會回到程式。
 - 從選單或快捷鍵操作：上一頁 `Alt+←`、重新載入 `F5`、放大縮小 `Ctrl+=` 與 `Ctrl+-`、開新視窗 `Ctrl+N`、全螢幕 `F11`。
-- **不會自動更新。** 網站改版後，行情資料照常更新，但畫面停在安裝時的版本，要重新打包並安裝。頁尾看得到版號。
+- **畫面會跟著網站更新。** 每次開啟程式、開新視窗或按 `F5`，都會先問網站有沒有新版，有就直接換上，不用重新安裝。開著的時候每 10 分鐘問一次，有新版會在畫面下方提示，按「換上新版」才會換。連不上網站、3 秒內沒有下載完，或新版打不開（空白、連續當掉或沒有反應）時，用上次的畫面。
+- **偶爾還是要換安裝檔。** 視窗、選單、登入的來回和內建的瀏覽器（Electron）都在安裝檔裡，不會自己更新。release note 寫到要換的時候，直接執行新的安裝檔蓋過去，自選股與登入狀態都會留著。比 2.14.0 舊的程式不會跟著網站更新，也要換一次。
+- 頁尾的版號是畫面的版本，選單「說明 → 關於波段雷達」是程式本身的版本，兩個不同是正常的。
 
 ### Claude 版
 
@@ -244,7 +246,11 @@ firebase deploy --only hosting --project <專案 ID>
 
 發布前會自動建置 `react/`。套件裝在系統的暫存資料夾，不會放進專案；第一次要多等幾分鐘，之後約半分鐘。
 
-發布後想換回前一版，到 Firebase 主控台的 **Hosting**，在發布記錄（Release history）找到要的那一版，選「復原」（Rollback）。
+發布後，已經安裝的桌面程式下次開啟就會換上同一版，不用重新打包。只有改到 `desktop/` 才要重新打包並安裝，這時請在 release note 寫明要換安裝檔。
+
+發布後想換回前一版，到 Firebase 主控台的 **Hosting**，在發布記錄（Release history）找到要的那一版，選「復原」（Rollback）。桌面程式也會跟著換回去。
+
+網站如果被別人改過，不要用「復原」：先收回對方的權限，再把版號加一重新發布。檔名會跟著版號變，看過那一版的瀏覽器和桌面程式才會換掉被改過的程式。
 
 沒有安裝 Firebase CLI，或改了存取規則時，到 Cloud Shell 再貼一次「第一次設定」第 2 步那一行，網頁和規則都會換新。
 
@@ -408,7 +414,9 @@ node react/compare.js
 
 ## 打包桌面程式
 
-`desktop/` 用 Electron 把 `react/` 建置的網頁包成 Windows 程式，所以改介面只要改 `react/src/index.js`，網站和程式會一起變。需要 Node.js 22.12 以上。在 Git Bash 執行：
+`desktop/` 用 Electron 做成 Windows 程式，畫面在開啟時向網站拿最新的一版。安裝檔裡另外放了一份打包當時的網頁，第一次開啟就連不上網站時用。所以改介面只要改 `react/src/index.js` 並發布網站，改到 `desktop/` 才需要重新打包。
+
+打包需要 Node.js 22.12 以上。在 Git Bash 執行：
 
 ```bash
 GCLOUD_PROJECT=<專案 ID> bash desktop/build.sh
@@ -426,6 +434,14 @@ cd /tmp/swing-radar-desktop && node_modules/electron/dist/electron.exe test.js
 ```
 
 每次推送到 GitHub，也會在 Windows 主機上自動打包、測試，再實際安裝、開啟與解除安裝一次（`desktop/test-installer.ps1`）。
+
+跟上網站的流程：
+
+1. 每次載入畫面，`desktop/main.js` 先向網站拿首頁，和手上的那一份比對。不同就把首頁用到的程式一起下載，全部拿到才換上。網站的安全設定（`firebase.json` 的 `Content-Security-Policy`）也跟著換。拿到的網頁裡沒有 `id="root"` 就不是波段雷達，例如公司網路的封鎖頁，不會換上。
+2. 換上後持續看著畫面，行情出來之後連續 5 秒都有字，才算打得開，存成 `%APPDATA%\swing-radar-desktop\page` 給下次用（行情一直沒來的話，最多等 30 秒）。連續 5 秒空白、還沒看完就連續當掉兩次，或 30 秒沒有反應，就退回上一份，這次開著的時候也不再試這一版。但是同一版在別的視窗看得到行情時不退回，那只是其中一頁的問題。存起來的那一份後來也打不開時，改用安裝檔裡的；連安裝檔裡的也打不開時，每次問網站都再下載來試，打得開就直接換上。一直當掉的話，等 1 秒、4 秒、9 秒，越來越久才重新載入，免得一直下載資料，把免費額度用完；等的時候也可以自己按 `F5`。好好用了 10 分鐘以上，才從頭算起。
+3. 開著的時候有新版，下載好會告訴每個視窗，由網頁顯示提示。網站換回原來的那一版時，提示會自己收掉。
+4. 網頁會比安裝的程式新，所以 `desktop/preload.js` 提供給網頁的功能只能增加，不能改名或拿掉。網頁要用之後新增的功能時，得先確認有沒有。
+5. 程式靠兩點判斷畫面打開了沒有：網頁的最外層是 `id="root"`，頁尾（`<footer>`）和行情一起出現。改 `react/` 時要保留。
 
 登入的流程：程式產生一組一次性的金鑰，用瀏覽器打開網站的 `#app-login/<公鑰>`；使用者在那一頁登入 Google 後，網頁用公鑰加密 Google 給的通行碼，經由 `swing-radar://` 連結交還程式，程式解開後登入 Firebase。這一頁在網站上，所以改到登入時，網站也要重新發布。
 
@@ -468,8 +484,8 @@ Firebase 版：
 
 | 檔案 | 負責什麼 |
 | --- | --- |
-| `desktop/main.js` | 視窗、選單、讀取打包的網頁，以及打開瀏覽器登入 |
-| `desktop/preload.js` | 開放給網頁的唯一一項功能：請瀏覽器登入 |
+| `desktop/main.js` | 視窗、選單、換上網站的新版，以及打開瀏覽器登入 |
+| `desktop/preload.js` | 開放給網頁的兩項功能：請瀏覽器登入、告訴網頁有沒有新版 |
 | `desktop/package.json`、`desktop/installer.nsh`、`desktop/icon.png` | 打包設定與圖示 |
 | `desktop/build.sh` | 打包成安裝檔 |
 | `desktop/test.js`、`desktop/test-installer.ps1` | 測試，由 GitHub 自動執行 |
@@ -487,8 +503,8 @@ Firebase 版：
 - 改哪些台股算熱門股：`daily/market-update.ps1` 的 `Update-Tw`；全部台股每次補幾檔：`daily/wide.ps1` 的 `$wideBatch`；成交值多少以下標「量少」、每日波幅多少以下標「波動小」：`react/src/index.js` 的 `THIN` 與 `CALM`
 - 改哪些美股算熱門股：`daily/market-update.ps1` 的 `Update-Us`；全部美股的市值與成交門檻：`daily/wide.ps1` 的 `$usJoin`、`$usStay`、`$usTrade`；每次補幾檔：`$usBatch`
 - 改哪些幣算熱門幣：`daily/market-update.ps1` 的 `Select-HotCoins`；更多幣種的成交門檻：`daily/wide.ps1` 的 `$coinLeast`
-- 改 Firebase 版的畫面與文字：`react/src/index.js`。桌面程式用同一份，要重新打包才會更新
-- 改桌面程式的視窗與選單：`desktop/main.js`
+- 改 Firebase 版的畫面與文字：`react/src/index.js`。發布網站後，桌面程式也會跟著換
+- 改桌面程式的視窗與選單：`desktop/main.js`，要重新打包並安裝
 - 改 Claude 版的文字：固定文字在 `site/index.html`，其餘在 `site/i18n.js`
 - 改覆盤的 prompt：`react/src/index.js` 的 `composeBrief`，以及舊介面 `site/model-review.js` 的 `brief`，兩邊的內容要相同。行事曆的事件名稱也是兩邊各有一份 `EVENTS`
 - 改消息的關鍵字與行事曆收錄的數據：`daily/macro.ps1` 的 `$newsMacro`、`$newsTrade`、`$newsCoin`、`$watched`

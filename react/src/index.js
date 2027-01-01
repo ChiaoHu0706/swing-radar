@@ -10,7 +10,7 @@ import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.13.0';
+const VERSION = '2.14.0';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -2999,6 +2999,15 @@ function Star({ item }) {
   return <button type="button" className="star" aria-pressed={on} aria-label={`自選股 ${item.name}`} title={on ? '從自選股移除' : '加入自選股'} onClick={() => dispatch(toggleWatch(item))}>{on ? '★' : '☆'}</button>;
 }
 
+// 一句提示，旁邊可以放一個按鈕，看完可以關掉
+const Note = ({ text, onClose, children }) => (
+  <Flex align="center" gap={4} className="note">
+    <span>{text}</span>
+    {children}
+    <Button type="text" size="small" aria-label="關閉提示" icon={<Icon name="close" />} onClick={onClose} />
+  </Flex>
+);
+
 function WatchNote() {
   const dispatch = useDispatch();
   const { note, undo } = useSelector((s) => s.watch);
@@ -3007,13 +3016,7 @@ function WatchNote() {
   useEffect(() => { if (undo && document.activeElement === document.body) back.current?.focus(); }, [undo]);
   return (
     <div role="status">
-      {note && (
-        <Flex align="center" gap={4} className="note">
-          <span>{note}</span>
-          {undo && <Button ref={back} type="link" size="small" onClick={() => dispatch(undoWatch())}>復原</Button>}
-          <Button type="text" size="small" aria-label="關閉提示" icon={<Icon name="close" />} onClick={() => dispatch(setWatch())} />
-        </Flex>
-      )}
+      {note && <Note text={note} onClose={() => dispatch(setWatch())}>{undo && <Button ref={back} type="link" size="small" onClick={() => dispatch(undoWatch())}>復原</Button>}</Note>}
     </div>
   );
 }
@@ -5005,6 +5008,10 @@ function App() {
   }, [dispatch]);
   useEffect(() => (ready ? dispatch(followPrices(coins.split(','))) : undefined), [dispatch, ready, coins]);
   useEffect(() => { if (ready) dispatch(wantStocks(wanted.split(','))); }, [dispatch, ready, loadedAt, wanted]);
+  // 在桌面程式裡，網站有沒有新版由程式告訴這裡。重新載入會回到第一個分頁，所以讓使用者自己決定什麼時候換
+  const [newer, setNewer] = useState(false);
+  const [changing, setChanging] = useState(false); // 網站回應慢的時候，按下去要等一下才會換
+  useEffect(() => { DESKTOP?.onNewer(setNewer); }, []);
   // 第一次看到的自選股先記下現在的樣子，之後有變化才提示
   useEffect(() => { if (ready) dispatch(keepSeen()); }, [dispatch, ready, settled, bans]);
   // 上次有登入的話，一開始就載入登入元件。回到頁面或重新連上網路時，看看別的裝置有沒有改過
@@ -5059,7 +5066,7 @@ function App() {
             <StockDrawer />
             <SetupGuide />
             {tight && <SearchButton />}
-            {!open && <div className="toast"><WatchNote /></div>}
+            {/* 桌面程式看到頁尾，才當作行情畫出來了（desktop/main.js），所以頁尾要和行情一起出現 */}
             <footer className="muted small">
               <p>候選是 {PASS} 分以上且型態為{CANDIDATE_SETUPS.join('、')}的標的（<button type="button" className="link" onClick={() => dispatch(openGuide())}>型態怎麼判斷</button>）。名單由固定規則算出，不是投資建議，也不保證有效。v{VERSION}</p>
               <Flex gap={12} align="center" wrap><span>{clock.format(loadedAt)} 載入，除了標示「現價」的以外，價格為最近一個交易日的收盤</span><Button size="small" loading={loading} onClick={() => dispatch(loadRadar())}>重新載入</Button>{tight && <LightSwitch />}</Flex>
@@ -5067,6 +5074,12 @@ function App() {
           </>
         )}
       </main>
+      {!open && (
+        <div className="toast">
+          <div role="status">{newer && <Note text="網站有新版" onClose={() => setNewer(false)}><Button type="link" size="small" loading={changing} onClick={() => { setChanging(true); window.location.reload(); }}>換上新版</Button></Note>}</div>
+          <WatchNote />
+        </div>
+      )}
     </div>
   );
 }
@@ -5179,7 +5192,9 @@ p{margin:0}
 .link{padding:2px 0;border:0;background:none;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:4px}
 .link:hover{text-decoration-color:currentColor}
 .toast{position:fixed;z-index:900;left:50%;bottom:20px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px)}
-.toast .note{padding:8px 8px 8px 16px;border-radius:12px;background:${t.colorBgElevated};box-shadow:${t.boxShadowSecondary}}
+.toast .note{margin-top:8px;padding:8px 8px 8px 16px;border-radius:12px;background:${t.colorBgElevated};box-shadow:${t.boxShadowSecondary}}
+.toast .note>:last-child{margin-left:auto}
+#root:has(.toast .note) footer{padding-bottom:116px}
 .mouse-light{position:fixed;z-index:2000;left:0;top:0;display:none;width:100vw;height:100vh;pointer-events:none}
 .tools{display:flex;align-items:center;gap:20px}
 .find.ant-select{width:230px}
@@ -5682,6 +5697,7 @@ footer p{margin:0 0 8px}
 .vs-table thead small{max-width:88px}
 .ant-drawer .stepper>span{display:none}
 .toast{bottom:84px}
+#root:has(.toast .note) footer{padding-bottom:180px}
 .page-head{gap:12px 16px}
 .page-head>:last-child{margin-left:0}
 .page-name{flex:1 1 60%}
