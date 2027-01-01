@@ -112,7 +112,7 @@ function Get-RowJson($Meta, $Lists) {
 }
 
 # ---------- Yahoo daily bars ----------
-function Get-YahooUrl([string]$Symbol) { 'https://query1.finance.yahoo.com/v8/finance/chart/{0}?range=2y&interval=1d&events=split' -f [Uri]::EscapeDataString($Symbol) }
+function Get-YahooUrl([string]$Symbol) { 'https://query1.finance.yahoo.com/v8/finance/chart/{0}?range=2y&interval=1d&events=div%7Csplit' -f [Uri]::EscapeDataString($Symbol) }
 # Parsed chart answer -> finished bars only. Takes the clock as an argument so it can be tested.
 function ConvertFrom-Yahoo($Json, [DateTimeOffset]$Clock) {
   $res = $Json.chart.result[0]; $q = $res.indicators.quote[0]; $m = $res.meta; $off = [long]$m.gmtoffset
@@ -142,7 +142,8 @@ function ConvertFrom-Yahoo($Json, [DateTimeOffset]$Clock) {
   }
   if (-not $lists.d.Count) { throw 'no finished bars' }
   $splits = @(); if ($res.events -and $res.events.splits) { $splits = @(foreach ($s in $res.events.splits.PSObject.Properties) { $x = $s.Value; if ([double]$x.denominator -gt 0 -and [double]$x.numerator -gt 0) { @{ day = & $dayOf ([long]$x.date); ratio = [double]$x.numerator / [double]$x.denominator } } }) }
-  [pscustomobject]@{ bars = $lists; name = [string]$m.shortName; long = [string]$m.longName; splits = $splits; quoteDay = $quoteDay; quoteTime = ([long]$m.regularMarketTime + $off) % 86400 }
+  $divs = @(); if ($res.events -and $res.events.dividends) { $divs = @(foreach ($s in $res.events.dividends.PSObject.Properties) { $x = $s.Value; if ([double]$x.amount -gt 0) { @{ day = & $dayOf ([long]$x.date); cash = [double]$x.amount } } }) }
+  [pscustomobject]@{ bars = $lists; name = [string]$m.shortName; long = [string]$m.longName; splits = $splits; divs = $divs; quoteDay = $quoteDay; quoteTime = ([long]$m.regularMarketTime + $off) % 86400 }
 }
 
 # ---------- Last good files ----------
@@ -351,7 +352,7 @@ function Update-Us {
   $days = Get-Days $ix.bars
   foreach ($s in $us) {
     try {
-      $b = ConvertFrom-Yahoo ($got[(Get-YahooUrl $s)] | ConvertFrom-Json) $now; Remove-PhantomBar $b.bars $days; $script:splits[$s] = $b.splits; $holes = Get-Holes $b.bars $ix.bars; if ($holes.Count) { [void](Repair-Bars $b.bars $holes (Get-LastGood 'us')[$s]) }
+      $b = ConvertFrom-Yahoo ($got[(Get-YahooUrl $s)] | ConvertFrom-Json) $now; Remove-PhantomBar $b.bars $days; $script:splits[$s] = $b.splits; $script:divs[$s] = $b.divs; $holes = Get-Holes $b.bars $ix.bars; if ($holes.Count) { [void](Repair-Bars $b.bars $holes (Get-LastGood 'us')[$s]) }
       if ($b.quoteDay -eq (Get-Last $ix.bars 'd') -and $b.quoteDay -eq (Get-Last $b.bars 'd')) { $quoted[$s] = $b }
       $w = $null; if ($wt.ContainsKey($s)) { $w = $wt[$s] }
       # The short name is cut at about 30 letters, so the long one comes first
@@ -457,7 +458,7 @@ function Update-Ratings {
   }
   $y = Get-YahooSession; $client = $y.client; $crumb = $y.crumb
   $link = { param($s, $mods) 'https://query1.finance.yahoo.com/v10/finance/quoteSummary/{0}?modules={1}&crumb={2}' -f [Uri]::EscapeDataString($s), $mods, [Uri]::EscapeDataString($crumb) }
-  $all = 'upgradeDowngradeHistory,recommendationTrend,financialData'; $jobs = New-Object Collections.ArrayList
+  $all = 'upgradeDowngradeHistory,recommendationTrend,financialData,calendarEvents'; $jobs = New-Object Collections.ArrayList
   Read-Splits
   foreach ($s in $script:closes.tw.get_Keys()) { $sfx = if ($script:otcCodes.ContainsKey($s)) { '.TWO' } else { '.TW' }; [void]$jobs.Add(@{ m = 'tw'; s = $s; c = $script:closes.tw[$s]; url = & $link ($s + $sfx) $all; adr = $(if ($adrOf.ContainsKey($s)) { & $link $adrOf[$s] $all }) }) }
   foreach ($s in $script:closes.us.get_Keys()) { [void]$jobs.Add(@{ m = 'us'; s = $s; c = $script:closes.us[$s]; url = & $link $s $all; adr = $null }) }
@@ -469,7 +470,8 @@ function Update-Ratings {
   foreach ($j in $jobs) {
     try {
       if (-not $got.ContainsKey($j.url)) { throw 'no answer' }
-      $r = ConvertFrom-Ratings ($got[$j.url] | ConvertFrom-Json) $j.c $now @($(if ($j.m -eq 'us') { $script:splits[$j.s] })) ($j.m -eq 'us' -and $script:splits.ContainsKey($j.s)); $calls = $r.calls; $adr = ''
+      $q = $got[$j.url] | ConvertFrom-Json; $x = $q.quoteSummary.result[0].calendarEvents.exDividendDate.raw; if ($j.m -eq 'us' -and $x) { $script:exNext[$j.s] = [DateTimeOffset]::FromUnixTimeSeconds([long]$x).ToString('yyyyMMdd', $inv) }
+      $r = ConvertFrom-Ratings $q $j.c $now @($(if ($j.m -eq 'us') { $script:splits[$j.s] })) ($j.m -eq 'us' -and $script:splits.ContainsKey($j.s)); $calls = $r.calls; $adr = ''
       if ($j.adr -and -not $got.ContainsKey($j.adr)) { [void]$warn.Add("no answer for the US listing $($adrOf[$j.s])"); if ($before[$j.m + ' ' + $j.s] -match '"adr":"\w') { throw 'no answer for the US listing' } }
       if ($j.adr -and $got.ContainsKey($j.adr)) { $calls = (ConvertFrom-Ratings ($got[$j.adr] | ConvertFrom-Json) 0 $now @($script:splits[$adrOf[$j.s]])).calls; if ($calls.Count) { $adr = $adrOf[$j.s] } }
       if (-not $r.fields.key -and $null -eq $r.fields.target -and -not $calls.Count) { continue }
@@ -494,8 +496,9 @@ function Update-Ratings {
 
 # ---------- Cross-market figures ----------
 . (Join-Path $PSScriptRoot 'macro.ps1')
+. (Join-Path $PSScriptRoot 'stocks.ps1')
 
-$script:closes = [ordered]@{}; $script:otcCodes = @{}; $script:splits = @{}
+$script:closes = [ordered]@{}; $script:otcCodes = @{}; $script:splits = @{}; $script:divs = @{}; $script:exNext = @{}
 if ($LoadOnly) { return }
 $keep = Join-Path $OutDir 'last-good'; if (-not (Test-Path $keep)) { New-Item -ItemType Directory -Path $keep -Force | Out-Null }
 $OutDir = (Resolve-Path $OutDir).Path; $summary = Join-Path $OutDir 'summary.json'; if (Test-Path $summary) { Remove-Item $summary -Force }

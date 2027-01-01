@@ -1,0 +1,93 @@
+// 本機預覽 React 版（dev/react.html）時，代替 axios 與 Firebase 登入元件：行情讀 data/，登入與帳號裡的清單都是假的，不連 Google。加密貨幣現價是真的。
+// 用法：/react/ 直接看；?fail=market 讓讀取失敗，?fail=quota 額度用完，?fail=us 讓美股少一段，?fail=macro 讓總經與籌碼整份缺少，?empty 還沒有資料
+// 按「用 Google 登入同步」就以 ?user= 的名字登入（預設 demo），「雲端」存在這個瀏覽器的 dev-cloud。?fail=auth 登入元件載不到，?fail=popup 登入視窗被擋，?fail=sync 存取被拒絕
+// 開著的頁面可以改 devFail：另外還有 'offline' 連不上資料庫，'race' 寫入前被別的裝置搶先一次，'old' 登入太久，登入紀錄刪不掉
+import axios, { AxiosError } from 'axios-real';
+
+const query = new URLSearchParams(location.search);
+window.devFail = query.get('fail');
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const PART = 900000;
+
+/* ---------- 行情 ---------- */
+async function partsOf(market) {
+  const text = await (await fetch(`/data/${market}.json`)).arrayBuffer();
+  const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  const n = Math.ceil(gz.length / PART);
+  const base64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+  return Array.from({ length: n }, (_, i) => ({ document: { fields: { market: { stringValue: market }, i: { integerValue: String(i) }, n: { integerValue: String(n) }, sha: { stringValue: `x${text.byteLength}` }, gz: { bytesValue: base64(gz.subarray(i * PART, (i + 1) * PART)) } } } }));
+}
+async function market() {
+  if (query.has('empty')) return { status: 200, data: [{ readTime: '' }] };
+  if (window.devFail === 'market') return null;
+  if (window.devFail === 'quota') return { status: 429, data: {} };
+  const all = (await Promise.all(['tw', 'us', 'crypto', 'ratings', 'macro'].filter((m) => window.devFail !== m || m === 'us').map(partsOf))).flat().reverse();
+  return { status: 200, data: window.devFail === 'us' ? all.filter(({ document: { fields: f } }) => !(f.market.stringValue === 'us' && f.i.integerValue === '1')) : all };
+}
+
+/* ---------- 帳號裡的清單 ---------- */
+const cloud = () => JSON.parse(localStorage.getItem('dev-cloud') || '{}');
+const put = (id, list) => {
+  const all = cloud();
+  if (list == null) delete all[id];
+  else all[id] = { list, at: Math.max(Date.now(), (all[id]?.at || 0) + 1) };
+  localStorage.setItem('dev-cloud', JSON.stringify(all));
+};
+const refuse = (status, name) => ({ status, data: { error: { status: name } } });
+async function watch(method, id, body) {
+  await wait(250);
+  if (window.devFail === 'offline') return null;
+  if (window.devFail === 'sync' || id !== localStorage.getItem('dev-auth')) return refuse(403, 'PERMISSION_DENIED');
+  const kept = cloud()[id];
+  if (method === 'get') return kept ? { status: 200, data: { fields: { list: { stringValue: kept.list } }, updateTime: String(kept.at) } } : refuse(404, 'NOT_FOUND');
+  if (method === 'delete') { put(id, null); return { status: 200, data: {} }; }
+  const [{ update, updateTransforms: [stamp], currentDocument: { exists, updateTime } }] = body.writes;
+  if (Object.keys(update.fields).join() !== 'list' || stamp.fieldPath !== 'at' || stamp.setToServerValue !== 'REQUEST_TIME') return refuse(403, 'PERMISSION_DENIED'); // google/firestore.rules
+  if (window.devFail === 'race') { window.devFail = null; put(id, kept?.list ?? '[]'); return refuse(400, 'FAILED_PRECONDITION'); }
+  if (exists === false && kept) return refuse(409, 'ALREADY_EXISTS');
+  if (updateTime && updateTime !== String(kept?.at)) return refuse(400, 'FAILED_PRECONDITION');
+  put(id, update.fields.list.stringValue);
+  return { status: 200, data: {} };
+}
+
+/* ---------- axios：只攔下面這幾個網址，其他照常連線 ---------- */
+const online = axios.getAdapter(axios.defaults.adapter);
+axios.defaults.adapter = async (config) => {
+  const { url, method } = config;
+  const body = typeof config.data === 'string' ? JSON.parse(config.data) : config.data;
+  let answer;
+  if (url.endsWith(':runQuery')) answer = await market();
+  else if (url.endsWith('/init.json')) answer = window.devFail === 'auth' ? null : { status: 200, data: { projectId: 'demo' } };
+  else if (url.endsWith(':commit')) answer = await watch('post', body.writes[0].update.name.split('/').pop(), body);
+  else if (url.includes('/documents/watch/')) answer = await watch(method, url.split('/').pop());
+  else return online(config);
+  if (!answer) throw new AxiosError('Network Error', AxiosError.ERR_NETWORK, config);
+  const response = { ...answer, statusText: '', headers: {}, config };
+  if (answer.status >= 400) throw new AxiosError(`status ${answer.status}`, AxiosError.ERR_BAD_REQUEST, config, null, response);
+  return response;
+};
+export default axios;
+
+/* ---------- 登入元件 ---------- */
+const auth = { currentUser: null };
+let tell = () => {};
+const look = () => {
+  const id = localStorage.getItem('dev-auth');
+  auth.currentUser = id ? { uid: id, email: `${id}@example.com`, getIdToken: async () => `token-${id}` } : null;
+  tell(auth.currentUser);
+};
+addEventListener('storage', (e) => { if (e.key === 'dev-auth') look(); });
+const failWith = (code) => { throw Object.assign(new Error(code), { code }); };
+export const initializeApp = () => ({});
+export const initializeAuth = () => auth;
+export const [browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver] = [{}, {}, {}];
+export class GoogleAuthProvider { setCustomParameters() {} }
+export const onAuthStateChanged = (_, onUser) => { tell = onUser; setTimeout(look, 300); return () => { tell = () => {}; }; };
+export const signInWithPopup = async () => {
+  await wait(300);
+  if (window.devFail === 'popup') failWith('auth/popup-blocked');
+  localStorage.setItem('dev-auth', query.get('user') || 'demo');
+  look();
+};
+export const signOut = async () => { await wait(50); localStorage.removeItem('dev-auth'); look(); };
+export const deleteUser = async () => { if (window.devFail === 'old') failWith('auth/requires-recent-login'); await signOut(); };

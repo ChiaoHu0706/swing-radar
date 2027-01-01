@@ -56,6 +56,7 @@ try {
   await backend.start();
   started = true;
   enter();
+  App.controller.connect(backend.account); // 自選股跟著 Google 帳號：可登入可不登入，看行情不需要
   // 分頁開著好幾天時，回到這一頁就換成新的資料；失敗時清掉時間，下次回來會再試
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !root.hidden && Date.now() - loadedAt > STALE) { loadedAt = Date.now(); load().catch((e) => { console.error(e); loadedAt = 0; }); } });
 } catch (e) { broken(e); }

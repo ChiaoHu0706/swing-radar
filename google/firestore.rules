@@ -1,10 +1,19 @@
 rules_version = '2';
 // 誰看得到什麼。預設全部拒絕，下面沒寫到的都不行（包括每日更新自己用的 updater/ 和 1.3 版留下的 members/）。
 //   market/   行情資料，任何人都能讀，網站不需要登入；只有每日更新能寫（它用專案的服務帳戶，不經過這份規則）
+//   watch/    自選股，每個 Google 帳號一份，文件名稱是帳號的 uid；只有本人能讀、寫、刪，也不能列出別人的
 service cloud.firestore {
   match /databases/{database}/documents {
     match /market/{part} {
       allow read: if true;
+    }
+
+    match /watch/{uid} {
+      function mine() { return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+      // 只收一段有長度上限的文字和寫入時間：100 檔最長約 3 萬字
+      function tidy(d) { return d.keys().hasOnly(['list', 'at']) && d.keys().hasAll(['list', 'at']) && d.list is string && d.list.size() <= 40000 && d.at == request.time; }
+      allow get, delete: if mine();
+      allow create, update: if mine() && tidy(request.resource.data);
     }
   }
 }

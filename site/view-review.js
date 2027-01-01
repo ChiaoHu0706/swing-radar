@@ -21,28 +21,80 @@
   draw('rvDates', (n) => {
     const by = Object.fromEntries((ok('cross') || []).map((r) => [r.key, r])), d = (k) => (by[k] ? DAY(day(by[k].date)) : '—'), mood = ok('mood')?.[0];
     n.textContent = L(`台股 ${d('^TWII')}、美股 ${d('^GSPC')}、加密貨幣日線 ${d('BTC')} 收盤`, `Closes: Taiwan ${d('^TWII')}, US ${d('^GSPC')}, crypto ${d('BTC')}`)
-      + (mood?.at ? (() => { const t = when(Date.parse(mood.at)); return L(`；加密貨幣即時數字取自台北時間 ${t.day} ${t.time}。`, `. Live crypto figures as of ${t.day} ${t.time} Taipei time.`); })() : L('。', '.'));
+      + (mood?.at ? (() => { const t = when(Date.parse(mood.at)); return L(`；加密貨幣的 24 小時數字取自台北時間 ${t.day} ${t.time}。`, `. 24-hour crypto figures as of ${t.day} ${t.time} Taipei time.`); })() : L('。', '.'));
   });
 
-  // ---------- 一覽表 ----------
+  // ---------- 今天的重點 ----------
+  // 每個市場一行，全部是這一頁的數字依固定句型排出來的，不做判斷
+  const places = (r) => (r.key === '^TNX' || r.key === 'TWD=X' ? 3 : 2), num = (t, v) => el('b', {className: tint(v), textContent: t});
+  const move = (r, k = 'chg') => num(r.unit === '%' ? sign(r[k], 1, L(' 基點', ' bp')) : pct(r[k], 2), r[k]);
+  const comma = (list) => list.flatMap((x, i) => (i ? [L('、', ', '), ...x] : x));
+  draw('glance', (box) => {
+    const s = dash.data('cross');
+    if (s.status !== 'ok') return box.replaceChildren(...(s.status === 'error' ? [el('p', {className: 'sw-muted', textContent: fail()})] : []));
+    const by = Object.fromEntries(s.data.map((r) => [r.key, r])), m = ok('mood')?.[0], flows = ok('flows') || [], f = flows.find((r) => r.total != null), x = flows.find((r) => r.futures != null), lead = ok('leaders') || [], cal = ok('calendar') || [];
+    const quote = (key, value) => { const r = by[key]; return r ? [[`${L(r.name, r.en)} `, ...(value ? [`${fix(r.close, places(r))}${r.unit} `] : []), move(r)]] : []; };
+    const ends = (k) => { const up = lead.find((r) => r.market === k && r.side === 'up'), down = lead.filter((r) => r.market === k && r.side === 'down').at(-1); return up && down ? [[L('最強族群 ', 'Strongest group '), `${T(up.name)} `, num(pct(up.chg), up.chg), L('，最弱 ', ', weakest '), `${T(down.name)} `, num(pct(down.chg), down.chg)]] : []; };
+    const yi = (zh, en, v) => (v == null ? [] : [[L(zh, `${en} `), num(L(`${v > 0 ? '買超' : v < 0 ? '賣超' : '持平'} ${fix(Math.abs(v), 1)} 億`, sign(v, 1)), v)]]);
+    const late = (r, key) => (by[key] && r.date !== by[key].date ? L(`（${MD(day(r.date))}）`, ` (${MD(day(r.date))})`) : '');
+    const at = (key) => { const r = by[key]; if (r?.ma20 == null || r.ma60 == null) return []; const a = r.close >= r.ma20, b = r.close >= r.ma60; return [[a === b ? L(`月線與季線都在${a ? '下方' : '上方'}`, `${a ? 'above' : 'below'} both its 20- and 60-day averages`) : L(`在${a ? '月' : '季'}線之上、${a ? '季' : '月'}線之下`, `above its ${a ? 20 : 60}-day but below its ${a ? 60 : 20}-day average`)]]; };
+    const part = (...list) => list.filter((q) => q.length).map((q, i, all) => el('span', {}, ...comma(q), i < all.length - 1 ? L('。', '. ') : L('。', '.')));
+    const soon = cal.filter((r) => r.when === 'soon'), key = [...soon.filter((r) => r.high), ...soon.filter((r) => !r.high && r.type === 'data'), ...soon.filter((r) => !r.high && r.type !== 'data')].slice(0, 4).sort((a, b) => a.at - b.at);
+    const lines = [
+      ['tw', part([...quote('^TWII', true), ...at('^TWII')], [...quote('otc')], f ? [...yi('外資', 'Foreign', f.foreign), ...yi('投信', 'trusts', f.trust), ...yi('自營商', 'dealers', f.dealer), ...(late(f, '^TWII') ? [[late(f, '^TWII')]] : [])] : [],
+        x ? [[L(`外資期貨淨${x.futures >= 0 ? '多' : '空'}單 ${fix(Math.abs(x.futures), 0)} 口`, `Foreign futures net ${x.futures >= 0 ? 'long' : 'short'} ${fix(Math.abs(x.futures), 0)}`), ...(x.futuresChg == null ? [] : [L('，淨部位較前一日 ', ', net change '), num(sign(x.futuresChg, 0), x.futuresChg)])]] : [], ends('tw'))],
+      ['us', part([...quote('^GSPC', true), ...at('^GSPC')], [...quote('^IXIC'), ...quote('^SOX'), ...quote('^DJI')], ends('us'))],
+      ['crypto', part([...(['BTC', 'ETH'].flatMap((k) => { const r = by[k]; return !r ? [] : r.live == null ? quote(k, true) : [[`${L(r.name, r.en)} ${fix(r.live)} `, L('24 小時 ', '24h '), num(pct(r.live24, 2), r.live24)]]; }))], m?.fear == null ? [] : [[L('恐懼與貪婪指數 ', 'Fear and greed index '), el('b', {textContent: String(m.fear)}), m.fearWeek == null ? '' : L(`，一週前 ${m.fearWeek}`, `, ${m.fearWeek} a week ago`)]], m?.rateBtc == null ? [] : [[L('BTC 資金費率 ', 'BTC funding '), el('b', {textContent: pct(m.rateBtc, 4)})]])],
+      ['macro', part([...quote('^TNX', true)], [...quote('DX-Y.NYB', true), ...quote('^VIX', true), ...quote('TWD=X', true)])],
+    ].filter(([, list]) => list.length);
+    box.replaceChildren(...lines.map(([k, list]) => el('div', {}, el('dt', {textContent: L(...MARKET[k])}), el('dd', {}, ...list))),
+      el('div', {}, el('dt', {textContent: L('未來 48 小時', 'Next 48 hours')}), key.length ? el('dd', {}, el('ul', {}, ...key.map((r) => { const t = when(r.on ?? r.at); return el('li', {}, el('span', {className: 'sw-muted', textContent: `${t.day}${r.on == null ? ` ${t.time}` : r.us ? L('（美東）', ' (US)') : ''}`}), ` ${L(r.zh, r.en)}`); }), ...(soon.length > key.length ? [el('li', {}, el('button', {type: 'button', className: 'sw-link', textContent: L(`看全部 ${soon.length} 項`, `See all ${soon.length}`), onclick: () => C.goto('coming')}))] : []))) : el('dd', {className: 'sw-muted', textContent: ok('macro')?.some((r) => r.kind === 'event') ? L('沒有列入行事曆的事件。', 'Nothing on the calendar.') : none()})));
+  });
+
+  // ---------- 市場卡片 ----------
+  // 小走勢圖：只看形狀，數值寫在旁邊，所以沒有座標軸
+  const spark = (text, v) => {
+    const a = JSON.parse(text || '[]'), W = 92, H = 28, svg = d3.create('svg').attr('width', W).attr('height', H).attr('viewBox', `0 0 ${W} ${H}`).attr('aria-hidden', 'true'); if (a.length < 2) return svg.node();
+    const x = d3.scaleLinear([0, a.length - 1], [2, W - 5]), y = d3.scaleLinear(d3.extent(a), [H - 4, 4]);
+    svg.append('path').attr('d', d3.line((q, i) => x(i), (q) => y(q))(a)).style('fill', 'none').style('stroke', 'var(--color-fg-muted)').style('stroke-width', 1.5).style('stroke-linejoin', 'round');
+    svg.append('circle').attr('cx', x(a.length - 1)).attr('cy', y(a.at(-1))).attr('r', 3).style('fill', v > 0 ? 'var(--up)' : v < 0 ? 'var(--dn)' : 'var(--color-fg-muted)');
+    return svg.node();
+  };
+  draw('boards', (box) => {
+    const s = dash.data('cross');
+    if (s.status !== 'ok') return box.replaceChildren(...(s.status === 'error' ? [el('p', {className: 'sw-muted', textContent: fail()})] : []));
+    // 台股與加密貨幣各兩項、美股與總經各四項，這樣排左右才會等高
+    box.replaceChildren(...['tw', 'crypto', 'us', 'macro'].flatMap((m) => {
+      const list = s.data.filter((r) => r.market === m), date = d3.max(list, (r) => r.date); if (!list.length) return [];
+      return [el('section', {}, el('h3', {}, L(...MARKET[m]), el('span', {className: 'sw-code', textContent: `${MD(day(date))} ${L('收盤', 'close')}`})), el('ul', {}, ...list.map((r) => {
+        const back = el('small', {}, ...(r.date !== date ? [`${MD(day(r.date))}　`] : []), `${spot(r)}　`, L('5 日 ', '5d '), move(r, 'chg5'), L('　20 日 ', '　20d '), move(r, 'chg20'));
+        const li = el('li', {}, el('span', {className: 'n'}, el('b', {textContent: L(r.name, r.en)}), back, ...(r.live == null ? [] : [el('small', {}, L(`更新時 ${fix(r.live)}，24 小時 `, `At update ${fix(r.live)}, 24h `), num(pct(r.live24, 2), r.live24))])), spark(r.trend, r.chg), el('span', {className: 'v'}, el('b', {textContent: `${fix(r.close, places(r))}${r.unit}`}), move(r)));
+        li.dataset.key = r.key; return li;
+      })))];
+    }));
+  });
+
+  // ---------- 均線與高低點 ----------
   const spot = (r) => (r.ma20 == null || r.ma60 == null ? '—' : r.close >= r.ma20 ? (r.close >= r.ma60 ? L('兩線之上', 'Above both') : L('只在月線之上', 'Above 20-day only')) : r.close >= r.ma60 ? L('只在季線之上', 'Above 60-day only') : L('兩線之下', 'Below both'));
-  table('cross', 'cross', 11, (rows) => d3.groups(rows, (r) => r.market).flatMap(([m, list]) => [
-    el('tr', {className: 'sw-part'}, Object.assign(el('th', {className: 't', colSpan: 11, textContent: L(...MARKET[m])}), {scope: 'rowgroup'})),
-    ...list.map((r) => {
-      const n = r.key === '^TNX' || r.key === 'TWD=X' ? 3 : 2, bp = r.unit === '%', move = (v) => td(bp ? sign(v, 1, L(' 基點', ' bp')) : pct(v, 2), tint(v));
-      const first = el('td', {className: 't'}, el('b', {textContent: L(r.name, r.en)}));
-      if (r.live != null) first.append(el('span', {className: 'sw-live', textContent: L(`現價 ${fix(r.live)}，24 小時 ${pct(r.live24, 2)}`, `Now ${fix(r.live)}, 24h ${pct(r.live24, 2)}`)}));
-      return row(r.key, first, td(MD(day(r.date))), td(fix(r.close, n) + r.unit), move(r.chg), move(r.chg5), move(r.chg20), td(spot(r), 't'), td(fix(r.ma20, n)), td(fix(r.ma60, n)), td(fix(r.lo20, n)), td(fix(r.hi20, n)));
-    }),
-  ]));
+  table('cross', 'cross', 7, (rows) => ['tw', 'us', 'crypto', 'macro'].flatMap((m) => {
+    const list = rows.filter((r) => r.market === m); if (!list.length) return [];
+    return [el('tr', {className: 'sw-part'}, Object.assign(el('th', {className: 't', colSpan: 7, textContent: L(...MARKET[m])}), {scope: 'rowgroup'})),
+      ...list.map((r) => { const n = places(r); return row(r.key, el('td', {className: 't'}, el('b', {textContent: L(r.name, r.en)})), td(MD(day(r.date))), td(fix(r.close, n) + r.unit), td(fix(r.ma20, n)), td(fix(r.ma60, n)), td(fix(r.lo20, n)), td(fix(r.hi20, n))); })];
+  }));
 
   // ---------- 加密貨幣情緒 ----------
+  draw('fear', (box) => {
+    const m = ok('mood')?.[0]; if (m?.fear == null) return box.replaceChildren();
+    const at = (v, c) => { const i = el('i', {className: c}); i.style.left = `${v}%`; return i; }, bar = el('div', {className: 'bar'}, ...(m.fearWeek == null ? [] : [at(m.fearWeek, 'was')]), at(m.fear, 'now'));
+    bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', L(`恐懼與貪婪指數 ${m.fear}，0 是極度恐懼，100 是極度貪婪`, `Fear and greed index ${m.fear}; 0 is extreme fear, 100 extreme greed`));
+    box.replaceChildren(el('p', {}, L('恐懼與貪婪指數 ', 'Fear and greed index '), el('b', {textContent: String(m.fear)}), el('span', {className: 'sw-small sw-muted', textContent: L(`前一日 ${m.fearPrev ?? '—'}，一週前 ${m.fearWeek ?? '—'}（空心圓）`, `${m.fearPrev ?? '—'} a day ago, ${m.fearWeek ?? '—'} a week ago (hollow dot)`)})), bar, el('p', {className: 'ends'}, el('span', {textContent: L('0 極度恐懼', '0 extreme fear')}), el('span', {textContent: L('極度貪婪 100', 'extreme greed 100')})));
+  });
   draw('mood2', (box) => {
     const s = dash.data('mood');
     if (s.status !== 'ok') return box.replaceChildren(...(s.status === 'error' ? [el('p', {className: 'sw-muted', textContent: fail()})] : []));
     const m = s.data[0], item = (label, value, note = '', c = '') => el('div', {}, el('dt', {textContent: label}), el('dd', {textContent: value}), el('dd', {className: c, textContent: note}));
     box.replaceChildren(
-      item(L('恐懼與貪婪指數', 'Fear and greed index'), m.fear == null ? '—' : String(m.fear), m.fear == null ? '' : L(`前一日 ${m.fearPrev ?? '—'}，一週前 ${m.fearWeek ?? '—'}`, `${m.fearPrev ?? '—'} a day ago, ${m.fearWeek ?? '—'} a week ago`)),
+      ...(m.fear == null ? [item(L('恐懼與貪婪指數', 'Fear and greed index'), '—')] : []),
       item(L('總市值', 'Total market cap'), m.cap == null ? '—' : L(`${fix(m.cap / 1e12)} 兆美元`, `$${fix(m.cap / 1e12)}T`), m.capChg == null ? '' : L(`24 小時 ${pct(m.capChg, 2)}`, `24h ${pct(m.capChg, 2)}`), tint(m.capChg)),
       item(L('比特幣市占率 BTC.D', 'Bitcoin dominance'), m.btc == null ? '—' : `${fix(m.btc)}%`, m.btcMove == null ? L('變動從明天起累積', 'Change builds from tomorrow') : L(`自 ${MD(day(m.btcSince))} ${sign(m.btcMove)} 個百分點`, `${sign(m.btcMove)} points since ${MD(day(m.btcSince))}`)),
       item(L('以太幣市占率', 'Ethereum dominance'), m.eth == null ? '—' : `${fix(m.eth)}%`),
@@ -55,7 +107,8 @@
   // ---------- 台股籌碼 ----------
   table('flows', 'flows', 7, (rows) => rows.map((r) => row(r.date, td(MD(day(r.date)), 't'), ...['foreign', 'trust', 'dealer', 'total'].map((k) => td(sign(r[k], 1), tint(r[k]))), td(r.futures == null ? '—' : sign(r.futures, 0), tint(r.futures)), td(fix(r.turnover, 0)))));
   draw('flowNote', (n) => {
-    const o = ok('flowsOtc')?.[0], f = ok('flows')?.[0], bits = [];
+    const o = ok('flowsOtc')?.[0], f = ok('flows')?.[0], bits = [], days = (ok('flows') || []).filter((r) => r.total != null), all = (k) => sign(d3.sum(days, (r) => r[k]), 1);
+    if (days.length > 1) bits.push(L(`近 ${days.length} 日合計：外資 ${all('foreign')}、投信 ${all('trust')}、自營商 ${all('dealer')} 億元。`, `Over ${days.length} days: foreign ${all('foreign')}, trusts ${all('trust')}, dealers ${all('dealer')}.`));
     if (f?.futuresChg != null) bits.push(L(`外資台指期淨部位較前一日 ${sign(f.futuresChg, 0)} 口。`, `Foreign net futures changed by ${sign(f.futuresChg, 0)} contracts from the day before.`));
     if (f?.turnover20 != null) bits.push(L(`成交值 20 日均值 ${fix(f.turnover20, 0)} 億元。`, `20-day average turnover is ${fix(f.turnover20, 0)}.`));
     if (o) bits.push(L(`上櫃 ${MD(day(o.date))}：外資 ${sign(o.foreign, 1)}、投信 ${sign(o.trust, 1)}、自營商 ${sign(o.dealer, 1)} 億元。`, `OTC on ${MD(day(o.date))}: foreign ${sign(o.foreign, 1)}, trusts ${sign(o.trust, 1)}, dealers ${sign(o.dealer, 1)}.`));
@@ -127,16 +180,24 @@
   });
 
   // ---------- 行事曆與消息 ----------
-  const TYPE = {data: ['數據', 'Data'], earnings: ['財報', 'Results'], expiry: ['交割', 'Expiry'], holiday: ['休市', 'Holiday']}, SPAN = {past: ['過去 36 小時', 'Past 36 hours'], soon: ['未來 48 小時', 'Next 48 hours'], later: ['之後', 'Later']};
-  table('calendar', 'calendar', 4, (rows) => d3.groups(rows, (r) => r.when).flatMap(([w, list]) => [
-    el('tr', {className: 'sw-part'}, Object.assign(el('th', {className: 't', colSpan: 4, textContent: L(...SPAN[w])}), {scope: 'rowgroup'})),
-    ...list.map((r) => { const t = when(r.on ?? r.at); return row(r.key, el('td', {className: 't'}, `${t.day}${L(`（${wday(r.on ?? r.at)}）`, ` ${wday(r.on ?? r.at)} `)}`, el('span', {className: 'sw-muted', textContent: r.on == null ? t.time : r.us ? L('美東', 'US date') : ''})),
-      el('td', {className: 't sw-event'}, el('span', {className: `sw-chip${r.high ? ' hit' : ''}`, textContent: r.high ? L('重要', 'Key') : L(...TYPE[r.type])}), ` ${L(r.zh, r.en)}`), td(r.forecast || '—'), td(r.previous || '—')); }),
-  ]));
-  for (const topic of ['macro', 'trade']) draw(`news-${topic}`, (ul) => {
+  const TYPE = {data: ['數據', 'Data'], earnings: ['財報', 'Results'], expiry: ['交割', 'Expiry'], holiday: ['休市', 'Holiday']};
+  // 依日期分組，同一天的財報合成一行；已經過去的用淡色
+  draw('calendar', (box) => {
+    const s = dash.data('calendar');
+    if (s.status !== 'ok' || !s.data.length) return box.replaceChildren(...(s.status === 'loading' ? [] : [el('p', {className: 'sw-muted', textContent: s.status === 'ok' ? none() : fail()})]));
+    const on = (r) => r.on ?? r.at, now = when(Date.now()).day, next = when(Date.now() + 864e5).day, mark = (r) => el('span', {className: `sw-chip${r.high ? ' hit' : ''}`, textContent: L(...TYPE[r.type])});
+    const event = (r) => { const out = el('li', {className: r.when === 'past' ? 'past' : ''}, el('span', {className: 'h', textContent: r.on == null ? when(r.at).time : r.us ? L('美東', 'US') : ''}), mark(r), el('span', {}, r.high ? el('b', {textContent: L(r.zh, r.en)}) : L(r.zh, r.en), ...(r.forecast || r.previous ? [el('small', {textContent: L(`預期 ${r.forecast || '—'}，前值 ${r.previous || '—'}`, `Forecast ${r.forecast || '—'}, previous ${r.previous || '—'}`)})] : []))); out.dataset.key = r.key; return out; };
+    const reports = (list) => { const big = list.some((r) => r.high); return el('li', {className: list.every((r) => r.when === 'past') ? 'past' : ''}, el('span', {className: 'h'}), mark({type: 'earnings', high: big}), el('span', {}, ...list.flatMap((r, i) => [...(i ? [L('、', ', ')] : []), r.high ? el('b', {textContent: L(r.who, r.whoEn)}) : L(r.who, r.whoEn), ...(r.estimate ? [el('small', {className: 'in', textContent: L('（預估）', ' (est.)')})] : [])]))); };
+    box.replaceChildren(...d3.groups(d3.sort(s.data, (r) => Math.floor((on(r) + 288e5) / 864e5)), (r) => when(on(r)).day).map(([d, list]) => { const e = list.filter((r) => r.type === 'earnings'), rest = list.filter((r) => r.type !== 'earnings');
+      return el('section', {className: d === now ? 'today' : ''}, el('h3', {}, `${d}${L(`（${wday(on(list[0]))}）`, ` ${wday(on(list[0]))}`)}`, ...(d === now || d === next ? [el('span', {className: 'sw-code', textContent: d === now ? L('今天', 'today') : L('明天', 'tomorrow')})] : [])), el('ul', {}, ...rest.map(event), ...(e.length ? [reports(e)] : []))); }));
+  });
+  const FIRST = 5; // 先列最新的幾則，其餘收起來
+  for (const topic of ['macro', 'trade']) draw(`news-${topic}`, (box) => {
     const s = dash.data('news'), rows = (ok('news') || []).filter((r) => r.topic === topic);
-    if (s.status !== 'ok' || !rows.length) return ul.replaceChildren(...(s.status === 'loading' ? [] : [el('li', {className: 'sw-muted', textContent: s.status === 'ok' ? none() : fail()})]));
-    ul.replaceChildren(...rows.map((r) => { const t = when(r.at); return el('li', {}, r.url ? el('a', {href: r.url, target: '_blank', rel: 'noopener noreferrer', textContent: r.title, lang: r.source === 'Federal Reserve' ? 'en-US' : 'zh-TW'}) : el('span', {textContent: r.title}), el('span', {className: 'sw-small sw-muted', textContent: `${r.source}　${t.day} ${t.time}`})); }));
+    if (s.status !== 'ok' || !rows.length) return box.replaceChildren(...(s.status === 'loading' ? [] : [el('p', {className: 'sw-muted', textContent: s.status === 'ok' ? none() : fail()})]));
+    const item = (r) => { const t = when(r.at); return el('li', {}, r.url ? el('a', {href: r.url, target: '_blank', rel: 'noopener noreferrer', textContent: r.title, lang: r.source === 'Federal Reserve' ? 'en-US' : 'zh-TW'}) : el('span', {textContent: r.title}), el('span', {className: 'sw-small sw-muted', textContent: `${r.source}　${t.day} ${t.time}`})); };
+    const open = box.querySelector('details')?.open, more = rows.length - FIRST;
+    box.replaceChildren(el('ul', {className: 'sw-news'}, ...rows.slice(0, FIRST).map(item)), ...(more > 0 ? [el('details', {className: 'sw-more', open: !!open}, el('summary', {textContent: L(`看另外 ${more} 則`, `Show ${more} more`)}), el('ul', {className: 'sw-news'}, ...rows.slice(FIRST).map(item)))] : []));
   });
 
   // ---------- prompt ----------

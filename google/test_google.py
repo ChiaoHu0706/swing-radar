@@ -64,6 +64,26 @@ def rules():
     for path in ('/members/friend@example.com', '/market/tw-0', '/updater/state'):
         ask(admin, 'DELETE', path)
 
+    # watchlists: one document per Google account, named after its uid
+    def save(who, uid, fields=None, stamp='at'):
+        """Writes a watchlist the way the page does, with the time filled in by the server."""
+        write = {'update': {'name': 'projects/%s/databases/(default)/documents/watch/%s' % (PROJECT, uid), 'fields': fields or {'list': {'stringValue': '[]'}}}}
+        if stamp:
+            write['updateTransforms'] = [{'fieldPath': stamp, 'setToServerValue': 'REQUEST_TIME'}]
+        return ask(who, 'POST', ':commit', {'writes': [write]})
+    own, other, password = 'u-friend@example.com', 'u-stranger@example.com', token('friend@example.com', provider='password')
+    got = [save(friend, own), save(friend, own, {'list': {'stringValue': 'x' * 40000}}), ask(friend, 'GET', '/watch/' + own)]
+    check('a Google account stores, changes and reads its own watchlist', all(map(yes, got)), got)
+    got = [ask(who, 'GET', '/watch/' + own) for who in (None, stranger, password)] + [ask(who, 'GET', '/watch') for who in (None, stranger, friend)]
+    check('nobody else reads it, and nobody can list them', all(map(no, got)), got)
+    got = [save(who, own) for who in (None, stranger, password)] + [save(friend, other)] + [ask(who, 'DELETE', '/watch/' + own) for who in (None, stranger, password)]
+    check('nobody else changes or deletes it', all(map(no, got)), got)
+    text = {'stringValue': '[]'}
+    got = [save(friend, own, {'list': {'stringValue': 'x' * 40001}}), save(friend, own, {'list': {'integerValue': '1'}}), save(friend, own, {'list': text, 'more': text}), save(friend, own, {'other': text}), save(friend, own, {'list': text, 'at': {'timestampValue': '2020-01-01T00:00:00Z'}}, stamp=None), save(friend, own, stamp=None)]
+    check('only a short text and the time of writing are accepted', all(map(no, got)), got)
+    got = [ask(friend, 'DELETE', '/watch/' + own)]
+    check('the owner of a watchlist can delete it', all(map(yes, got)) and ask(friend, 'GET', '/watch/' + own) == 404, got)
+
 
 # ---------- the daily update ----------
 def body(seed, size):

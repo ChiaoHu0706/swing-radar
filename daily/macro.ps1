@@ -181,19 +181,22 @@ function Get-MacroFomc {
   $next = $all | Where-Object { $_ -gt $now.AddHours(-24) } | Sort-Object | Select-Object -First 1; if (-not $next) { throw 'no coming meeting on the page' }
   New-Row 'fomc' 'event' ([ordered]@{ at = Format-Time $next; country = 'USD'; title = 'FOMC Rate Decision'; impact = 'High'; forecast = ''; previous = '' })
 }
-# Result dates of the largest companies within ten days
+# Result dates of the whole pool: those of the largest companies within ten days for the calendar, all of the next 60 days for the pages of the stocks
 function Get-MacroEarnings {
-  $names = [ordered]@{}
-  # From this run's lists, or the last good files when only this part runs
+  $names = [ordered]@{}; $large = @{}
   foreach ($q in @(@('us', 60), @('tw', 40))) {
-    $m = $q[0]; $list = if ($script:closes.Contains($m)) { foreach ($s in $script:closes[$m].get_Keys()) { , @([string]$s, $script:otcCodes.ContainsKey([string]$s)) } } else { foreach ($r in (Get-LastGood $m).Values) { if ($r.board -ne 'index') { , @([string]$r.symbol, ($r.board -eq 'tpex')) } } }
-    foreach ($x in @($list | Select-Object -First $q[1])) { $names[$x[0] + $(if ($m -eq 'tw') { if ($x[1]) { '.TWO' } else { '.TW' } })] = @($m, $x[0]) }
+    $m = $q[0]; $i = 0; foreach ($x in (Get-Pool $m)) { $s = Get-YahooName $m $x.code $x.otc; $names[$s] = @($m, $x.code); if ($i++ -lt $q[1]) { $large[$s] = 1 } }
   }
   if (-not $names.Count) { throw 'no stock lists' }
-  $y = Get-YahooSession; try { $j = $y.client.GetStringAsync("https://query1.finance.yahoo.com/v7/finance/quote?symbols=$([Uri]::EscapeDataString(@($names.Keys) -join ','))&fields=earningsTimestamp,earningsTimestampStart,isEarningsDateEstimate&crumb=$([Uri]::EscapeDataString($y.crumb))").Result | ConvertFrom-Json } finally { $y.client.Dispose() }
-  $res = @($j.quoteResponse.result); if ($res.Count -lt 0.5 * $names.Count) { throw "only $($res.Count) of $($names.Count) names answered" }
-  $from = $now.AddHours(-24).ToUnixTimeSeconds(); $to = $now.AddDays(10).ToUnixTimeSeconds()
-  foreach ($r in $res) { $t = @($r.earningsTimestamp, $r.earningsTimestampStart | Where-Object { $_ -and [long]$_ -ge $from -and [long]$_ -le $to } | Sort-Object)[0]; $n = $names[[string]$r.symbol]; if ($t -and $n) { New-Row "earnings-$($n[1])" 'earnings' ([ordered]@{ at = Format-Time ([DateTimeOffset]::FromUnixTimeSeconds([long]$t)); market = $n[0]; code = $n[1]; estimate = [bool]$r.isEarningsDateEstimate }) } }
+  $all = @($names.Keys); $y = Get-YahooSession
+  try { $res = @(for ($i = 0; $i -lt $all.Count; $i += 100) { ($y.client.GetStringAsync("https://query1.finance.yahoo.com/v7/finance/quote?symbols=$([Uri]::EscapeDataString($all[$i..([Math]::Min($i + 100, $all.Count) - 1)] -join ','))&fields=earningsTimestamp,earningsTimestampStart,isEarningsDateEstimate&crumb=$([Uri]::EscapeDataString($y.crumb))").Result | ConvertFrom-Json).quoteResponse.result }) } finally { $y.client.Dispose() }
+  if ($res.Count -lt 0.5 * $names.Count) { throw "only $($res.Count) of $($names.Count) names answered" }
+  $from = $now.AddHours(-24).ToUnixTimeSeconds(); $to = $now.AddDays(60).ToUnixTimeSeconds(); $soon = $now.AddDays(10).ToUnixTimeSeconds(); $days = @{ us = @(); tw = @() }
+  foreach ($r in $res) { $t = @($r.earningsTimestamp, $r.earningsTimestampStart | Where-Object { $_ -and [long]$_ -ge $from -and [long]$_ -le $to } | Sort-Object)[0]; $n = $names[[string]$r.symbol]; if (-not $t -or -not $n) { continue }
+    # the day in Taipei or New York
+    $days[$n[0]] += , @($n[1], [int][DateTimeOffset]::FromUnixTimeSeconds([long]$t + $(if ($n[0] -eq 'tw') { 28800 } else { -18000 })).ToString('yyyyMMdd', $inv), [int][bool]$r.isEarningsDateEstimate)
+    if ([long]$t -le $soon -and $large.ContainsKey([string]$r.symbol)) { New-Row "earnings-$($n[1])" 'earnings' ([ordered]@{ at = Format-Time ([DateTimeOffset]::FromUnixTimeSeconds([long]$t)); market = $n[0]; code = $n[1]; estimate = [bool]$r.isEarningsDateEstimate }) } }
+  foreach ($m in 'us', 'tw') { New-Row "results-$m" 'results' ([ordered]@{ market = $m; code = @($days[$m] | ForEach-Object { $_[0] }); day = @($days[$m] | ForEach-Object { $_[1] }); estimate = @($days[$m] | ForEach-Object { $_[2] }) }) }
 }
 $newsSkip = '速報|Factset|懶人包|金色財經|日報|盤中|運勢|造富|身價|捐'
 $newsMacro = '聯準會|\bFed\b|FOMC|鮑爾|升息|降息|利率決|利率會|通膨|\bCPI\b|\bPCE\b|\bPPI\b|\bPMI\b|\bGDP\b|非農|初領|失業|美債|殖利率|央行|日銀|歐銀|美元指數|關稅|油價|經濟數據|經濟成長|衰退|流動性'
@@ -221,18 +224,19 @@ function Get-MacroNews {
 function Update-Macro {
   $warn = New-Object Collections.ArrayList; $old = Get-LastGood 'macro'; $rows = New-Object Collections.ArrayList; $fresh = 0; $script:sessions = $null
   $today = [int]$now.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd', $inv); $oldest = [int]$now.ToOffset([TimeSpan]::FromHours(8)).AddDays(-7).ToString('yyyyMMdd', $inv)
-  # turnover comes before flows and futures, which take the list of sessions from it
-  $parts = [ordered]@{ yahoo = 'Get-MacroYahoo'; turnover = 'Get-MacroTurnover'; flows = 'Get-MacroFlows'; futures = 'Get-MacroFutures'; otc = 'Get-MacroOtc'; otcflows = 'Get-MacroOtcFlows'; disposal = 'Get-MacroDisposal'; coins = 'Get-MacroCoins'; cap = 'Get-MacroCap'; fear = 'Get-MacroFear'; funding = 'Get-MacroFunding'; sectors = 'Get-MacroSectors'; calendar = 'Get-MacroCalendar'; fomc = 'Get-MacroFomc'; earnings = 'Get-MacroEarnings'; news = 'Get-MacroNews' }
+  # turnover comes before flows, futures, chips and margin, which take the list of sessions from it.
+  # The record of the candidates cannot be fetched again, so it is kept however long that part fails.
+  $parts = [ordered]@{ yahoo = 'Get-MacroYahoo'; turnover = 'Get-MacroTurnover'; flows = 'Get-MacroFlows'; futures = 'Get-MacroFutures'; otc = 'Get-MacroOtc'; otcflows = 'Get-MacroOtcFlows'; disposal = 'Get-MacroDisposal'; chips = 'Get-MacroChips'; margin = 'Get-MacroMargin'; dividends = 'Get-MacroDividends'; usdividends = 'Get-MacroUsDividends'; picks = 'Get-MacroPicks'; coins = 'Get-MacroCoins'; cap = 'Get-MacroCap'; fear = 'Get-MacroFear'; funding = 'Get-MacroFunding'; sectors = 'Get-MacroSectors'; calendar = 'Get-MacroCalendar'; fomc = 'Get-MacroFomc'; earnings = 'Get-MacroEarnings'; news = 'Get-MacroNews' }
   foreach ($part in $parts.Keys) {
     try { $got = @(& $parts[$part]); foreach ($r in $got) { $r['part'] = $part; $r['got'] = $today; [void]$rows.Add($r) }; $fresh++ }
     catch {
-      $kept = @($old.Values | Where-Object { $_.part -eq $part -and [int]$_.got -ge $oldest }); foreach ($r in $kept) { [void]$rows.Add($r) }
+      $kept = @($old.Values | Where-Object { $_.part -eq $part -and ([int]$_.got -ge $oldest -or $part -eq 'picks') }); foreach ($r in $kept) { [void]$rows.Add($r) }
       if ($part -eq 'turnover' -and $kept.Count) { $script:sessions = @($kept[0].d) }
       $why = $_.Exception; while ($why.InnerException) { $why = $why.InnerException }; [void]$warn.Add("$part failed, $($kept.Count) earlier rows kept: $($why.Message)")
     }
   }
-  if ($fresh -lt $parts.Count - 5) { throw "only $fresh of $($parts.Count) parts answered: $($warn -join ' | ')" }
-  $meta = @(@('美債殖利率、美元指數、VIX、美元兌新台幣', 'Yahoo Finance 日線，未收盤的當日不列入；匯率是國際報價，和台北外匯市場收盤略有差距'), @('台股籌碼與處置股', '證交所、櫃買中心、期貨交易所'), @('加密貨幣', 'CoinGecko（價格、市值、資金費率、類別），Alternative.me（恐懼與貪婪指數）'), @('行事曆與消息', 'Forex Factory、聯準會、Yahoo Finance、鉅亨網；消息只列標題與連結'))
+  if ($fresh -lt $parts.Count - 6) { throw "only $fresh of $($parts.Count) parts answered: $($warn -join ' | ')" }
+  $meta = @(@('美債殖利率、美元指數、VIX、美元兌新台幣', 'Yahoo Finance 日線，未收盤的當日不列入；匯率是國際報價，和台北外匯市場收盤略有差距'), @('台股籌碼、處置股與除權息', '證交所、櫃買中心、期貨交易所'), @('美股除息日與財報日', 'Yahoo Finance'), @('候選名單紀錄', '每天依本站規則算出的候選股與之後的漲跌，從開始記錄那天起累積'), @('加密貨幣', 'CoinGecko（價格、市值、資金費率、類別），Alternative.me（恐懼與貪婪指數）'), @('行事曆與消息', 'Forex Factory、聯準會、Yahoo Finance、鉅亨網；消息只列標題與連結'))
   $text = '{"rows":[' + "`n" + (@($rows | ForEach-Object { ConvertTo-RowJson $_ }) -join ",`n") + "`n" + '],"meta":[' + ((@($meta | ForEach-Object { '{"label":' + (ConvertTo-JsonText $_[0]) + ',"value":' + (ConvertTo-JsonText $_[1]) + '}' })) -join ',') + ']}'
   [void]($text | ConvertFrom-Json); $path = Join-Path $OutDir 'macro.json'; [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
   [ordered]@{ ok = $true; asOf = $today; rows = $rows.Count; file = $path; bytes = (Get-Item $path).Length; sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower(); warnings = @($warn) }

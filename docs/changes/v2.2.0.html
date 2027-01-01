@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.2.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--key:#1f5fbf;--soft:#f3f6fa}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--key:#7fb0ff;--soft:#171e26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:760px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:14px;color:var(--mute);font-weight:600}
+tbody th{width:22%;font-weight:650}
+td:last-child{background:var(--soft)}
+code{font-size:.92em}
+.note{border-left:3px solid #c77700;background:var(--soft);padding:12px 16px;margin:20px 0}
+@media (max-width:560px){table,tbody,tr,th,td{display:block}thead{display:none}tbody th{width:auto;border:0;padding:14px 0 0}td{border:0;padding:4px 10px}td::before{content:attr(data-k) "：";color:var(--mute);font-size:14px}tr{border-bottom:1px solid var(--line);padding-bottom:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.2.0</h1>
+<p>2027 年 1 月 1 日。自選股跟著 Google 帳號、每日覆盤重新排版、權值占比圖回到網站上，以及六項新功能。</p>
+</div></header>
+<main>
+<p class="note">以擁有者的 2.1.0 為基礎合併，2.1.0 的功能都保留。</p>
+
+<h2>修改前後對照</h2>
+<table>
+<thead><tr><th>項目</th><th>修改前（2.1.0）</th><th>修改後（2.2.0）</th></tr></thead>
+<tbody>
+<tr><th>每日覆盤版面</th><td data-k="修改前">最上面是整塊的 prompt 設定，接著是大表格，行事曆與消息是長長的清單。</td><td data-k="修改後">prompt 縮成一列，仍在最上面。接著是「今天的重點」、市場卡片與小走勢圖。行事曆依日期分組，消息分兩類、先列 5 則。上方有一排按鈕可以跳到各段。</td></tr>
+<tr><th>權值占比圖</th><td data-k="修改前">2.0.0 換介面時拿掉了，「族群強弱」只有清單。</td><td data-k="修改後">放回「族群權值」分頁最上面。點族群名稱或「另外幾檔」，會到「波段選股」直接列出那一類的個股。</td></tr>
+<tr><th>自選股存在哪裡</th><td data-k="修改前">只存在一個瀏覽器，換裝置就看不到。</td><td data-k="修改後">可以用 Google 帳號登入，手機和電腦看到同一份。不登入也照常使用。</td></tr>
+<tr><th>今天的變化</th><td data-k="修改前">只有今天的名單，看不出和前一天差在哪裡。</td><td data-k="修改後">「波段選股」列出新進候選、掉出候選與型態改變的個股。</td></tr>
+<tr><th>自選股變化提示</th><td data-k="修改前">要自己一檔一檔看。</td><td data-k="修改後">打開網頁先列出跌破停損、到達目標、型態改變或進入處置的個股，按「知道了」收起來。</td></tr>
+<tr><th>部位試算</th><td data-k="修改前">沒有。</td><td data-k="修改後">在個股明細填最多願意虧多少，算出最多幾股、需要多少資金。</td></tr>
+<tr><th>個股籌碼（台股）</th><td data-k="修改前">只有整個市場的法人買賣超。</td><td data-k="修改後">每一檔近 10 個交易日的外資、投信、自營商買賣超與融資融券餘額，以及近 5 日合計。</td></tr>
+<tr><th>除權息與財報日</th><td data-k="修改前">個股沒有標示，除息造成的跳空看起來像下跌。</td><td data-k="修改後">個股明細列出日期，7 天內有事件時在名稱旁邊加標籤，並說明除息對價格與月線的影響。</td></tr>
+<tr><th>候選名單準不準</th><td data-k="修改前">網站上看不到。</td><td data-k="修改後">新的「候選成績」分頁：每天記下名單，滿 5、10、20 個交易日後和大盤比較。</td></tr>
+</tbody>
+</table>
+
+<h2>怎麼在自己的電腦上看</h2>
+<ul>
+<li>執行 <code>dev/serve.ps1</code> 後，打開 <a href="http://localhost:18473/react/">http://localhost:18473/react/</a>。不需要安裝 Node.js，但要連網路。</li>
+<li>這裡的登入是假帳號，不會連到 Google，也不會碰到正式的資料庫。</li>
+</ul>
+
+<h2>自選股同步怎麼運作</h2>
+<ul>
+<li>第一次登入，會把這台裝置上的清單併進帳號，不會消失。</li>
+<li>每個帳號的清單分開，其他訪客看不到。</li>
+<li>離線時照常修改，連上後自動送出。兩台裝置同時改，兩邊的修改都會留著。</li>
+<li>「登出」後帳號裡的清單還在；「停止同步」會把清單移回裝置，並刪掉帳號裡的清單與成本。</li>
+</ul>
+
+<h2>沒有改變的部分</h2>
+<ul>
+<li>分數、型態、候選名單與覆盤 prompt 的內容都和 2.1.0 相同。新功能都不影響分數。</li>
+<li>看行情不需要登入。每天更新三次的時間不變。</li>
+</ul>
+
+<h2>要注意</h2>
+<ul>
+<li><b>候選成績一開始是空的。</b>要上線滿 5 個交易日，才會有第一筆成績。</li>
+<li><b>網站管理者看得到登入資料。</b>能進 Firebase 主控台的人，看得到信箱、清單與成本。</li>
+<li><b>安全設定放寬了。</b>2.0.0 改成只允許執行自己的程式，這一版為了登入，另外允許 Google 的兩個網址。</li>
+<li><b>變化提示不是推播。</b>要打開網頁才看得到，而且只看收盤。</li>
+<li>部位試算只是把數字相除，不是買賣建議。</li>
+</ul>
+
+<h2>發布順序</h2>
+<ol>
+<li>推送到 GitHub，等自動檢查通過，手動執行一次 daily update，讓新功能有資料。</li>
+<li>在 Firebase 主控台確認 Google 登入是開啟的，再發布存取規則與網頁。</li>
+<li>在正式網站上測一次登入與同步。本機用的是假帳號，測不到這一段。</li>
+</ol>
+</main>
+</body>
+</html>

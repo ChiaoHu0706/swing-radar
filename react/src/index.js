@@ -1,6 +1,6 @@
 // 波段雷達 Swing Radar｜src/index.js
 // 安裝與執行的方法在專案根目錄 README.md 的「Firebase 版的介面（React）」
-import { StrictMode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider, useDispatch, useSelector } from 'react-redux';
 import { combineReducers, configureStore, createAsyncThunk, createSelector, createSlice } from '@reduxjs/toolkit';
@@ -9,21 +9,28 @@ import { Alert, Button, Card, ConfigProvider, Descriptions, Drawer, Empty, Flex,
 import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
-const QUERY_URL = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents:runQuery`;
+const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
+const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
 const LIVE_URL = 'https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI&symbols=';
 const LIVE_EVERY = 15000;
 const LIVE_FRESH = 90000; // 超過這個時間沒有更新就不當成現價
 const WATCH_KEY = 'sw-watch'; // 名稱與格式和 2.0.0 以前的介面相同，已經加入的自選股可以沿用
 const WATCH_MAX = 100;
+const MINE_KEY = 'sw-watch-mine'; // 帳號清單的副本，開頁面時先顯示
+const WAIT_KEY = 'sw-watch-pending'; // 還沒送到帳號的修改
+const SEEN_KEY = 'sw-seen'; // 自選股每一檔上次看過的樣子
 const BRIEF_KEY = 'sw-review';
 const HOUR = 36e5;
 const DAY = 24 * HOUR;
 const STALE = 3 * HOUR;
 const CHART_BARS = 120;
+const NEAR = 7; // 幾天內的除權息與財報要提醒
+const HOLDS = [5, 10, 20]; // 候選成績在幾個交易日後結算，和 daily/stocks.ps1 相同
 
 const MARKETS = { tw: '台股', us: '美股', crypto: '加密貨幣' };
+const UNITS = { tw: '元', us: '美元', crypto: '美元' };
 const DATASETS = { ...MARKETS, ratings: '法人評級', macro: '總經、籌碼、處置股與行事曆' };
 const INDEXES = {
   dow: { symbol: '^DJI', weight: 'dow', name: '道瓊工業' },
@@ -71,6 +78,15 @@ const fullDay = (d) => `${Math.floor(d / 1e4)}/${day(d)}`;
 const stamp = (t) => (Number.isFinite(t) ? new Date(t + 8 * HOUR).toISOString().slice(0, 16).replace('T', ' ').replaceAll('-', '/') : '');
 const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const timeOnly = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const netSide = (v) => (v >= 0 ? '多' : '空');
+const netLots = (v) => `淨${netSide(v)}單 ${num(Math.abs(v), 0)} 口`;
+// 淨空單縮小和淨多單增加的正負號相同，寫成文字才不會看反
+const netTurn = (v, chg) => {
+  const was = v - chg;
+  if (v * was < 0) return v > 0 ? '由空翻多' : '由多翻空';
+  if (Math.abs(v) === Math.abs(was)) return '沒有變化';
+  return `淨${netSide(v)}單${Math.abs(v) < Math.abs(was) ? '縮小' : '擴大'} ${num(Math.abs(chg), 0)} 口`;
+};
 const fearText = (v) => (v == null ? '' : v <= 25 ? '極度恐懼' : v <= 46 ? '恐懼' : v <= 54 ? '中立' : v <= 75 ? '貪婪' : '極度貪婪');
 
 /* ========== 模型：指標與評分 ========== */
@@ -272,7 +288,7 @@ const buildRatings = (rows) =>
 /* ========== 模型：每日覆盤 ========== */
 const GAUGES = [
   ['BTC', 'crypto', '比特幣 BTC'], ['ETH', 'crypto', '以太幣 ETH'], ['^GSPC', 'us', 'S&P 500'], ['^IXIC', 'us', '那斯達克'], ['^SOX', 'us', '費城半導體'], ['^DJI', 'us', '道瓊工業'],
-  ['^TWII', 'tw', '加權指數'], ['otc', 'macro', '櫃買指數'], ['^TNX', 'macro', '美國 10 年期公債殖利率'], ['DX-Y.NYB', 'macro', '美元指數 DXY'], ['^VIX', 'macro', 'VIX 恐慌指數'], ['TWD=X', 'macro', '美元兌新台幣'],
+  ['^TWII', 'tw', '加權指數'], ['otc', 'macro', '櫃買指數', 'tw'], ['^TNX', 'macro', '美國 10 年期公債殖利率'], ['DX-Y.NYB', 'macro', '美元指數 DXY'], ['^VIX', 'macro', 'VIX 恐慌指數'], ['TWD=X', 'macro', '美元兌新台幣'],
 ];
 const COUNTRIES = { USD: '美國', JPY: '日本', CNY: '中國', EUR: '歐元區' };
 const EVENTS = {
@@ -342,7 +358,7 @@ const knownUntil = (macro) => {
 function buildReview(macro, sets, stocks) {
   const find = (symbol) => macro.find((r) => r.symbol === symbol);
   const series = (r, keys) => (r ? parse(r.d).map((date, i) => ({ date, ...Object.fromEntries(keys.map((k) => [k, parse(r[k])[i]])) })) : []);
-  const gauges = GAUGES.flatMap(([key, set, name]) => {
+  const gauges = GAUGES.flatMap(([key, set, name, group = set]) => {
     const r = set === 'macro' ? find(key) : sets[set].find((x) => x.symbol === key);
     if (!r) return [];
     const c = parse(r.c);
@@ -350,7 +366,7 @@ function buildReview(macro, sets, stocks) {
     const move = (n) => (!rates ? change(c, n) : c.length > n ? 100 * (last(c) - last(c, n)) : null);
     const live = set === 'crypto' ? find(key) : null;
     return [{
-      key, name, date: last(parse(r.d)), close: last(c), digits: rates || key === 'TWD=X' ? 3 : 2, unit: rates ? '%' : '', moveUnit: rates ? ' 基點' : '%',
+      key, name, group, trend: c.slice(-30), date: last(parse(r.d)), close: last(c), digits: rates || key === 'TWD=X' ? 3 : 2, unit: rates ? '%' : '', moveUnit: rates ? ' 基點' : '%',
       chg: move(1), chg5: move(5), chg20: move(20), live: live?.price ?? null, live24: live?.chg ?? null, liveAt: live?.at ?? null,
       ma20: meanOf(c, 20), ma60: meanOf(c, 60), hi20: Math.max(...parse(r.h).slice(-20)), lo20: Math.min(...parse(r.l).slice(-20)),
     }];
@@ -392,13 +408,13 @@ function buildReview(macro, sets, stocks) {
     if (r.kind === 'event') {
       const place = COUNTRIES[r.country] || r.country;
       const at = Date.parse(r.at);
-      if (r.impact === 'Holiday') return [{ key: r.symbol, ...allDay(at, r.country === 'USD'), title: `${place}銀行假日（股市多半休市）` }];
-      return [{ key: r.symbol, at, high: r.impact === 'High', title: `${place} ${EVENTS[r.title] || r.title}`, forecast: r.forecast, previous: r.previous, result: !!(r.forecast || r.previous) }];
+      if (r.impact === 'Holiday') return [{ key: r.symbol, ...allDay(at, r.country === 'USD'), title: `${place}銀行假日（股市多半休市）`, type: 'holiday' }];
+      return [{ key: r.symbol, at, high: r.impact === 'High', title: `${place} ${EVENTS[r.title] || r.title}`, forecast: r.forecast, previous: r.previous, type: 'data', result: !!(r.forecast || r.previous) }];
     }
     if (r.kind === 'earnings') {
       const at = Date.parse(r.at);
       const stock = stockOf.get(`${r.market}:${r.code}`);
-      return [{ key: r.symbol, ...allDay(at, r.market === 'us'), at, high: (stock?.weight ?? 0) >= 2, title: `${stock?.name || r.code} ${r.code} ${r.market === 'tw' ? '法說會／財報' : '財報'}${r.estimate ? '（預估日期）' : ''}`, type: 'earnings', result: true }];
+      return [{ key: r.symbol, ...allDay(at, r.market === 'us'), at, high: (stock?.weight ?? 0) >= 2, title: `${stock?.name || r.code} ${r.code} ${r.market === 'tw' ? '法說會／財報' : '財報'}${r.estimate ? '（預估日期）' : ''}`, type: 'earnings', who: `${stock?.name || r.code} ${r.code}`, estimate: !!r.estimate, result: true }];
     }
     return [];
   }).sort((a, b) => a.at - b.at);
@@ -426,7 +442,7 @@ function expiries(now) {
 }
 // 過去 36 小時到未來 10 天的事件，下一次 FOMC 不論多遠都列出
 const agendaAt = (events, now) => [...events, ...expiries(now)].filter((e) => e.at > now - 1.5 * DAY && (e.at < now + 10 * DAY || e.key === 'fomc')).sort((a, b) => a.at - b.at)
-  .map((e) => ({ ...e, when: e.at < now ? 'past' : e.at < now + 2 * DAY ? 'soon' : 'later' }));
+  .map((e) => ({ type: 'expiry', ...e, when: e.at < now ? 'past' : e.at < now + 2 * DAY ? 'soon' : 'later' }));
 const whenOf = (e) => (e.on == null ? stamp(e.at).slice(5) : `${stamp(e.on).slice(5, 10)}${e.us ? '（美東）' : ''}`);
 
 /* ========== 模型：覆盤 prompt ========== */
@@ -486,16 +502,8 @@ function composeBrief(review, { slot, etf, liq }, now) {
   const held = flows.find((f) => f.futures != null);
   const traded = flows.find((f) => f.turnover != null);
   const bought = (v) => (v == null ? '缺' : v === 0 ? '持平' : `${v > 0 ? '買超' : '賣超'} ${num(Math.abs(v), 1)} 億`);
-  const side = (v) => (v >= 0 ? '多' : '空');
-  const lots = (v) => (v == null ? '缺' : `淨${side(v)}單 ${num(Math.abs(v), 0)} 口`);
-  // 淨空單縮小和淨多單增加的正負號相同，寫成文字才不會看反
-  const turned = (v, chg) => {
-    const was = v - chg;
-    let how = `淨${side(v)}單${Math.abs(v) < Math.abs(was) ? '縮小' : '擴大'} ${num(Math.abs(chg), 0)} 口`;
-    if (v * was < 0) how = v > 0 ? '由空翻多' : '由多翻空';
-    else if (Math.abs(v) === Math.abs(was)) how = '沒有變化';
-    return `，前一日${lots(was)}，${how}`;
-  };
+  const lots = (v) => (v == null ? '缺' : netLots(v));
+  const turned = (v, chg) => `，前一日${lots(v - chg)}，${netTurn(v, chg)}`;
 
   // 行事曆依現在的時間重算，頁面開著幾小時也不會把過去的事件寫成即將發生
   const events = agendaAt(review.events, now);
@@ -663,7 +671,7 @@ const costOf = (text) => {
   return /^\d*\.?\d+$|^\d+\.$/.test(v) && Number(v) > 0 && Number(v) < 1e9 ? Number(v) : undefined;
 };
 
-const closesOf = (sets) => Object.fromEntries(Object.entries(sets).flatMap(([market, rows]) => rows.map(({ symbol, d, c }) => [idOf({ market, symbol }), { d, c }])));
+const closesOf = (sets) => Object.fromEntries(Object.entries(sets).flatMap(([market, rows]) => rows.map(({ symbol, d, c, v }) => [idOf({ market, symbol }), { d, c, v }])));
 
 // 每一檔現在的位置。有現價就用現價（只有加密貨幣），否則用最新收盤
 function follow(list, stocks, closes, prices) {
@@ -711,13 +719,343 @@ const quoteUrl = (s) => {
   return s.market === 'us' ? `https://finance.yahoo.com/quote/${encodeURIComponent(s.symbol)}` : '';
 };
 
+/* ========== 模型：自選股上次看過之後的變化 ========== */
+// seen 是上次看過時每一檔的樣子，bans 是處置名單，沒有載入時是 null，沿用上次記下的。一律用收盤比，現價來回跳動不會一直提示
+const banOf = (w, bans) => (w.market === 'tw' && bans?.[w.symbol]?.active ? bans[w.symbol] : null);
+const shotOf = (w, ban) => ({ day: w.date, state: w.state, setup: w.stock.setup, ban: !!ban });
+function watchNews(rows, seen, bans) {
+  return rows.flatMap((w) => {
+    const was = seen[w.key];
+    if (!was || !w.stock) return [];
+    const ban = banOf(w, bans);
+    const now = shotOf(w, ban);
+    const what = [];
+    if (now.state !== was.state && ['stop', 'goal'].includes(now.state)) what.push({ what: now.state });
+    if (now.setup !== was.setup) what.push({ what: 'setup', from: was.setup, to: now.setup });
+    if (now.ban && !was.ban) what.push({ what: 'ban', to: ban.to });
+    return what.length ? [{ ...w, since: was.day, what }] : [];
+  });
+}
+// 沒有變化的（和第一次看到的）直接記成現在的樣子，有變化的留到使用者按「知道了」（all）。讀不到資料的保留原樣，移除的不再記
+function settleSeen(rows, seen, bans, all) {
+  const open = new Set(all ? [] : watchNews(rows, seen, bans).map((w) => w.key));
+  return Object.fromEntries(rows.flatMap((w) => {
+    const now = w.stock && !open.has(w.key) ? shotOf(w, bans ? banOf(w, bans) : seen[w.key]?.ban) : seen[w.key];
+    return now ? [[w.key, now]] : [];
+  }));
+}
+function readSeen(text) {
+  let map = null;
+  try { map = JSON.parse(text); } catch { /* 當成空的 */ }
+  return map && typeof map === 'object' && !Array.isArray(map) ? Object.fromEntries(Object.entries(map).filter(([, v]) => typeof v?.state === 'string' && typeof v.setup === 'string')) : {};
+}
+
+/* ========== 模型：自選股的同步 ========== */
+// 每個動作只描述改了什麼，套在帳號裡最新的清單上，兩台裝置同時開著也不會互相蓋掉
+function applyOp(list, op) {
+  const at = list.findIndex((w) => idOf(w) === op.key);
+  if (op.type === 'drop') return at < 0 ? list : list.filter((_, i) => i !== at);
+  if (op.type === 'cost') return at < 0 ? list : list.map((w, i) => (i === at ? { ...w, cost: op.cost } : w));
+  if (at >= 0 || list.length >= WATCH_MAX) return list;
+  const to = Math.min(op.at ?? list.length, list.length);
+  return [...list.slice(0, to), op.entry, ...list.slice(to)];
+}
+function readOps(list) {
+  return (Array.isArray(list) ? list : []).flatMap((op) => {
+    if (op?.type === 'put') return readWatch(JSON.stringify([op.entry])).map((entry) => ({ type: 'put', id: op.id, key: idOf(entry), entry, at: Number.isInteger(op.at) && op.at >= 0 ? op.at : undefined }));
+    if (typeof op?.key !== 'string') return [];
+    if (op.type === 'drop') return [{ type: 'drop', id: op.id, key: op.key }];
+    return op.type === 'cost' ? [{ type: 'cost', id: op.id, key: op.key, cost: positive(op.cost) }] : [];
+  });
+}
+// 兩份清單之間差了哪些動作
+function diffWatch(from, to) {
+  const [a, b] = [from, to].map((list) => new Map(list.map((w) => [idOf(w), w])));
+  return [
+    ...[...a.keys()].filter((key) => !b.has(key)).map((key) => ({ type: 'drop', key })),
+    ...[...b].filter(([key]) => !a.has(key)).map(([key, entry]) => ({ type: 'put', key, entry })),
+    ...[...b].filter(([key, w]) => a.has(key) && a.get(key).cost !== w.cost).map(([key, { cost }]) => ({ type: 'cost', key, cost })),
+  ];
+}
+// 登入時把這台裝置的清單併進帳號：同一檔以帳號裡的為準，超過上限的留在裝置上
+function mergeWatch(mine, local) {
+  const has = new Set(mine.map(idOf));
+  const extra = local.filter((w) => !has.has(idOf(w)));
+  const room = Math.max(0, WATCH_MAX - mine.length);
+  return { list: [...mine, ...extra.slice(0, room)], added: Math.min(extra.length, room), left: extra.slice(room) };
+}
+
+/* ========== 模型：今天的變化 ========== */
+// 用同一套規則算出前一根日線當時的分數，和最新一根比。最新一天沒有成交的個股不比
+function buildChanges(sets, stocks) {
+  return Object.entries(sets).flatMap(([market, rows]) => {
+    const bench = rows.find((r) => r.bench);
+    if (!bench || bench.d.length < 2) return [];
+    const bars = new Map(rows.map((r) => [r.symbol, r]));
+    return stocks.filter((s) => s.market === market && s.date === last(bench.d)).flatMap((s) => {
+      const row = bars.get(s.symbol);
+      const was = rate(Object.fromEntries(['d', 'h', 'l', 'c', 'v'].map((k) => [k, row[k].slice(0, -1)])), bench);
+      if (!was) return [];
+      let kind = null;
+      if (s.candidate !== was.candidate) kind = s.candidate ? 'in' : 'out';
+      else if (s.candidate && s.setup !== was.setup) kind = 'setup';
+      return kind ? [{ key: s.key, kind, date: s.date, before: last(row.d, 1), score: s.score, was: was.score, setup: s.setup, wasSetup: was.setup }] : [];
+    });
+  }).sort((a, b) => Math.max(b.score, b.was) - Math.max(a.score, a.was));
+}
+
+/* ========== 模型：除權息與財報日 ========== */
+// 依個股整理。markets 是這次有載入的市場，整份沒有載入時不能說成「沒有公布」
+function buildDates(macro) {
+  const collect = (kind, fields) => {
+    const rows = macro.filter((r) => r.kind === kind);
+    const stocks = {};
+    for (const r of rows) {
+      const columns = fields.map((k) => [k, parse(r[k])]);
+      parse(r.code).forEach((symbol, i) => { (stocks[idOf({ market: r.market, symbol })] ||= []).push(Object.fromEntries(columns.map(([k, list]) => [k, list[i] ?? null]))); });
+    }
+    return { markets: rows.map((r) => r.market), stocks };
+  };
+  return { dividends: collect('dividend', ['day', 'type', 'cash', 'ref']), results: collect('results', ['day', 'estimate']) };
+}
+const todayIn = (market, now = Date.now()) => taipeiDay(market === 'us' ? now - 13 * HOUR : now); // 美股的日期以紐約為準
+// next 是還沒到的除權息，past 是已經除過的（新的在前），result 是下一次財報，left 是還有幾天
+function datesOf(stock, { dividends, results }, now) {
+  const today = todayIn(stock.market, now);
+  const list = dividends.stocks[idOf(stock)] || [];
+  const first = (days) => {
+    const found = days.filter((x) => x.day >= today).sort((a, b) => a.day - b.day)[0];
+    return found ? { ...found, left: daysBetween(today, found.day) } : null;
+  };
+  return { next: first(list), result: first(results.stocks[idOf(stock)] || []), past: list.filter((x) => x.day < today).sort((a, b) => b.day - a.day) };
+}
+// 除權息那天開盤前，參考價比前一天收盤低多少（%），以及到現在過了幾個交易日。行情已還原配股，所以剩下的就是現金股利的部分
+function dividendGap(bars, { day: on, ref, cash }) {
+  const i = bars.d.findIndex((d) => d >= on);
+  if (i < 1) return null;
+  const before = bars.c[i - 1];
+  let size = null;
+  if (ref) size = 100 * (1 - ref / before);
+  else if (cash) size = (100 * cash) / before;
+  return { size: size != null && size > -5 && size < 50 ? Math.max(0, size) : null, bars: bars.d.length - i };
+}
+
+/* ========== 模型：個股籌碼（台股） ========== */
+const CHIP_DAYS = 5;
+const sum = (a) => a.reduce((s, v) => s + (v || 0), 0);
+// 買賣超與融資融券分開公布，各存一列
+function buildChips(macro) {
+  const out = {};
+  for (const r of macro) if (r.kind === 'chip' || r.kind === 'margin') (out[r.code] ||= {})[r.kind] = r;
+  return out;
+}
+// 每天一列，新的在前，單位是張
+function chipsOf({ chip, margin } = {}, bars) {
+  const byDay = (r, k) => new Map(r ? parse(r.d).map((d, i) => [d, parse(r[k])[i]]) : []);
+  const columns = { foreign: byDay(chip, 'foreign'), trust: byDay(chip, 'trust'), dealer: byDay(chip, 'dealer'), long: byDay(margin, 'long'), short: byDay(margin, 'short') };
+  return [...new Set([...columns.foreign.keys(), ...columns.long.keys()])].sort((a, b) => b - a).map((date) => {
+    const r = Object.fromEntries(Object.entries(columns).map(([k, map]) => [k, map.get(date) ?? null]));
+    const i = bars.d.indexOf(date);
+    return { date, ...r, total: r.foreign == null ? null : r.foreign + r.trust + r.dealer, volume: i < 0 ? null : bars.v[i], chg: i > 0 ? 100 * (bars.c[i] / bars.c[i - 1] - 1) : null };
+  });
+}
+// 連續幾天買超（正）或賣超（負）
+const streakOf = (rows, k) => {
+  const side = Math.sign(rows[0]?.[k] ?? 0);
+  if (!side) return 0;
+  const n = rows.findIndex((r) => Math.sign(r[k] ?? 0) !== side);
+  return side * (n < 0 ? rows.length : n);
+};
+function chipSummary(rows) {
+  const net = rows.filter((r) => r.foreign != null);
+  const recent = net.slice(0, CHIP_DAYS);
+  const volume = sum(recent.map((r) => r.volume));
+  const held = rows.filter((r) => r.long != null);
+  const span = Math.min(CHIP_DAYS, held.length - 1);
+  const moved = (k) => (span > 0 ? held[0][k] - held[span][k] : null);
+  const side = (k) => {
+    const lots = recent.length ? sum(recent.map((r) => r[k])) : null;
+    return { lots, share: lots != null && volume ? (100 * lots) / volume : null, streak: streakOf(net, k) };
+  };
+  return {
+    days: recent.length, date: net[0]?.date ?? null, foreign: side('foreign'), trust: side('trust'), dealer: side('dealer'), total: side('total'),
+    marginDate: held[0]?.date ?? null, span, long: held[0]?.long ?? null, longChg: moved('long'), short: held[0]?.short ?? null, shortChg: moved('short'), ratio: held[0]?.long ? (100 * held[0].short) / held[0].long : null,
+  };
+}
+
+/* ========== 模型：部位試算 ========== */
+// 願意虧的金額 ÷ 每股從進場到停損的距離。台股與美股是整數股，加密貨幣留四位有效數字，都往下取
+function positionSize({ risk, entry, stop, goal, market }) {
+  if (!(risk > 0) || !(entry > 0) || !(stop > 0)) return { state: 'blank' };
+  if (stop >= entry) return { state: 'above' };
+  const each = entry - stop;
+  const raw = (risk / each) * (1 + 1e-12);
+  const step = market === 'crypto' ? 10 ** (Math.floor(Math.log10(raw)) - 3) : 1;
+  const count = Math.floor(raw / step) * step;
+  if (!(count > 0)) return { state: 'small', each };
+  return { state: 'ok', count, each, cost: count * entry, loss: count * each, gain: goal > entry ? count * (goal - entry) : null, ratio: goal > entry ? (goal - entry) / each : null };
+}
+
+/* ========== 模型：候選成績 ========== */
+// 每天記下的名單，新的在前。a 是候選股平均漲跌，b 是同期大盤，w 是上漲檔數，k 是算得出來的檔數
+function buildTracks(macro) {
+  const keys = ['d', 'n', ...HOLDS.flatMap((h) => ['a', 'b', 'w', 'k'].map((k) => k + h))];
+  return Object.fromEntries(macro.filter((r) => r.kind === 'track').map((r) => {
+    const columns = keys.map((k) => [k, parse(r[k])]);
+    return [r.market, parse(r.d).map((_, i) => Object.fromEntries(columns.map(([k, list]) => [k, list[i] ?? null]))).reverse()];
+  }));
+}
+const trackSummary = (days) => HOLDS.map((hold) => {
+  const done = days.filter((r) => r[`a${hold}`] != null && r[`b${hold}`] != null).map((r) => ({ avg: r[`a${hold}`], index: r[`b${hold}`], up: r[`w${hold}`], count: r[`k${hold}`] }));
+  if (!done.length) return { hold, lists: 0, names: 0, avg: null, index: null, edge: null, win: null, better: null };
+  const names = sum(done.map((r) => r.count));
+  const avg = mean(done.map((r) => r.avg));
+  const index = mean(done.map((r) => r.index));
+  return { hold, lists: done.length, names, avg, index, edge: avg - index, win: names ? (100 * sum(done.map((r) => r.up))) / names : null, better: (100 * done.filter((r) => r.avg > r.index).length) / done.length };
+});
+
+/* ========== 模型：權值占比圖 ========== */
+// 外層是族群、裡層是個股，面積都是權值。字寫不下的個股合成「另外幾檔」，名稱寫不下的族群合成「其他族群」
+const HEAT = { tw: [1, 3], us: [1, 2], crypto: [3, 8] }; // 漲跌多少換一級顏色，依市場平常的波動決定
+const MAP_HEAD = 22; // 族群名稱那一列的高度
+const MAP_TILE = 2300; // 個股與族群至少要多大才單獨畫，單位是平方像素
+const MAP_GROUP = 7600;
+const PHI = (1 + Math.sqrt(5)) / 2;
+const heatOf = (chg, market) => {
+  const v = Math.abs(chg);
+  if (!(v >= 0.05)) return 'z';
+  const [a, b] = HEAT[market];
+  return `${chg > 0 ? 'u' : 'd'}${v >= b ? 3 : v >= a ? 2 : 1}`;
+};
+const shareText = (v) => `${num(v, v >= 10 ? 1 : 2)}%`;
+const weigh = (list) => list.reduce((all, x) => all + x.weight, 0);
+const heavy = (list) => [...list].sort((a, b) => b.weight - a.weight);
+
+// 依面積把方框切成一塊一塊，盡量不要太扁或太長（squarified treemap）
+const squarify = (list, { x, y, w, h }) => {
+  const out = [];
+  let rest = weigh(list);
+  for (let i = 0; i < list.length;) {
+    const lean = Math.max(w / h, h / w) / (rest * PHI);
+    let [sumNow, most, least, worst, n] = [0, 0, Infinity, Infinity, i];
+    for (; n < list.length; n++) {
+      const v = list[n].weight;
+      const edge = (sumNow + v) ** 2 * lean;
+      const next = Math.max(Math.max(most, v) / edge, edge / Math.min(least, v));
+      if (next > worst) break;
+      [sumNow, most, least, worst] = [sumNow + v, Math.max(most, v), Math.min(least, v), next];
+    }
+    const part = n === list.length ? 1 : sumNow / rest;
+    const across = w < h; // 剩下的地方比較高，就切下橫的一排
+    let at = 0;
+    for (const { weight } of list.slice(i, n)) {
+      const f = weight / sumNow;
+      out.push(across ? { x: x + at * w, y, w: f * w, h: part * h } : { x, y: y + at * h, w: part * w, h: f * h });
+      at += f;
+    }
+    [x, y, w, h] = across ? [x, y + part * h, w, h - part * h] : [x + part * w, y, w - part * w, h];
+    rest -= sumNow;
+    i = n;
+  }
+  return out;
+};
+// 字是橫的，所以也試比較寬的方塊：把高度放大 k 倍排好再縮回來
+const wider = (k) => (list, box) => squarify(list, { ...box, h: box.h * k }).map((q) => ({ ...q, y: box.y + (q.y - box.y) / k, h: q.h / k }));
+// 一檔獨大時，上下疊能避免細長的直條
+const stacked = (list, { x, y, w, h }) => {
+  const all = weigh(list);
+  let at = 0;
+  return list.map(({ weight }) => {
+    const q = { x, y: y + at * h, w, h: (weight / all) * h };
+    at += weight / all;
+    return q;
+  });
+};
+const MAP_WAYS = [...[1, 1.4, 1.8, 2.4, 3.2].map(wider), stacked];
+// 每一塊之間留 gap，邊界對齊像素
+const cut = (way, list, { x, y, w, h }, gap) => way(list, { x: x - gap / 2, y: y - gap / 2, w: w + gap, h: h + gap }).map((q) => {
+  const [left, top] = [q.x + gap / 2, q.y + gap / 2].map(Math.round);
+  return { x: left, y: top, w: Math.max(0, Math.round(q.x + q.w - gap / 2) - left), h: Math.max(0, Math.round(q.y + q.h - gap / 2) - top) };
+});
+
+// 方塊裡的字。名稱放不下就拆成兩行，再放不下改用代號，太扁的寫成一行。名稱和漲跌都要放得下，否則回傳 null（final 是最後一次，至少寫名稱）。
+// wide(文字, 字級) 是文字的寬度
+const mapWords = (tile, { w, h }, wide, final) => {
+  const { stock: s, more, weight } = tile;
+  const room = w - 6;
+  const big = Math.max(13, Math.min(34, Math.sqrt(w * h) / 7));
+  const half = s && Math.ceil(s.name.length / 2);
+  const names = more ? [[`另外 ${more.length} 檔`], [`+${more.length}`]]
+    : s.market !== 'tw' ? [[s.symbol]]
+      : [[s.name], ...(/^[\u4e00-\u9fff]{4,}$/.test(s.name) ? [[s.name.slice(0, half), s.name.slice(half)]] : []), [s.symbol]];
+  for (const lines of names) {
+    const size = Math.min(big, room / Math.max(...lines.map((text) => wide(text, 1))));
+    const small = Math.max(11.5, Math.min(18, size * 0.62));
+    const out = [{ text: lines.join('\n'), size, name: true }];
+    let left = h - 6 - size * 1.3 * lines.length;
+    const put = (text) => {
+      if (left < small * 1.3 || wide(text, small) > room) return false;
+      left -= small * 1.3;
+      return out.push({ text, size: small }) > 0;
+    };
+    if (size >= 11.5 && left >= 0) {
+      if (more) {
+        put(shareText(weight));
+        return out;
+      }
+      if (put(signed(s.chg, 1))) {
+        if (h > 74) put(`占 ${shareText(weight)}`);
+        return out;
+      }
+    }
+  }
+  const flat = names.map((lines) => `${lines.join('')} ${more ? shareText(weight) : signed(s.chg, 1)}`).find((text) => wide(text, 11.5) <= room);
+  if (flat && h >= 17) return [{ text: flat, size: Math.min(13, room / wide(flat, 1)), name: true }];
+  const [code] = last(names);
+  return final && h >= 17 && wide(code, 11.5) <= room ? [{ text: code, size: 11.5, name: true }] : null;
+};
+
+// 上櫃股的權值是占上櫃市場的比重，不能和上市股畫在一起
+const mapRows = (pool) => pool.filter((s) => s.board !== 'tpex' && s.weight > 0);
+function buildMap(rows, { width, height, wide }) {
+  const per = (width * height) / weigh(rows);
+  const sectors = new Map();
+  for (const s of rows) sectors.set(s.sector, [...(sectors.get(s.sector) || []), s]);
+  const all = [...sectors].map(([name, list]) => ({ names: [name], list: heavy(list), weight: weigh(list) }));
+  const roomy = (g) => g.names[0] !== '未分類' && g.weight * per >= MAP_GROUP;
+  const tail = all.filter((g) => !roomy(g));
+  const groups = tail.length > 1
+    ? [...heavy(all.filter(roomy)), { names: tail.map((g) => g.names[0]), list: heavy(tail.flatMap((g) => g.list)), weight: weigh(tail) }]
+    : heavy(all);
+  const boxes = cut(MAP_WAYS[0], groups, { x: 0, y: 0, w: width, h: height }, 6);
+  const enough = width < 520 ? MAP_TILE * 0.65 : MAP_TILE;
+  return groups.map(({ names, list, weight }, i) => {
+    const box = boxes[i];
+    const inner = { x: box.x, y: box.y + MAP_HEAD, w: box.w, h: Math.max(0, box.h - MAP_HEAD) };
+    // 先依面積決定畫幾檔，只剩一檔的話不用合併。字還是放不下，就從最小的開始併掉再排一次
+    let keep = list.filter((s) => s.weight * per >= enough).length;
+    if (list.length - keep === 1) keep += 1;
+    for (;;) {
+      const more = list.slice(keep);
+      const tiles = [...list.slice(0, keep).map((stock) => ({ stock, weight: stock.weight })), ...(more.length ? [{ more, weight: weigh(more) }] : [])];
+      const ways = MAP_WAYS.map((way) => cut(way, tiles, inner, 2));
+      const fits = (spots) => spots.every((spot, k) => mapWords(tiles[k], spot, wide));
+      const spots = ways.find(fits) || ways[0];
+      if (keep <= 1 || tiles.every((tile, k) => tile.more || mapWords(tile, spots[k], wide))) {
+        return { names, title: names.length > 1 ? '其他族群' : names[0], weight, box, tiles: tiles.map((tile, k) => ({ ...tile, box: spots[k], words: mapWords(tile, spots[k], wide, true) || [] })) };
+      }
+      keep -= 1;
+    }
+  });
+}
+
 /* ========== 資料：axios 下載與解壓縮 ========== */
 const field = (v) => v?.stringValue ?? v?.bytesValue ?? (v?.integerValue == null ? null : Number(v.integerValue));
 
 // 一次查詢取得全部分段，保證是同一個時間點的資料
 async function download() {
   if (!PROJECT) throw new Error('還沒有設定專案 ID。請在 react/.env.local 填入 REACT_APP_FIREBASE_PROJECT，再重新啟動');
-  const { data } = await axios.post(QUERY_URL, { structuredQuery: { from: [{ collectionId: 'market' }] } }, { timeout: 60000 });
+  const { data } = await axios.post(`${DATABASE_URL}:runQuery`, { structuredQuery: { from: [{ collectionId: 'market' }] } }, { timeout: 60000 });
   return data.filter((x) => x.document).map(({ document: { fields: f } }) => ({ market: field(f.market), i: field(f.i), n: field(f.n), sha: field(f.sha), gz: field(f.gz) }));
 }
 
@@ -764,6 +1102,86 @@ const latestPrices = async (coins, signal) => {
   }
 };
 
+/* ========== 資料：Google 帳號與帳號裡的自選股 ========== */
+// 登入元件由 Google 提供，要登入時才載入，看行情用不到。每個帳號一份 watch/<uid>，內容是 {list: 清單的 JSON 文字, at: 時間}，誰能讀寫由 google/firestore.rules 決定
+let sdk = null;
+let auth = null;
+let stopListening = null;
+const GONE = new Error('gone');
+const mineUrl = () => `${DATABASE_URL}/watch/${auth.currentUser.uid}`;
+const withToken = async () => ({ timeout: 15000, headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` } });
+const readMineOnline = async () => {
+  try {
+    const { data } = await axios.get(mineUrl(), await withToken());
+    return { list: field(data.fields?.list), version: data.updateTime };
+  } catch (e) {
+    if (e.response?.status === 404) return { list: null, version: null };
+    throw e;
+  }
+};
+// 讀取之後被別的裝置改過時，資料庫會回這幾種錯誤
+const OUTDATED = ['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'ABORTED', 'NOT_FOUND'];
+const cloud = {
+  // onUser 在一開始、登入和登出時各叫一次，值是 {id, mail} 或 null
+  async open(onUser) {
+    if (!auth) {
+      const [{ data: config }, { initializeApp }, loaded] = await Promise.all([
+        axios.get('/__/firebase/init.json', { timeout: 15000 }),
+        import(/* webpackIgnore: true */ 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js'),
+        import(/* webpackIgnore: true */ 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js'),
+      ]);
+      sdk = loaded;
+      // localStorage 排第一：13.5 版在較慢的手機上用 IndexedDB 會逾時（firebase-js-sdk #10826、#10837）
+      auth = sdk.initializeAuth(initializeApp(config), { persistence: [sdk.browserLocalPersistence, sdk.browserSessionPersistence], popupRedirectResolver: sdk.browserPopupRedirectResolver });
+    }
+    stopListening?.();
+    stopListening = sdk.onAuthStateChanged(auth, (user) => onUser(user ? { id: user.uid, mail: user.email || '' } : null));
+  },
+  signIn() {
+    const google = new sdk.GoogleAuthProvider();
+    google.setCustomParameters({ prompt: 'select_account' });
+    return sdk.signInWithPopup(auth, google);
+  },
+  signOut: () => sdk.signOut(auth),
+  // 還沒有資料時是 null
+  load: async () => (await readMineOnline()).list,
+  // 讀最新的、交給 edit 改、寫回去，中間有別的裝置寫入就整個重來
+  async change(edit, tries = 5) {
+    const { list: now, version } = await readMineOnline();
+    const list = edit(now);
+    const write = {
+      update: { name: `${DOCUMENTS}/watch/${auth.currentUser.uid}`, fields: { list: { stringValue: list } } },
+      updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
+      currentDocument: version ? { updateTime: version } : { exists: false },
+    };
+    try {
+      await axios.post(`${DATABASE_URL}:commit`, { writes: [write] }, await withToken());
+      return list;
+    } catch (e) {
+      if (tries > 1 && OUTDATED.includes(e.response?.data?.error?.status)) return cloud.change(edit, tries - 1);
+      throw e;
+    }
+  },
+  // 刪掉清單，也刪登入紀錄（信箱）。Google 只讓剛登入不久的人刪登入紀錄，不行時改成登出，回傳 false
+  async leave() {
+    await axios.delete(mineUrl(), await withToken());
+    try {
+      await sdk.deleteUser(auth.currentUser);
+      return true;
+    } catch {
+      await sdk.signOut(auth);
+      return false;
+    }
+  },
+};
+const codeOf = (e) => {
+  const status = e.response?.status;
+  if (status === 401 || status === 403) return 'permission-denied';
+  if (status === 429) return 'resource-exhausted';
+  if (e.isAxiosError && (!status || status >= 500)) return 'unavailable';
+  return String(e.code || e.message || 'unknown').slice(0, 80);
+};
+
 /* ========== Redux Toolkit ========== */
 const loadRadar = createAsyncThunk('radar/load', async (_, { rejectWithValue }) => {
   try {
@@ -776,7 +1194,7 @@ const loadRadar = createAsyncThunk('radar/load', async (_, { rejectWithValue }) 
     const raw = Object.fromEntries(names.map((n, i) => [n, results[i].value || []]));
     const sets = Object.fromEntries(Object.keys(MARKETS).map((m) => [m, openBars(raw[m])]));
     const stocks = Object.keys(MARKETS).flatMap((m) => analyse(m, sets[m]));
-    return { lost, stocks, regimes: buildRegimes(sets, stocks), ratings: buildRatings(raw.ratings), review: buildReview(raw.macro, sets, stocks), closes: closesOf(sets), disposal: buildDisposal(raw.macro, taipeiDay()), loadedAt: Date.now() };
+    return { lost, stocks, regimes: buildRegimes(sets, stocks), ratings: buildRatings(raw.ratings), review: buildReview(raw.macro, sets, stocks), closes: closesOf(sets), disposal: buildDisposal(raw.macro, taipeiDay()), changes: buildChanges(sets, stocks), dates: buildDates(raw.macro), chips: buildChips(raw.macro), tracks: buildTracks(raw.macro), loadedAt: Date.now() };
   } catch (e) {
     return rejectWithValue(explain(e));
   }
@@ -789,7 +1207,7 @@ const refreshIfStale = () => (dispatch, getState) => {
 
 const radarSlice = createSlice({
   name: 'radar',
-  initialState: { status: 'idle', error: null, loadedAt: 0, lost: [], stocks: [], regimes: {}, ratings: {}, review: null, closes: {}, disposal: { listed: null, stocks: {} } },
+  initialState: { status: 'idle', error: null, loadedAt: 0, lost: [], stocks: [], regimes: {}, ratings: {}, review: null, closes: {}, disposal: { listed: null, stocks: {} }, changes: [], dates: buildDates([]), chips: {}, tracks: {} },
   reducers: {},
   extraReducers: (builder) => {
     builder
@@ -802,7 +1220,7 @@ const radarSlice = createSlice({
 const cleared = { q: '', tag: null, setup: null, only: true, page: 1 };
 const uiSlice = createSlice({
   name: 'ui',
-  initialState: { market: 'tw', index: '', tab: 'radar', dim: 'sector', sort: 'score', picked: null, open: false, ...cleared },
+  initialState: { market: 'tw', index: '', tab: 'radar', dim: 'sector', sort: 'score', jump: false, picked: null, open: false, risk: { tw: '', us: '', crypto: '' }, ...cleared },
   reducers: {
     setMarket: (state, { payload }) => { Object.assign(state, cleared, { market: payload, index: '', open: false }); },
     setIndex: (state, { payload }) => { Object.assign(state, { index: payload, tag: null, page: 1 }); },
@@ -810,16 +1228,19 @@ const uiSlice = createSlice({
     setDim: (state, { payload }) => { state.dim = payload; },
     setPage: (state, { payload }) => { state.page = payload; },
     setFilter: (state, { payload }) => { Object.assign(state, payload, { page: 1 }); },
-    showGroup: (state, { payload }) => { Object.assign(state, cleared, { tab: 'radar', tag: payload, only: false }); },
+    // 到波段選股看一類個股。payload 是 { tag, sort }，jump 讓畫面直接停在清單
+    showGroup: (state, { payload }) => { Object.assign(state, cleared, { tab: 'radar', only: false, jump: true }, payload); },
+    landed: (state) => { state.jump = false; },
     openStock: (state, { payload }) => { Object.assign(state, { picked: payload, open: true }); },
     closeStock: (state) => { state.open = false; },
+    setRisk: (state, { payload }) => { Object.assign(state.risk, payload); },
   },
   extraReducers: (builder) => {
     // 打開中的個股在新資料裡不見了，就關掉明細
     builder.addCase(loadRadar.fulfilled, (state, { payload }) => { if (!payload.stocks.some((s) => s.key === state.picked)) state.open = false; });
   },
 });
-const { setMarket, setIndex, setTab, setDim, setPage, setFilter, showGroup, openStock, closeStock } = uiSlice.actions;
+const { setMarket, setIndex, setTab, setDim, setPage, setFilter, showGroup, landed, openStock, closeStock, setRisk } = uiSlice.actions;
 
 const liveSlice = createSlice({
   name: 'live',
@@ -866,14 +1287,42 @@ const followPrices = (coins) => (dispatch, getState) => {
   };
 };
 
-// 自選股只存在這個瀏覽器，不會上傳
+// 沒有登入時，自選股只存在這個瀏覽器，不會上傳
 const UNSAVED = '這個瀏覽器不讓網頁存資料，關掉頁面後自選股會消失';
+const memory = {}; // 不讓存的話，只留在這一頁
 const readStored = (key) => {
-  try { return localStorage.getItem(key); } catch { return null; }
+  try { return localStorage.getItem(key); } catch { return memory[key] ?? null; }
 };
+// 回傳有沒有真的存下來。text 是 null 時刪除
+const writeStored = (key, text) => {
+  memory[key] = text;
+  try {
+    if (text == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, text);
+    return localStorage.getItem(key) === text;
+  } catch {
+    return false;
+  }
+};
+const readJson = (key) => {
+  try { return JSON.parse(readStored(key)); } catch { return null; }
+};
+const readOwn = () => readWatch(readStored(WATCH_KEY));
+const keepOwn = (list) => writeStored(WATCH_KEY, list.length ? JSON.stringify(list) : null);
+const readMine = () => {
+  const mine = readJson(MINE_KEY);
+  return typeof mine?.id === 'string' ? { user: { id: mine.id, mail: String(mine.mail || '') }, list: readWatch(JSON.stringify(mine.list)) } : null;
+};
+const keepMine = (user, list) => writeStored(MINE_KEY, JSON.stringify({ ...user, list }));
+const readWaiting = (id) => {
+  const waiting = readJson(WAIT_KEY);
+  return waiting?.id === id ? readOps(waiting.ops) : [];
+};
+
+// 上次有登入就先顯示帳號清單的副本，連上後再換成最新的
 const watchSlice = createSlice({
   name: 'watch',
-  initialState: () => ({ list: readWatch(readStored(WATCH_KEY)), saved: true, note: null, undo: null }),
+  initialState: () => ({ list: readMine()?.list ?? readOwn(), saved: true, note: null, undo: null }),
   reducers: {
     // 每次修改都會換掉上一次的提示
     setWatch: (state, { payload }) => ({ ...state, note: null, undo: null, ...payload }),
@@ -885,27 +1334,237 @@ const watchSlice = createSlice({
 });
 const { setWatch } = watchSlice.actions;
 
-const keepWatch = (list, more) => (dispatch) => {
-  const text = JSON.stringify(list);
-  try { localStorage.setItem(WATCH_KEY, text); } catch { /* 不讓存的話，只留在這一頁 */ }
-  const saved = readStored(WATCH_KEY) === text;
-  dispatch(setWatch({ list, saved, note: saved ? null : UNSAVED, ...more }));
+// 上次看過的樣子，每台裝置各自記
+const seenSlice = createSlice({
+  name: 'seen',
+  initialState: () => readSeen(readStored(SEEN_KEY)),
+  reducers: {
+    setSeen: (_, { payload }) => payload,
+    forgetSeen: (state, { payload }) => { delete state[payload]; },
+  },
+});
+const { setSeen, forgetSeen } = seenSlice.actions;
+
+// user 是登入的帳號；joining 是第一次登入，清單還沒併進去；wait 是幾項修改還沒送出；left 是放不進帳號的檔數；note 是登出或停止同步之後的說明
+const SIGNED_OUT = { user: null, joining: false, busy: false, error: '', note: '', wait: 0, left: 0, sure: false, leaving: false };
+const accountSlice = createSlice({
+  name: 'account',
+  initialState: () => {
+    const user = readMine()?.user ?? null;
+    return { ...SIGNED_OUT, ready: false, loading: false, signing: false, user, wait: user ? readWaiting(user.id).length : 0 };
+  },
+  reducers: {
+    setAccount: (state, { payload }) => { Object.assign(state, payload); },
+  },
+});
+const { setAccount } = accountSlice.actions;
+
+const keepWaiting = (id, ops) => (dispatch) => {
+  writeStored(WAIT_KEY, ops.length ? JSON.stringify({ id, ops }) : null);
+  dispatch(setAccount({ wait: ops.length }));
+};
+const queueOps = (id, ops) => keepWaiting(id, [...readWaiting(id), ...ops.map((op) => ({ ...op, id: `${Date.now()}-${Math.random()}` }))]);
+const isSynced = ({ account: { user, joining } }) => !!user && !joining;
+
+// 第一次登入：把這台裝置的清單併進帳號。併進去的就不再留在裝置上，免得登出後又出現、下次登入又加回來
+const joinAccount = (user) => async (dispatch, getState) => {
+  const local = readOwn();
+  let merged = null;
+  const text = await cloud.change((now) => {
+    merged = mergeWatch(readWatch(now), local);
+    return JSON.stringify(readWaiting(user.id).reduce(applyOp, merged.list));
+  });
+  if (getState().account.user?.id !== user.id) return;
+  const since = diffWatch(local, readOwn()); // 等待時又改的，接著送
+  const list = since.reduce(applyOp, readWatch(text));
+  keepOwn(merged.left);
+  keepMine(user, list);
+  dispatch(setAccount({ joining: false, left: merged.left.length }));
+  dispatch(keepWaiting(user.id, []));
+  dispatch(setWatch({ list, note: merged.added ? `已把這台裝置上的 ${merged.added} 檔加進帳號` : null }));
+  if (since.length) {
+    dispatch(queueOps(user.id, since));
+    dispatch(sendWatch());
+  }
+};
+// 之後：送的是動作，由帳號裡最新的清單套上去。帳號裡的資料不見了，表示在別的裝置按了停止同步
+const updateAccount = (user) => async (dispatch, getState) => {
+  const ops = readWaiting(user.id);
+  const sent = new Set(ops.map((op) => op.id));
+  const text = !ops.length ? await cloud.load() : await cloud.change((now) => {
+    if (now == null) throw GONE;
+    return JSON.stringify(ops.reduce(applyOp, readWatch(now)));
+  });
+  if (text == null) throw GONE;
+  const { account, watch } = getState();
+  if (account.user?.id !== user.id) return;
+  const rest = readWaiting(user.id).filter((op) => !sent.has(op.id));
+  const list = rest.reduce(applyOp, readWatch(text));
+  dispatch(keepWaiting(user.id, rest));
+  if (JSON.stringify(list) === JSON.stringify(watch.list)) return;
+  keepMine(user, list);
+  dispatch(setWatch({ list, note: watch.note, undo: watch.undo }));
+};
+let checkedAt = 0;
+const syncOnce = () => async (dispatch, getState) => {
+  const { user, ready, joining } = getState().account;
+  if (!user || !ready) return;
+  dispatch(setAccount({ busy: true }));
+  try {
+    await dispatch(joining ? joinAccount(user) : updateAccount(user));
+    checkedAt = Date.now();
+    dispatch(setAccount({ error: '', sure: false }));
+  } catch (e) {
+    if (e === GONE) {
+      keepOwn(getState().watch.list);
+      writeStored(MINE_KEY, null);
+      dispatch(keepWaiting(user.id, []));
+      dispatch(setAccount({ note: 'left' }));
+      await cloud.signOut().catch(() => {});
+    } else dispatch(setAccount({ error: codeOf(e) }));
+  }
+  dispatch(setAccount({ busy: false }));
+};
+// 一次只送一份，後面的排隊
+let sending = Promise.resolve();
+const sendWatch = () => (dispatch) => {
+  sending = sending.then(() => dispatch(syncOnce()));
+  return sending;
+};
+
+// 每次修改只描述改了什麼。已經和帳號同步時，先改畫面與副本，再送到帳號
+const changeWatch = (op, more) => (dispatch, getState) => {
+  const state = getState();
+  const { user } = state.account;
+  const list = applyOp(state.watch.list, op);
+  if (op.type === 'cost') dispatch(forgetSeen(op.key)); // 自己改成本造成的「跌破停損」不用提示
+  if (!isSynced(state)) {
+    const saved = keepOwn(list);
+    dispatch(setWatch({ list, saved, note: saved ? null : UNSAVED, ...more }));
+    return;
+  }
+  keepMine(user, list);
+  dispatch(setWatch({ list, ...more }));
+  dispatch(queueOps(user.id, [op]));
+  dispatch(sendWatch());
 };
 const toggleWatch = (item) => (dispatch, getState) => {
   const { list } = getState().watch;
-  const at = list.findIndex((w) => idOf(w) === idOf(item));
-  if (at >= 0) dispatch(keepWatch(list.filter((_, i) => i !== at), { note: `已從自選股移除 ${list[at].name}`, undo: { at, entry: list[at] } }));
+  const key = idOf(item);
+  const at = list.findIndex((w) => idOf(w) === key);
+  if (at >= 0) dispatch(changeWatch({ type: 'drop', key }, { note: `已從自選股移除 ${list[at].name}`, undo: { type: 'put', key, entry: list[at], at } }));
   else if (list.length >= WATCH_MAX) dispatch(setWatch({ note: `自選股最多 ${WATCH_MAX} 檔，請先移除一些` }));
-  else dispatch(keepWatch([...list, entryOf(item)]));
+  else dispatch(changeWatch({ type: 'put', key, entry: entryOf(item) }));
 };
 const undoWatch = () => (dispatch, getState) => {
-  const { list, undo } = getState().watch;
-  if (undo) dispatch(keepWatch([...list.slice(0, undo.at), undo.entry, ...list.slice(undo.at)]));
+  const { undo } = getState().watch;
+  if (undo) dispatch(changeWatch(undo));
 };
-const setCost = (key, text) => (dispatch, getState) => {
+const setCost = (key, text) => (dispatch) => {
   const cost = costOf(text);
   if (cost === undefined) dispatch(setWatch({ note: '成本請填大於 0 的數字' }));
-  else dispatch(keepWatch(getState().watch.list.map((w) => (idOf(w) === key ? { ...w, cost } : w))));
+  else dispatch(changeWatch({ type: 'cost', key, cost }));
+};
+
+const onUser = (user) => (dispatch, getState) => {
+  const kept = readMine();
+  const { account } = getState();
+  if (user) {
+    if (account.ready && account.user?.id === user.id) return;
+    const known = kept?.user.id === user.id;
+    dispatch(setAccount({ ...SIGNED_OUT, ready: true, user, joining: !known, wait: readWaiting(user.id).length }));
+    if (kept && !known) {
+      writeStored(MINE_KEY, null);
+      dispatch(setWatch({ list: readOwn() }));
+    }
+    dispatch(sendWatch());
+    return;
+  }
+  // 按了登出時副本已經先清掉。副本還在，表示登入失效了，清單先留在這台裝置
+  if (kept) {
+    writeStored(MINE_KEY, null);
+    keepOwn(mergeWatch(kept.list, readOwn()).list);
+  }
+  dispatch(setAccount({ ...SIGNED_OUT, ready: true, note: kept ? 'old' : account.note }));
+  if (kept || account.user) dispatch(setWatch({ list: readOwn() }));
+};
+const followStorage = () => (dispatch, getState) => {
+  const state = getState();
+  const mine = readMine();
+  dispatch(setWatch({ list: isSynced(state) && mine?.user.id === state.account.user.id ? mine.list : readOwn() }));
+};
+// 登入過或打開自選股分頁時才載入登入元件。彈出視窗要在按下的當下開，所以要先載入好
+const openAccount = () => async (dispatch, getState) => {
+  const { ready, loading } = getState().account;
+  if (ready || loading) return;
+  dispatch(setAccount({ loading: true, error: '' }));
+  try {
+    await cloud.open((user) => dispatch(onUser(user)));
+  } catch (e) {
+    dispatch(setAccount({ error: codeOf(e) }));
+  }
+  dispatch(setAccount({ loading: false }));
+};
+const retryAccount = () => (dispatch, getState) => dispatch(getState().account.ready ? sendWatch() : openAccount());
+// 回到頁面或重新連上網路時，看看別的裝置有沒有改過
+const refreshAccount = () => (dispatch, getState) => {
+  const { user } = getState().account;
+  if (user && !document.hidden && (Date.now() - checkedAt > 60000 || readWaiting(user.id).length)) dispatch(retryAccount());
+};
+const CANCELLED = ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled'];
+const signIn = () => async (dispatch, getState) => {
+  if (!getState().account.ready) {
+    dispatch(openAccount());
+    return;
+  }
+  dispatch(setAccount({ signing: true, error: '', note: '' }));
+  try {
+    await cloud.signIn();
+  } catch (e) {
+    if (!CANCELLED.includes(e.code)) dispatch(setAccount({ error: codeOf(e) }));
+  }
+  dispatch(setAccount({ signing: false }));
+};
+// 還有修改沒送出時先試著送。送不出去就說明，再按一次才放棄
+const signOut = () => async (dispatch, getState) => {
+  const { user, sure } = getState().account;
+  if (!user) return;
+  if (readWaiting(user.id).length && !sure) {
+    await dispatch(sendWatch());
+    if (readWaiting(user.id).length) {
+      dispatch(setAccount({ sure: true }));
+      return;
+    }
+  }
+  const kept = readStored(MINE_KEY);
+  writeStored(MINE_KEY, null);
+  dispatch(setAccount({ note: 'out' }));
+  try {
+    await cloud.signOut();
+    dispatch(keepWaiting(user.id, []));
+  } catch (e) {
+    writeStored(MINE_KEY, kept);
+    dispatch(setAccount({ note: '', error: codeOf(e) }));
+  }
+};
+// 停止同步：清單移回這台裝置，刪掉帳號裡的資料
+const leaveAccount = () => async (dispatch, getState) => {
+  const { user } = getState().account;
+  dispatch(setAccount({ busy: true, leaving: false }));
+  await sending;
+  const [own, mine] = [WATCH_KEY, MINE_KEY].map(readStored);
+  keepOwn(getState().watch.list);
+  writeStored(MINE_KEY, null);
+  dispatch(setAccount({ note: 'left' }));
+  try {
+    const all = await cloud.leave();
+    dispatch(keepWaiting(user.id, []));
+    if (!all) dispatch(setAccount({ note: 'kept' }));
+  } catch (e) {
+    writeStored(WATCH_KEY, own);
+    writeStored(MINE_KEY, mine);
+    dispatch(setAccount({ busy: false, note: '', error: codeOf(e) }));
+  }
 };
 
 // slot 是當天自己選的時段，沒有選就依現在的時間決定
@@ -921,12 +1580,12 @@ const fillManual = (change) => (dispatch, getState) => {
   const today = taipeiDay();
   const { day: kept, etf, liq } = getState().brief;
   const manual = { day: today, etf: '', liq: '', ...(kept === today && { etf, liq }), ...change };
-  try { localStorage.setItem(BRIEF_KEY, JSON.stringify(manual)); } catch { /* 不讓存的話，只留在這一頁 */ }
+  writeStored(BRIEF_KEY, JSON.stringify(manual));
   dispatch(setBrief(manual));
 };
 
 const store = configureStore({
-  reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, brief: briefSlice.reducer, ui: uiSlice.reducer }),
+  reducer: combineReducers({ radar: radarSlice.reducer, live: liveSlice.reducer, watch: watchSlice.reducer, seen: seenSlice.reducer, account: accountSlice.reducer, brief: briefSlice.reducer, ui: uiSlice.reducer }),
   // 資料量大，關掉開發模式的逐項檢查
   middleware: (getDefault) => getDefault({ immutableCheck: false, serializableCheck: false }),
 });
@@ -944,17 +1603,40 @@ const selectGroups = createSelector([selectPool], (pool) => Object.fromEntries(O
 })));
 const selectList = createSelector([selectPool, (s) => s.ui.q, (s) => s.ui.tag, (s) => s.ui.setup, (s) => s.ui.only, (s) => s.ui.sort], (pool, q, tag, setup, only, sort) => {
   const word = q.trim().toLowerCase();
-  const [dim, name] = tag ? tag.split(/:(.*)/s) : [];
+  // 權值占比圖的「其他族群」是好幾類一起看，中間用 | 隔開
+  const [dim, names] = tag ? tag.split(/:(.*)/s) : [];
+  const wanted = names?.split('|');
   // 上櫃股的權值是占上櫃市場的比重，不能和上市股一起排
   const rank = (s) => (sort === 'weight' && s.board === 'tpex' ? null : s[sort]) ?? -Infinity;
   return pool
-    .filter((s) => (!only || s.candidate) && (!setup || s.setup === setup) && (!tag || s[dim].split('、').includes(name)) && (!word || `${s.symbol} ${s.name} ${s.en} ${s.abbr}`.toLowerCase().includes(word)))
+    .filter((s) => (!only || s.candidate) && (!setup || s.setup === setup) && (!tag || s[dim].split('、').some((name) => wanted.includes(name))) && (!word || `${s.symbol} ${s.name} ${s.en} ${s.abbr}`.toLowerCase().includes(word)))
     .sort((a, b) => rank(b) - rank(a) || b.score - a.score || (b.rs60 ?? 0) - (a.rs60 ?? 0));
 });
 // 自選股可以打開其他市場的個股，所以從全部標的裡找
 const selectPicked = createSelector([(s) => s.radar.stocks, (s) => s.ui.picked], (stocks, key) => stocks.find((s) => s.key === key) || null);
 const selectWatched = createSelector([(s) => s.watch.list], (list) => new Set(list.map(idOf)));
 const selectFollowed = createSelector([(s) => s.watch.list, (s) => s.radar.stocks, (s) => s.radar.closes, (s) => s.live.prices], follow);
+// 只看收盤，不看現價
+const selectSettled = createSelector([(s) => s.watch.list, (s) => s.radar.stocks, (s) => s.radar.closes], (list, stocks, closes) => follow(list, stocks, closes, {}));
+const selectBans = (s) => (s.radar.disposal.listed == null ? null : s.radar.disposal.stocks);
+const NEWS_ORDER = ['stop', 'ban', 'goal', 'setup'];
+const selectNews = createSelector([selectSettled, (s) => s.seen, selectBans], (rows, seen, bans) => {
+  const rank = (w) => Math.min(...w.what.map((x) => NEWS_ORDER.indexOf(x.what)));
+  return watchNews(rows, seen, bans).sort((a, b) => rank(a) - rank(b));
+});
+// 沒有變化的先記下來，all 是按了「知道了」
+const keepSeen = (all) => (dispatch, getState) => {
+  const state = getState();
+  const seen = settleSeen(selectSettled(state), state.seen, selectBans(state), all);
+  if (JSON.stringify(seen) === JSON.stringify(state.seen)) return;
+  writeStored(SEEN_KEY, JSON.stringify(seen));
+  dispatch(setSeen(seen));
+};
+// 今天的變化裡，目前所選市場或指數的部分
+const selectChanges = createSelector([(s) => s.radar.changes, selectPool], (changes, pool) => {
+  const mine = new Map(pool.map((s) => [s.key, s]));
+  return changes.filter((x) => mine.has(x.key)).map((x) => ({ ...x, stock: mine.get(x.key) }));
+});
 // 畫面用得到現價的幣：頁首的比特幣、加密貨幣清單、自選股與打開中的個股
 const selectCoins = createSelector([(s) => s.radar.stocks, (s) => s.watch.list, (s) => s.ui.market, (s) => (s.ui.open ? s.ui.picked : null)], (stocks, list, market, picked) =>
   [...new Set(['BTC', ...[...(market === 'crypto' ? stocks : []), ...list, ...stocks.filter((s) => s.key === picked)].filter((s) => s.market === 'crypto').map((s) => s.symbol)])].join(','));
@@ -967,6 +1649,12 @@ const useMedia = (query) => {
 
 const Move = ({ value, digits, unit, label }) => <span className={tone(value)}>{label && <span className="sr">{label} </span>}{signed(value, digits, unit)}</span>;
 const Setup = ({ name }) => <Tag color={SETUP_COLORS[name]} style={{ color: 'inherit' }}>{name}</Tag>;
+
+// 收盤和均線的相對位置
+const placeOf = (on20, on60) => {
+  if (on20) return on60 ? '月線、季線之上' : '月線上、季線下';
+  return on60 ? '月線下、季線上' : '月線、季線之下';
+};
 
 const linePath = (values, x, y) => values.reduce((path, v, i) => (v == null ? path : `${path}${path ? 'L' : 'M'}${x(i).toFixed(2)},${y(v).toFixed(2)}`), '');
 const scaleOf = (values, count) => {
@@ -1069,6 +1757,38 @@ function BanNotice({ stock }) {
   return null;
 }
 
+// 一週內的除權息與財報也標在名稱旁邊
+const DIVIDENDS = { 息: '除息', 權: '除權', 權息: '除權息' };
+const dividendName = (x) => DIVIDENDS[x.type] || '除息';
+const useDates = (stock) => {
+  const dates = useSelector((s) => s.radar.dates);
+  return stock.market === 'crypto' ? null : datesOf(stock, dates);
+};
+function Flags({ stock }) {
+  const dates = useDates(stock);
+  const { next, result } = dates || {};
+  return (
+    <>
+      <BanTag stock={stock} />
+      {next?.left <= NEAR && <Tag color="blue" style={{ color: 'inherit' }} title="除權息日">{dividendName(next)} {day(next.day)}</Tag>}
+      {result?.left <= NEAR && <Tag color="blue" style={{ color: 'inherit' }} title={result.estimate ? '預估日期' : '財報或法說會'}>財報 {day(result.day)}</Tag>}
+    </>
+  );
+}
+const cashOf = ({ cash }, market) => (cash ? ` ${Number(cash.toFixed(3))} ${UNITS[market]}` : '');
+function DateNotice({ stock: s }) {
+  const dates = useDates(s);
+  const bars = useSelector((x) => x.radar.closes[s.key]);
+  if (!dates) return null;
+  const { next, result, past: [latest] } = dates;
+  const gap = latest ? dividendGap(bars, latest) : null;
+  const notes = [];
+  if (result?.left <= NEAR) notes.push(`${day(result.day)} 公布財報或開法說會${result.estimate ? '（預估日期）' : ''}，前後的波動通常比較大。`);
+  if (next?.left <= NEAR) notes.push(`${day(next.day)} ${dividendName(next)}${cashOf(next, s.market)}，當天開盤的參考價會往下調整，那一段不是下跌。`);
+  if (gap?.size >= 1 && gap.bars < 20) notes.push(`${day(latest.day)} ${dividendName(latest)}，價格因此少了約 ${num(gap.size, 1)}%。行情沒有還原現金股利，再過 ${20 - gap.bars} 個交易日月線才不受影響，這段期間的分數可能偏低。`);
+  return notes.length > 0 && <Alert type="info" showIcon title={notes.map((text) => <div key={text}>{text}</div>)} />;
+}
+
 function LiveNote({ children }) {
   const { prices, at, failed } = useSelector((s) => s.live);
   if (Object.keys(prices).length) return <p className="muted small live-note">現價來自 Binance 現貨，更新於 {timeOnly.format(at)}，約每 15 秒一次。{children}</p>;
@@ -1119,7 +1839,6 @@ function Regime() {
   const dispatch = useDispatch();
   const { market, index } = useSelector(selectUi);
   const r = useSelector(selectRegimes)[index || market];
-  const place = r && (r.on20 && r.on60 ? '月線、季線之上' : r.on20 ? '月線上、季線下' : r.on60 ? '月線下、季線上' : '月線、季線之下');
   return (
     <section>
       {market === 'us' && (
@@ -1130,13 +1849,81 @@ function Regime() {
       {r ? (
         <Card size="small" className="regime">
           <Statistic title={`${r.name}　${day(r.date)}`} value={r.close} precision={2} suffix={<span className="small"><Move value={r.chg} /></span>} />
-          <Statistic title="大盤位置" value={place} />
+          <Statistic title="大盤位置" value={placeOf(r.on20, r.on60)} />
           <Statistic title="個股站上月線" value={num(r.above20, 0)} suffix={r.above20 == null ? '' : '%'} />
           <Statistic title="個股站上季線" value={num(r.above60, 0)} suffix={r.above60 == null ? '' : '%'} />
           <Statistic title="波段候選" value={r.picks} suffix={`/ ${r.total} 檔`} />
         </Card>
       ) : <Empty description="這個市場目前沒有資料" />}
     </section>
+  );
+}
+
+/* ========== 畫面：自選股上次看過之後的變化 ========== */
+const NEWS_TAGS = { stop: ['跌破停損', 'orange'], goal: ['到達目標', 'blue'] };
+function NewsText({ item: { what, from, to } }) {
+  if (what === 'setup') return <span>{from} → {to}</span>;
+  const [label, color] = what === 'ban' ? [`處置到 ${day(to)}`, 'orange'] : NEWS_TAGS[what];
+  return <Tag color={color} style={{ color: 'inherit' }}>{label}</Tag>;
+}
+
+const NEWS_FEW = 5;
+// 沒有變化時整塊不顯示
+function WatchNews() {
+  const dispatch = useDispatch();
+  const list = useSelector(selectNews);
+  const [all, setAll] = useState(false);
+  if (!list.length) return null;
+  const shown = all ? list : list.slice(0, NEWS_FEW);
+  const seen = () => {
+    setAll(false);
+    dispatch(keepSeen(true));
+  };
+  return (
+    <Card size="small" className="gap watch-news" title={`自選股有 ${list.length} 檔有變化`} extra={<Button size="small" onClick={seen}>知道了</Button>}>
+      <p className="muted small">和你上次看過時（最早是 {day(Math.min(...list.map((w) => w.since)))} 收盤）相比，只看收盤。</p>
+      {shown.map((w) => (
+        <button key={w.key} type="button" className="row news" onClick={() => dispatch(openStock(w.key))}>
+          <span className="who"><b>{w.name}</b> <span className="muted">{w.symbol}</span></span>
+          <span className="what">{w.what.map((x) => <NewsText key={x.what} item={x} />)}</span>
+          <span className="end"><span className="sr">收盤 </span><b>{price(w.stock.close)}</b><small><Move label="漲跌" value={w.stock.chg} /></small></span>
+        </button>
+      ))}
+      {list.length > shown.length && <Button type="link" size="small" onClick={() => setAll(true)}>看另外 {list.length - shown.length} 檔</Button>}
+    </Card>
+  );
+}
+
+/* ========== 畫面：今天的變化 ========== */
+const CHANGES = { in: ['新進候選', '沒有新進的個股'], out: ['掉出候選', '沒有掉出的個股'], setup: ['型態改變', '候選股的型態都和前一天一樣'] };
+const CHANGES_FEW = 6;
+function Changes() {
+  const dispatch = useDispatch();
+  const { market, index } = useSelector(selectUi);
+  const list = useSelector(selectChanges);
+  const [kind, setKind] = useState('in');
+  const [open, setOpen] = useState(null); // 展開的是哪個市場的哪一種
+  if (!list.length) return null;
+  const mine = list.filter((x) => x.kind === kind);
+  const place = `${market} ${index} ${kind}`;
+  const shown = open === place ? mine : mine.slice(0, CHANGES_FEW);
+  const turn = (x) => (x.wasSetup === x.setup ? x.setup : `${x.wasSetup} → ${x.setup}`);
+  return (
+    <Card size="small" className="gap" title={<>今天的變化 <span className="muted small">{day(list[0].date)} 和 {day(list[0].before)} 收盤比</span></>}>
+      <div className="scroll">
+        <Segmented aria-label="哪一種變化" value={kind} onChange={setKind} options={Object.entries(CHANGES).map(([value, [label]]) => ({ value, label: `${label} ${list.filter((x) => x.kind === value).length}` }))} />
+      </div>
+      {!mine.length && <p className="muted small">{CHANGES[kind][1]}。</p>}
+      <div className="changes">
+        {shown.map((x) => (
+          <button key={x.key} type="button" className="row change" onClick={() => dispatch(openStock(x.key))}>
+            <span className="who"><b>{x.stock.name}</b> <span className="muted">{x.stock.symbol}</span><small className="muted">{kind !== 'setup' && `${x.was} → ${x.score} 分，`}{turn(x)}</small></span>
+            <span className="end"><Move label="漲跌" value={x.stock.chg} /></span>
+          </button>
+        ))}
+      </div>
+      {mine.length > CHANGES_FEW && <Button type="link" size="small" onClick={() => setOpen(open === place ? null : place)}>{open === place ? '收起' : `看另外 ${mine.length - CHANGES_FEW} 檔`}</Button>}
+    </Card>
   );
 }
 
@@ -1155,7 +1942,7 @@ function StockRow({ stock: s }) {
     <List.Item className="flat">
       <Star item={s} />
       <button type="button" className={`row stock ${s.market}`} onClick={() => dispatch(openStock(s.key))}>
-        <span className="who"><b>{s.name}</b> <span className="muted">{s.symbol}</span> <BanTag stock={s} /><small className="muted">{s.sector}{SORT_NOTES[sort] && <span className={sort === 'ret20' ? 'narrow' : ''}>｜{SORTS[sort]} {SORT_NOTES[sort](s)}</span>}</small></span>
+        <span className="who"><b>{s.name}</b> <span className="muted">{s.symbol}</span> <Flags stock={s} /><small className="muted">{s.sector}{SORT_NOTES[sort] && <span className={sort === 'ret20' ? 'narrow' : ''}>｜{SORTS[sort]} {SORT_NOTES[sort](s)}</span>}</small></span>
         <Sparkline values={s.series.c.slice(-60)} />
         {s.market === 'crypto' && <LivePrice symbol={s.symbol} />}
         <span className="end"><span className="sr">收盤 </span><b>{price(s.close)}</b><small><Move label="漲跌" value={s.chg} /></small></span>
@@ -1169,17 +1956,24 @@ function StockRow({ stock: s }) {
 
 function Screener() {
   const dispatch = useDispatch();
-  const { market, q, tag, setup, only, sort, page } = useSelector(selectUi);
+  const { market, q, tag, setup, only, sort, page, jump } = useSelector(selectUi);
   const list = useSelector(selectList);
   const groups = useSelector(selectGroups);
   const top = useRef(null);
   const tags = useMemo(() => {
     const count = (g) => (only ? g.picks : g.n);
-    return Object.entries(DIMENSIONS).map(([dim, label]) => ({
+    const mixed = tag?.includes('|') ? [{ value: tag, label: `其他族群（${tag.split('|').length} 類）` }] : [];
+    return [...mixed, ...Object.entries(DIMENSIONS).map(([dim, label]) => ({
       label, title: label,
       options: groups[dim].filter((g) => count(g) || `${dim}:${g.name}` === tag).map((g) => ({ value: `${dim}:${g.name}`, label: `${g.name}（${count(g)}）` })),
-    })).filter((d) => d.options.length);
+    })).filter((d) => d.options.length)];
   }, [groups, only, tag]);
+  // 從族群或權值占比圖過來時，直接停在篩選好的清單
+  useEffect(() => {
+    if (!jump) return;
+    top.current?.scrollIntoView({ block: 'start' });
+    dispatch(landed());
+  }, [dispatch, jump]);
   const setups = only ? CANDIDATE_SETUPS : Object.keys(SETUP_COLORS);
   const filter = (patch) => dispatch(setFilter(patch));
   const turn = (p) => {
@@ -1208,6 +2002,85 @@ function Screener() {
   );
 }
 
+/* ========== 畫面：跟著 Google 帳號 ========== */
+// LINE、Facebook 等 App 內建的瀏覽器，Google 不讓登入
+const IN_APP = /\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+const ACCOUNT_ERRORS = {
+  'auth/popup-blocked': '瀏覽器擋住了登入視窗。請允許這個網站開啟彈出視窗，再按一次。',
+  'auth/network-request-failed': '連不上 Google，請檢查網路後再試一次。',
+  'auth/unauthorized-domain': '這個網址還不能用 Google 登入，請通知網站管理者。',
+  'auth/operation-not-allowed': '這個網站還沒有開啟 Google 登入，請通知網站管理者。',
+  'auth/configuration-not-found': '這個網站還沒有開啟 Google 登入，請通知網站管理者。',
+  'permission-denied': '這個網站還沒有開放帳號同步，清單先留在這台裝置。',
+  unavailable: '現在連不上資料庫，修改先留在這台裝置，連上後會自動送出。',
+  'resource-exhausted': '今天的免費額度用完了，修改先留在這台裝置，之後會再送出。',
+};
+const ACCOUNT_NOTES = {
+  out: '已登出。帳號裡的清單還在，登入就會回來。',
+  left: '已停止同步，清單移回這台裝置，帳號裡的資料已刪除。',
+  kept: '已停止同步，清單移回這台裝置，帳號裡的清單與成本已刪除。登入紀錄（你的信箱）還在，因為 Google 只允許剛登入時刪除；想一併刪除，請再登入一次，馬上按「停止同步」。',
+  old: '登入已經失效，清單先留在這台裝置，再登入一次就會繼續同步。',
+};
+
+function SignIn() {
+  const dispatch = useDispatch();
+  const a = useSelector((s) => s.account);
+  const ready = a.ready || a.error;
+  return (
+    <>
+      {a.note && <p>{ACCOUNT_NOTES[a.note]}</p>}
+      <Flex wrap gap={12} align="center" justify="space-between">
+        <span>想在手機和電腦看到同一份清單，可以用 Google 帳號登入。不登入也能照常使用。</span>
+        {!IN_APP && !a.user && <Button loading={a.signing || !ready} onClick={() => dispatch(signIn())}>{a.signing ? '等待 Google 登入…' : '用 Google 登入同步'}</Button>}
+        {a.user && <span><Button size="small" onClick={() => dispatch(retryAccount())}>再試一次</Button> <Button type="link" size="small" onClick={() => dispatch(signOut())}>登出</Button></span>}
+      </Flex>
+      {IN_APP && <p className="warn">Google 不允許在 App 內建的瀏覽器登入，請改用 Chrome 或 Safari 開啟這個網址。</p>}
+      {a.error && <p className="warn">{ACCOUNT_ERRORS[a.error] || `沒有成功（${a.error}）。`}</p>}
+      <p className="muted small">登入後會存到這個網站的資料庫：清單、加入時的價格與你填的成本，另外 Google 會提供你的信箱。只有你的帳號讀得到，但網站管理者在後台看得到。隨時可以停止同步並刪除。</p>
+    </>
+  );
+}
+
+function SignedIn() {
+  const dispatch = useDispatch();
+  const a = useSelector((s) => s.account);
+  let state = '已同步，其他裝置登入同一個帳號就會看到';
+  if (a.busy || (!a.ready && !a.error)) state = '同步中…';
+  else if (a.wait) state = `有 ${a.wait} 項修改還沒送出`;
+  else if (a.error) state = '';
+  return (
+    <>
+      <Flex wrap gap="4px 12px" align="center">
+        <span className="mail">自選股跟著 <b>{a.user.mail || '你的 Google 帳號'}</b></span>
+        <span className="muted small" role="status">{state}</span>
+        <span className="push">
+          {a.error && <Button type="link" size="small" onClick={() => dispatch(retryAccount())}>再試一次</Button>}
+          <Button type="link" size="small" onClick={() => dispatch(signOut())}>登出</Button>
+          <Button type="link" size="small" aria-expanded={a.leaving} onClick={() => dispatch(setAccount({ leaving: !a.leaving }))}>停止同步</Button>
+        </span>
+      </Flex>
+      {a.error && <p className="warn">{ACCOUNT_ERRORS[a.error] || `沒有成功（${a.error}）。`}</p>}
+      {a.left > 0 && <p className="muted small">帳號最多存 {WATCH_MAX} 檔，有 {a.left} 檔沒有放進去，留在這台裝置，登出後看得到。</p>}
+      {a.sure && <p className="warn">有修改還沒存到帳號。請連上網路後再登出；現在再按一次「登出」會放棄這些修改。</p>}
+      {a.leaving && (
+        <Alert type="warning" title="清單會移回這台裝置，帳號裡的清單與成本會刪除，其他裝置不再同步。"
+          action={<Flex gap={8}><Button size="small" danger onClick={() => dispatch(leaveAccount())}>確定停止同步</Button><Button size="small" onClick={() => dispatch(setAccount({ leaving: false }))}>取消</Button></Flex>} />
+      )}
+    </>
+  );
+}
+
+function Account() {
+  const dispatch = useDispatch();
+  const { user, joining, busy, error } = useSelector((s) => s.account);
+  useEffect(() => {
+    dispatch(openAccount());
+    dispatch(refreshAccount());
+  }, [dispatch]);
+  const stuck = joining && !busy && error; // 第一次登入，但清單還沒放進帳號
+  return <Card size="small" className="gap account">{user && !stuck ? <SignedIn /> : <SignIn />}</Card>;
+}
+
 /* ========== 畫面：自選股 ========== */
 const WATCH_STATES = { stop: ['跌破停損', 'orange'], goal: ['到達目標', 'blue'], hold: ['停損與目標之間', 'default'], moved: ['價格換算過', 'orange'], gone: ['沒有資料', 'default'] };
 
@@ -1231,7 +2104,7 @@ function WatchRow({ item: w }) {
       <Star item={w} />
       <div className="row watch">
         <span className="who">
-          {w.stock ? <button type="button" className="link" onClick={() => dispatch(openStock(w.key))}>{w.name}</button> : <b>{w.name}</b>} <span className="muted">{w.symbol}</span> <BanTag stock={w} />
+          {w.stock ? <button type="button" className="link" onClick={() => dispatch(openStock(w.key))}>{w.name}</button> : <b>{w.name}</b>} <span className="muted">{w.symbol}</span> <Flags stock={w} />
           <small className="muted">{w.day ? `加入時的收盤日 ${fullDay(w.day)}` : ''}</small>
         </span>
         <span className="end"><span className="lab">價格 </span><b>{price(w.now)}</b><small><Move label="漲跌" value={w.chg} /> <span className="muted">{w.live ? '現價' : w.date ? day(w.date) : ''}</span></small></span>
@@ -1253,6 +2126,8 @@ function Watch() {
   return (
     <>
       {!saved && <Alert type="warning" showIcon className="gap" title={UNSAVED} />}
+      <WatchNews />
+      <Account />
       {!list.length && <Empty className="gap" description="還沒有自選股。在「波段選股」或個股明細按 ☆ 就會加到這裡"><Button onClick={() => dispatch(setTab('radar'))}>去波段選股</Button></Empty>}
       {Object.entries(MARKETS).map(([market, label]) => {
         const mine = list.filter((w) => w.market === market);
@@ -1269,14 +2144,128 @@ function Watch() {
           <li>停損與目標在加入時就固定，不會跟著股價移動：從你的成本（沒填就用加入時的收盤）往下 {STOP} 倍、往上 {GOAL} 倍 ATR。下面的百分比是從現在的價格算起的距離。</li>
           <li>台股與美股用最新收盤比較，盤中碰到停損或目標不會顯示。加密貨幣有現價時用現價，漲跌是和 24 小時前比。損益沒有計入手續費與稅。</li>
           <li>「沒有資料」是今天不在股票池裡，回到股票池就會再顯示。「價格換算過」是加入後有股票分割或減資，請移除後重新加入。</li>
-          <li>清單與成本只存在這個瀏覽器，不會上傳，換裝置也不會同步。</li>
+          <li>沒有登入時，清單與成本只存在這個瀏覽器，不會上傳，清除瀏覽資料時會一起消失。</li>
+          <li>「有變化」的提示是每台裝置各自記的，要自己打開網頁來看，不會主動通知。</li>
         </ul>
       )}
     </>
   );
 }
 
-/* ========== 畫面：族群強弱 ========== */
+/* ========== 畫面：族群權值 ========== */
+const MAP_NOTES = {
+  tw: '面積是占加權指數的比重，上櫃股不屬於加權指數，沒有列入。',
+  us: '面積是占 S&P 500 的比重（以 SPY 持股代表）。',
+  crypto: '面積是占加密貨幣總市值的比重。',
+  dow: '面積是占道瓊工業指數的比重（以 DIA 持股代表）。道瓊用股價加權，股價越高比重越大。',
+  sp500: '面積是占 S&P 500 的比重（以 SPY 持股代表）。',
+  ndx: '面積是占那斯達克 100 的比重（以 QQQ 持股代表）。',
+  sox: '面積是占費城半導體指數的比重（以 SOXQ 持股代表）。',
+};
+const MAP_PAD = 8;
+const TIP_HEIGHT = 190; // 說明框最高大約多少，決定放在方塊的下面或上面
+const MapLine = ({ label, children }) => <span className="map-line"><span className="muted">{label}</span><span>{children}</span></span>;
+function MapTip({ tile: { stock: s, more, weight, box }, title, size }) {
+  const middle = MAP_PAD + box.x + box.w / 2;
+  const below = MAP_PAD + box.y + box.h + 6;
+  const over = size.height - MAP_PAD - box.y + 6;
+  const style = { left: Math.max(4, Math.min(size.width - 244, middle - 120)), ...(below + TIP_HEIGHT < size.height ? { top: below } : over + TIP_HEIGHT < size.height ? { bottom: over } : { top: 4 }) };
+  return (
+    <div className="map-tip small" style={style}>
+      {more ? (
+        <>
+          <b>另外 {more.length} 檔，合計 {shareText(weight)}</b>
+          {more.slice(0, 5).map((x) => <MapLine key={x.key} label={x.market === 'crypto' ? x.symbol : x.name}>{shareText(x.weight)}　<Move value={x.chg} digits={1} /></MapLine>)}
+          <span className="muted">點一下，到波段選股看{title}的全部個股</span>
+        </>
+      ) : (
+        <>
+          <b>{s.name} {s.symbol}</b>
+          <MapLine label="權值占比">{shareText(weight)}</MapLine>
+          <MapLine label="漲跌"><Move value={s.chg} /></MapLine>
+          <MapLine label="族群">{s.sector}</MapLine>
+          <MapLine label="分數">{s.score}，{s.setup}</MapLine>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MapBoard({ rows, market }) {
+  const dispatch = useDispatch();
+  const board = useRef(null);
+  const [size, setSize] = useState(null);
+  const [hover, setHover] = useState(null);
+  // 顯示之前先量好大小，才不會閃一下空白
+  useLayoutEffect(() => {
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = board.current;
+      setSize((old) => (old?.width === width && old.height === height ? old : { width, height }));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(board.current);
+    return () => watch.disconnect();
+  }, []);
+  const groups = useMemo(() => {
+    if (!size?.width) return [];
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = `600 100px ${getComputedStyle(board.current).fontFamily}`;
+    return buildMap(rows, { width: size.width - MAP_PAD * 2, height: size.height - MAP_PAD * 2, wide: (text, px) => (pen.measureText(text).width * px) / 100 });
+  }, [rows, size]);
+  const place = ({ x, y, w, h }) => ({ left: MAP_PAD + x, top: MAP_PAD + y, width: w, height: h });
+  const show = (g) => dispatch(showGroup({ tag: `sector:${g.names.join('|')}`, sort: 'weight' }));
+  const shown = hover && groups[hover[0]]?.tiles[hover[1]];
+  return (
+    <div className="map" ref={board} onPointerLeave={() => setHover(null)}>
+      {groups.map((g, i) => (
+        <Fragment key={g.names.join()}>
+          <button type="button" className="map-head" style={{ ...place(g.box), height: MAP_HEAD }} title={`到波段選股看${g.title}的個股`} onClick={() => show(g)}>
+            <span>{g.title}</span>{g.box.w > 130 && <small>{shareText(Math.min(100, g.weight))}</small>}
+          </button>
+          {g.tiles.map((tile, k) => tile.box.w > 2 && tile.box.h > 2 && (
+            <button
+              key={tile.stock?.key || 'more'} type="button" tabIndex={-1} className={tile.more ? 'more' : heatOf(tile.stock.chg, market)} style={place(tile.box)}
+              aria-label={tile.more ? `${g.title}另外 ${tile.more.length} 檔 ${shareText(tile.weight)}` : `${tile.stock.name} ${tile.stock.symbol} ${shareText(tile.weight)} ${signed(tile.stock.chg, 1)}`}
+              onPointerEnter={(e) => setHover(e.pointerType === 'mouse' ? [i, k] : null)}
+              onClick={() => (tile.more ? show(g) : dispatch(openStock(tile.stock.key)))}
+            >
+              {tile.words.map((line) => <span key={line.text} className={line.name ? 'name' : ''} style={{ fontSize: line.size }}>{line.text}</span>)}
+            </button>
+          ))}
+        </Fragment>
+      ))}
+      {shown && <MapTip tile={shown} title={groups[hover[0]].title} size={size} />}
+    </div>
+  );
+}
+
+function WeightMap() {
+  const dispatch = useDispatch();
+  const { market, index } = useSelector(selectUi);
+  const pool = useSelector(selectPool);
+  const rows = useMemo(() => mapRows(pool), [pool]);
+  if (!rows.length) return null;
+  const all = weigh(rows);
+  const [a, b] = HEAT[market];
+  const steps = [['d3', `−${b}%`], ['d2', `−${a}%`], ['d1'], ['z', '0'], ['u1', `+${a}%`], ['u2', `+${b}%`], ['u3']];
+  return (
+    <Card size="small" className="gap" title="權值占比" extra={<Button type="link" size="small" onClick={() => dispatch(showGroup({ sort: 'weight' }))}>依權值排序看清單</Button>}>
+      <p className="muted small">{MAP_NOTES[index || market]}顏色是當日漲跌。點個股看走勢圖；點族群名稱或「另外幾檔」，會到「波段選股」列出那一類的個股。</p>
+      <div className="map-bar">
+        <p className="small">
+          前 5 大占 <b>{shareText(weigh(heavy(rows).slice(0, 5)))}</b>　上漲 <b className="up">{rows.filter((s) => s.chg > 0).length}</b> 檔　下跌 <b className="down">{rows.filter((s) => s.chg < 0).length}</b> 檔
+          {all < 99.8 && <span className="muted">　圖上的 {rows.length} 檔合計 {shareText(all)}，其餘是清單外的</span>}
+        </p>
+        <div className="map-key small muted" role="img" aria-label={`顏色是當日漲跌，界線在正負 ${a}% 與 ${b}%`}>
+          <span>跌</span>{steps.map(([key, text]) => <i key={key} className={key}>{text && <span>{text}</span>}</i>)}<span>漲</span>
+        </div>
+      </div>
+      <MapBoard key={`${market} ${index}`} rows={rows} market={market} />
+    </Card>
+  );
+}
+
 function Groups() {
   const dispatch = useDispatch();
   const { dim, market } = useSelector(selectUi);
@@ -1288,6 +2277,7 @@ function Groups() {
   return (
     <>
       <Flex wrap gap={12} align="center" className="filters">
+        <b>強弱排行</b>
         <Segmented aria-label="分類方式" value={shown} onChange={(v) => dispatch(setDim(v))} options={dims.map(([value, label]) => ({ value, label }))} />
         <span className="muted small">依個股 20 日漲跌幅的中位數排序，點一列看成分股</span>
       </Flex>
@@ -1297,7 +2287,7 @@ function Groups() {
           header={<div className="row group head" aria-hidden="true"><span>名稱</span><span>強弱</span><span className="end">20 日中位數</span><span className="end">候選／檔數</span><span className="end wide">{market === 'tw' ? '占上市權值' : '權值合計'}</span></div>}
           renderItem={(g) => (
             <List.Item className="flat">
-              <button type="button" className="row group" onClick={() => { dispatch(showGroup(`${shown}:${g.name}`)); window.scrollTo(0, 0); }}>
+              <button type="button" className="row group" onClick={() => dispatch(showGroup({ tag: `${shown}:${g.name}` }))}>
                 <b>{g.name}</b>
                 <span className="diverge" aria-hidden="true"><i className={tone(g.ret20)} style={{ width: `${(50 * Math.abs(g.ret20)) / max}%` }} /></span>
                 <span className="end"><Move label="20 日中位數" value={g.ret20} digits={1} /></span>
@@ -1333,6 +2323,7 @@ function Brief() {
   const dispatch = useDispatch();
   const review = useSelector((s) => s.radar.review);
   const kept = useSelector((s) => s.brief);
+  const [more, setMore] = useState(false);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(null);
   const area = useRef(null);
@@ -1346,15 +2337,25 @@ function Brief() {
       await navigator.clipboard.writeText(composeBrief(review, formAt(kept, at), at));
       setCopied({ ok: true });
     } catch {
+      setMore(true);
       setOpen(true);
       setCopied({ ok: false });
     }
   };
   // 瀏覽器不讓網頁寫入剪貼簿時，展開全文並選取，讓使用者自己複製
-  useEffect(() => { if (copied && !copied.ok) area.current.focus({ cursor: 'all' }); }, [copied]);
+  useEffect(() => { if (copied && !copied.ok) area.current?.focus({ cursor: 'all' }); }, [copied]);
+  const blank = MANUAL.filter(([key]) => !form[key].trim()).length;
   return (
-    <Card size="small" title="寫今天的覆盤" className="span">
-      <div className="brief">
+    <Card size="small" className="span">
+      <Flex wrap gap="8px 12px" align="center">
+        <b>寫今天的覆盤</b>
+        <span className="muted small">{SLOTS[form.slot]}{blank > 0 && `，${blank} 項要自己填`}</span>
+        <Button type="primary" onClick={copy}>複製完整 prompt</Button>
+        <Button aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起設定' : '時段、自填與預覽'}</Button>
+        <Button type="link" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">開啟 Claude</Button>
+        <span role="status">{copied && (copied.ok ? '已複製，可以貼到 AI 了' : '瀏覽器不允許自動複製，已選取全文，請自行複製')}</span>
+      </Flex>
+      {more && <div className="brief">
         <p className="muted small">把今天的數據填進覆盤 prompt，複製後貼到 Claude 或其他 AI。下面兩項沒有自動來源，請自己填；留空的話，prompt 會請 AI 先查證。</p>
         <Segmented aria-label="時段" value={form.slot} onChange={(slot) => change(setBrief({ slot, slotDay: taipeiDay() }))} options={Object.entries(SLOTS).map(([value, label]) => ({ value, label }))} />
         <div className="manual">
@@ -1366,69 +2367,192 @@ function Brief() {
             </div>
           ))}
         </div>
-        <Flex wrap gap={8} align="center">
-          <Button type="primary" onClick={copy}>複製完整 prompt</Button>
-          <Button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起內容' : '先看內容'}</Button>
-          <Button type="link" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">開啟 Claude</Button>
-          <span role="status">{copied && (copied.ok ? '已複製，可以貼到 AI 了' : '瀏覽器不允許自動複製，已選取全文，請自行複製')}</span>
-        </Flex>
+        <Button size="small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起全文' : '先看全文'}</Button>
         {open && <Input.TextArea ref={area} readOnly rows={14} aria-label="prompt 全文" value={composeBrief(review, form, now)} />}
-      </div>
+      </div>}
     </Card>
   );
 }
 
-function Agenda() {
+// 頁面一直開著時，有事件過去了才重畫
+const useAgenda = () => {
   const { events, known } = useSelector((s) => s.radar.review);
-  // 頁面一直開著時，有事件過去了才重畫
   useSyncExternalStore(everyMinute, () => `${known > Date.now()} ${agendaAt(events, Date.now()).map((e) => e.key + e.when).join()}`);
   const now = Date.now();
-  const current = known > now;
+  return { now, current: known > now, list: agendaAt(events, now) };
+};
+
+// 今天的重點：每個市場一行，全部是這一頁的數字依固定句型排出來的，不做判斷
+const GaugeMove = ({ gauge: g, span = 'chg', label }) => <Move label={label} value={g[span]} digits={g.unit ? 1 : 2} unit={g.moveUnit} />;
+const Sentences = ({ parts }) => parts.filter((p) => p.length).map((p, i) => <span key={i}>{p.map((x, k) => <Fragment key={k}>{k > 0 && '、'}{x}</Fragment>)}。</span>);
+function Glance() {
+  const { gauges, mood, flows, leaders } = useSelector((s) => s.radar.review);
+  const { list, current } = useAgenda();
+  const by = Object.fromEntries(gauges.map((g) => [g.key, g]));
+  const quote = (key, full) => {
+    const g = by[key];
+    if (!g) return [];
+    const place = full && key.startsWith('^') && g.group !== 'macro' && g.ma20 != null && g.ma60 != null ? `（${placeOf(g.close >= g.ma20, g.close >= g.ma60)}）` : '';
+    return [<>{g.name} {full && `${num(g.close, g.digits)}${g.unit} `}<b><GaugeMove gauge={g} /></b>{place}</>];
+  };
+  const coin = (key) => (by[key]?.live == null ? quote(key, true) : [<>{by[key].name} {price(by[key].live)}，24 小時 <b><Move value={by[key].live24} /></b></>]);
+  const ends = (market) => {
+    const { up: [best], down } = leaders[market];
+    const worst = last(down);
+    return best && worst ? [<>最強族群 {best.name} <b><Move value={best.chg} digits={1} /></b></>, <>最弱 {worst.name} <b><Move value={worst.chg} digits={1} /></b></>] : [];
+  };
+  const net = flows.find((f) => f.total != null);
+  const held = flows.find((f) => f.futures != null);
+  const bought = (label, v) => <>{label} <b className={tone(v)}>{v > 0 ? '買超 ' : v < 0 ? '賣超 ' : '持平 '}{num(Math.abs(v), 1)} 億</b></>;
+  const late = (f) => (by['^TWII'] && f.date !== by['^TWII'].date ? `（${day(f.date)}）` : '');
+  // 各市場的收盤日可能不同，標在名稱下面
+  const dates = Object.fromEntries(Object.entries(BOARDS).map(([group, label]) => [label, Math.max(0, ...gauges.filter((g) => g.group === group).map((g) => g.date))]));
+  const rows = [
+    ['台股', [
+      [...quote('^TWII', true), ...quote('otc')],
+      net ? [bought('外資', net.foreign), bought('投信', net.trust), <>{bought('自營商', net.dealer)}{late(net)}</>] : [],
+      held ? [<>外資期貨{netLots(held.futures)}{held.futuresChg != null && `，較前一日${netTurn(held.futures, held.futuresChg)}`}{late(held)}</>] : [],
+      ends('tw'),
+    ]],
+    ['美股', [quote('^GSPC', true), [...quote('^IXIC'), ...quote('^SOX'), ...quote('^DJI')], ends('us')]],
+    ['加密貨幣', [
+      [...coin('BTC'), ...coin('ETH')],
+      mood.fear == null ? [] : [<>恐懼與貪婪指數 <b>{mood.fear}</b>（{fearText(mood.fear)}）{mood.fearWeek != null && `，一週前 ${mood.fearWeek}`}</>],
+    ]],
+    ['總經', [quote('^TNX', true), [...quote('DX-Y.NYB', true), ...quote('^VIX', true), ...quote('TWD=X', true)]]],
+  ].filter(([, parts]) => parts.some((p) => p.length));
+  const soon = list.filter((e) => e.when === 'soon');
+  const order = (e) => (e.high ? 0 : e.type === 'data' ? 1 : 2);
+  const first = [...soon].sort((a, b) => order(a) - order(b)).slice(0, 4).sort((a, b) => a.at - b.at);
   return (
-    <Card size="small" title="行事曆（台北時間）">
-      <p className="muted small">{current ? '經濟數據只涵蓋本週。' : '這一週的經濟數據沒有抓到，請自行查證。'}台指期與美股的結算日是推算的，遇假日會提前或順延。</p>
-      <List dataSource={agendaAt(events, now)} rowKey="key" locale={{ emptyText: '近期沒有事件' }} renderItem={(e) => (
-        <List.Item>
-          <List.Item.Meta
-            title={<>{e.title} {e.high && <Tag color="red">重要</Tag>}</>}
-            description={<>{whenOf(e)}{e.forecast && `｜預期 ${e.forecast}`}{e.previous && `｜前值 ${e.previous}`}{e.when === 'past' && '｜已過'}</>}
-          />
-        </List.Item>
-      )} />
+    <Card size="small" title="今天的重點" className="span">
+      <dl className="glance">
+        {rows.map(([label, parts]) => <div key={label}><dt>{label} {dates[label] > 0 && <span className="muted small">{day(dates[label])}</span>}</dt><dd><Sentences parts={parts} /></dd></div>)}
+        <div>
+          <dt>未來 48 小時</dt>
+          <dd>
+            {first.map((e) => <div key={e.key}><span className="muted">{whenOf(e)}</span> {e.title}</div>)}
+            {soon.length > first.length && <Button type="link" size="small" className="inline" onClick={() => jumpTo('review-agenda')}>看全部 {soon.length} 項</Button>}
+            {!current && <div className="muted">這一週的經濟數據沒有抓到，請自行查證。</div>}
+            {current && !soon.length && <span className="muted">行事曆上沒有事件。</span>}
+          </dd>
+        </div>
+      </dl>
     </Card>
   );
 }
 
+// 台股與加密貨幣各兩項、美股與總經各四項，這樣排左右才會等高
+const BOARDS = { tw: '台股', crypto: '加密貨幣', us: '美股', macro: '總經' };
+function Boards() {
+  const { gauges } = useSelector((s) => s.radar.review);
+  return Object.entries(BOARDS).map(([group, label]) => {
+    const list = gauges.filter((g) => g.group === group);
+    const date = Math.max(...list.map((g) => g.date));
+    return list.length > 0 && (
+      <Card key={group} size="small" title={<>{label} <span className="muted small">{day(date)} 收盤</span></>}>
+        {list.map((g) => (
+          <div key={g.key} className="row board">
+            <span className="who">
+              <b>{g.name}</b>{g.date !== date && <span className="muted small"> {day(g.date)}</span>}
+              <small className="muted">{g.ma20 != null && g.ma60 != null && `${placeOf(g.close >= g.ma20, g.close >= g.ma60)}｜`}<span className="keep">5 日 <GaugeMove gauge={g} span="chg5" /></span> <span className="keep">20 日 <GaugeMove gauge={g} span="chg20" /></span></small>
+              {g.live != null && <small className="muted">{clock.format(Date.parse(g.liveAt))} 價格 {price(g.live)}，24 小時 <Move value={g.live24} /></small>}
+            </span>
+            <Sparkline values={g.trend} />
+            <span className="end"><span className="sr">收盤 </span><b>{num(g.close, g.digits)}{g.unit}</b><small><GaugeMove gauge={g} label="1 日" /></small></span>
+          </div>
+        ))}
+      </Card>
+    );
+  });
+}
+
+// 依日期分組，同一天的財報合成一行，已經過去的用淡色
+const EVENT_TYPES = { data: '數據', earnings: '財報', expiry: '結算', holiday: '休市' };
+const dayNumber = (t) => Math.floor((t + 8 * HOUR) / DAY);
+const EventTag = ({ event: e }) => <Tag color={e.high ? 'red' : 'default'} style={{ color: 'inherit' }}>{e.high ? '重要' : EVENT_TYPES[e.type]}</Tag>;
+function AgendaDay({ date, today, events }) {
+  const reports = events.filter((e) => e.type === 'earnings');
+  const near = { 0: '今天', 1: '明天' }[date - today];
+  return (
+    <section className={date === today ? 'today' : ''}>
+      <b>{stamp(date * DAY).slice(5, 10)}（{'日一二三四五六'[new Date(date * DAY).getUTCDay()]}）</b>{near && <span className="muted small"> {near}</span>}
+      <ul>
+        {events.filter((e) => e.type !== 'earnings').map((e) => (
+          <li key={e.key} className={e.when === 'past' ? 'past' : ''}>
+            <span className="muted">{e.on == null ? stamp(e.at).slice(11) : e.us ? '美東' : ''}</span><EventTag event={e} />
+            <span>{e.high ? <b>{e.title}</b> : e.title}{(e.forecast || e.previous) && <small className="muted">預期 {e.forecast || '—'}，前值 {e.previous || '—'}</small>}{e.when === 'past' && <span className="sr">（已過）</span>}</span>
+          </li>
+        ))}
+        {reports.length > 0 && (
+          <li className={reports.every((e) => e.when === 'past') ? 'past' : ''}>
+            <span /><EventTag event={{ type: 'earnings', high: reports.some((e) => e.high) }} />
+            <span>{reports.map((e, i) => <Fragment key={e.key}>{i > 0 && '、'}{e.high ? <b>{e.who}</b> : e.who}{e.estimate && <span className="muted small">（預估）</span>}</Fragment>)}</span>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
+function Agenda() {
+  const { now, current, list } = useAgenda();
+  const days = new Map();
+  for (const e of list) days.set(dayNumber(e.on ?? e.at), [...(days.get(dayNumber(e.on ?? e.at)) || []), e]);
+  return (
+    <Card size="small" title="行事曆（台北時間）" className="span" id="review-agenda">
+      <p className="muted small">{current ? '經濟數據只涵蓋本週。' : '這一週的經濟數據沒有抓到，請自行查證。'}台指期與美股的結算日是推算的，遇假日會提前或順延。</p>
+      {!list.length && <p className="muted">近期沒有事件。</p>}
+      <div className="agenda">{[...days].sort(([a], [b]) => a - b).map(([date, events]) => <AgendaDay key={date} date={date} today={dayNumber(now)} events={events} />)}</div>
+    </Card>
+  );
+}
+
+const TOPICS = { macro: '總經與央行', trade: '產業與監管' };
+const TOPIC_FEW = 5;
+function Topic({ topic }) {
+  const news = useSelector((s) => s.radar.review.news).filter((n) => n.topic === topic);
+  const [all, setAll] = useState(false);
+  return (
+    <Card size="small" title={TOPICS[topic]}>
+      <List size="small" dataSource={all ? news : news.slice(0, TOPIC_FEW)} rowKey="key" locale={{ emptyText: '目前沒有消息' }} renderItem={(n) => (
+        <List.Item>
+          <List.Item.Meta title={n.url ? <Typography.Link href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</Typography.Link> : n.title} description={`${clock.format(n.at)}｜${n.source}`} />
+        </List.Item>
+      )} />
+      {news.length > TOPIC_FEW && <Button type="link" size="small" aria-expanded={all} onClick={() => setAll(!all)}>{all ? '收起' : `看另外 ${news.length - TOPIC_FEW} 則`}</Button>}
+    </Card>
+  );
+}
+
+const SECTIONS = { glance: '重點', boards: '市場', mood: '加密情緒', flows: '台股籌碼', agenda: '行事曆', news: '消息' };
+const jumpTo = (id) => document.getElementById(id)?.scrollIntoView({ block: 'start' });
 function Review() {
-  const { gauges, mood, flows, news } = useSelector((s) => s.radar.review);
+  const { mood, flows, turnover20, otc } = useSelector((s) => s.radar.review);
+  const days = flows.filter((f) => f.total != null);
+  const total = (k) => signed(days.reduce((all, f) => all + f[k], 0), 1, '');
   return (
     <div className="review">
       <Brief />
-      <Card size="small" title="三大市場與總經" className="span">
-        <List dataSource={gauges} rowKey="key"
-          header={<div className="row gauge head" aria-hidden="true"><span>指標</span><span className="end">收盤</span><span className="end">1 日</span><span className="end wide">5 日</span><span className="end">20 日</span></div>}
-          renderItem={(g) => (
-            <List.Item className="flat">
-              <div className="row gauge">
-                <span className="who"><b>{g.name}</b> <span className="muted small">{day(g.date)}</span></span>
-                <span className="end"><span className="sr">收盤 </span>{num(g.close, g.digits)}{g.unit}</span>
-                <span className="end"><Move label="1 日" value={g.chg} digits={g.unit ? 1 : 2} unit={g.moveUnit} /></span>
-                <span className="end wide"><Move label="5 日" value={g.chg5} digits={g.unit ? 1 : 2} unit={g.moveUnit} /></span>
-                <span className="end"><Move label="20 日" value={g.chg20} digits={g.unit ? 1 : 2} unit={g.moveUnit} /></span>
-                {g.live != null && <small className="muted full">{clock.format(Date.parse(g.liveAt))} 價格 {price(g.live)}，24 小時 <Move value={g.live24} /></small>}
-              </div>
-            </List.Item>
-          )} />
-      </Card>
-      <Card size="small" title={`加密貨幣情緒${mood.at ? `（${clock.format(Date.parse(mood.at))}）` : ''}`} className="span">
+      <nav className="jump span" aria-label="這一頁的段落">
+        {Object.entries(SECTIONS).map(([id, label]) => <Button key={id} size="small" autoInsertSpace={false} onClick={() => jumpTo(`review-${id}`)}>{label}</Button>)}
+      </nav>
+      <div className="span" id="review-glance"><Glance /></div>
+      <div className="span pair" id="review-boards"><Boards /></div>
+      <Card size="small" title={`加密貨幣情緒${mood.at ? `（${clock.format(Date.parse(mood.at))}）` : ''}`} className="span" id="review-mood">
         <div className="regime">
           <Statistic title="恐懼與貪婪指數" value={mood.fear ?? '—'} suffix={<span className="small">{fearText(mood.fear)}{mood.fearWeek != null && `，7 日前 ${mood.fearWeek}`}</span>} />
           <Statistic title="總市值" value={mood.cap == null ? '—' : num(mood.cap / 1e12)} suffix={<span className="small">兆美元 <Move value={mood.capChg} /></span>} />
           <Statistic title="比特幣市占率" value={mood.btc ?? '—'} suffix={mood.btc == null ? '' : '%'} />
           <Statistic title="比特幣資金費率（每 8 小時）" value={signed(mood.funding, 4)} />
         </div>
+        {mood.fear != null && (
+          <div className="fear" aria-hidden="true">
+            <div>{mood.fearWeek != null && <i className="was" style={{ left: `${mood.fearWeek}%` }} />}<i style={{ left: `${mood.fear}%` }} /></div>
+            <p className="muted small"><span>0 極度恐懼</span><span>實心是最新，空心是 7 日前</span><span>極度貪婪 100</span></p>
+          </div>
+        )}
       </Card>
-      <Card size="small" title="台股籌碼（億元）" className="span">
+      <Card size="small" title="台股籌碼（億元）" className="span" id="review-flows">
         <List dataSource={flows} rowKey="date" locale={{ emptyText: '目前沒有資料' }}
           header={<div className="row flow head" aria-hidden="true"><span>日期</span><span className="end">外資</span><span className="end">投信</span><span className="end">自營商</span><span className="end wide">成交值</span><span className="end">外資期貨（口）</span></div>}
           renderItem={(f) => (
@@ -1441,20 +2565,183 @@ function Review() {
               </div>
             </List.Item>
           )} />
+        <p className="muted small">
+          {days.length > 1 && `近 ${days.length} 日合計：外資 ${total('foreign')}、投信 ${total('trust')}、自營商 ${total('dealer')}。`}
+          {turnover20 != null && `成交值 20 日均值 ${num(turnover20, 0)}。`}
+          {otc && `上櫃 ${day(otc.date)}：外資 ${signed(otc.foreign, 1, '')}、投信 ${signed(otc.trust, 1, '')}、自營商 ${signed(otc.dealer, 1, '')}。`}
+        </p>
       </Card>
       <Agenda />
-      <Card size="small" title="消息">
-        <List dataSource={news} rowKey="key" locale={{ emptyText: '目前沒有消息' }} renderItem={(n) => (
-          <List.Item>
-            <List.Item.Meta title={n.url ? <Typography.Link href={n.url} target="_blank" rel="noopener noreferrer">{n.title}</Typography.Link> : n.title} description={`${clock.format(n.at)}｜${n.source}`} />
-          </List.Item>
-        )} />
-      </Card>
+      <div className="span pair" id="review-news">{Object.keys(TOPICS).map((topic) => <Topic key={topic} topic={topic} />)}</div>
     </div>
   );
 }
 
+/* ========== 畫面：候選成績 ========== */
+const INDEX_NAMES = { tw: '加權指數', us: 'S&P 500', crypto: '比特幣' };
+const TRACK_ROWS = 20;
+function Track() {
+  const { market } = useSelector(selectUi);
+  const days = useSelector((s) => s.radar.tracks[market]) || [];
+  const lost = useSelector((s) => s.radar.lost.includes('macro'));
+  const summary = trackSummary(days);
+  const index = INDEX_NAMES[market];
+  let lead = '還沒有紀錄。每日更新第一次執行後，就會從那一天開始記。';
+  if (lost) lead = '這次沒有載入候選紀錄。';
+  else if (days.length) lead = `${MARKETS[market]}從 ${fullDay(last(days).d)} 開始記錄，目前有 ${days.length} 份名單${summary[0].lists ? `，其中 ${summary[0].lists} 份已滿 ${HOLDS[0]} 個交易日` : `。滿 ${HOLDS[0]} 個交易日後會出現第一筆成績`}。`;
+  return (
+    <>
+      <p className="gap">{lead}</p>
+      {days.length > 0 && (
+        <>
+          <div className="tracks">
+            {summary.map((r) => (
+              <Card key={r.hold} size="small" title={`${r.hold} 個交易日後`}>
+                {!r.lists ? <p className="muted small">還沒有滿 {r.hold} 個交易日的名單。</p> : (
+                  <>
+                    <div className="regime">
+                      <Statistic title="候選股平均" value={signed(r.avg, 1)} />
+                      <Statistic title={`同期${index}`} value={signed(r.index, 1)} />
+                      <Statistic title="差距" value={signed(r.edge, 1, '')} suffix={<span className="small">個百分點</span>} />
+                      <Statistic title="上漲的比例" value={num(r.win, 0)} suffix={r.win == null ? '' : '%'} />
+                    </div>
+                    <p className="muted small">{r.lists} 份名單、共 {num(r.names, 0)} 檔次，其中 {num(r.better, 0)}% 的名單贏過大盤。</p>
+                  </>
+                )}
+              </Card>
+            ))}
+          </div>
+          <Card size="small" title="每天記下的名單" className="gap">
+            <List dataSource={days.slice(0, TRACK_ROWS)} rowKey="d"
+              header={<div className="row track head" aria-hidden="true"><span>日期</span><span className="end">檔數</span>{HOLDS.map((h) => <span key={h} className="end">{h} 日後</span>)}</div>}
+              renderItem={(r) => (
+                <List.Item className="flat">
+                  <div className="row track">
+                    <b>{day(r.d)}</b><span className="end"><span className="sr">檔數 </span>{r.n}</span>
+                    {HOLDS.map((h) => <span key={h} className="end">{r[`a${h}`] == null ? <span className="muted">未滿</span> : <><Move label={`${h} 日後`} value={r[`a${h}`]} digits={1} /><small className="muted">大盤 {signed(r[`b${h}`], 1)}</small></>}</span>)}
+                  </div>
+                </List.Item>
+              )} />
+          </Card>
+        </>
+      )}
+      <ul className="muted small notes">
+        <li>每天更新後，把當天的候選名單與收盤記下來，之後不再改動，滿 {HOLDS.join('、')} 個交易日就和{index}比較一次。</li>
+        <li>紀錄從這個功能上線那天開始，不會往前補，因為事後重做的名單會用到今天的股票池。之後大跌或離開股票池的個股也算在內。</li>
+        <li>沒有計入股利、手續費與稅。過去的成績不代表之後也會一樣。</li>
+      </ul>
+    </>
+  );
+}
+
 /* ========== 畫面：個股 ========== */
+const AMOUNTS = { tw: '例如 10,000', us: '例如 300', crypto: '例如 300' };
+// 進場與停損留空時，用最新收盤與停損參考
+function PositionSize({ stock: s }) {
+  const dispatch = useDispatch();
+  const risk = useSelector((x) => x.ui.risk[s.market]);
+  const [entry, setEntry] = useState('');
+  const [stop, setStop] = useState('');
+  const unit = UNITS[s.market];
+  const money = (v) => `${v.toLocaleString('zh-TW', { maximumFractionDigits: v >= 1000 ? 0 : 2 })} ${unit}`;
+  const [amount, from, to] = [risk, entry, stop].map(costOf);
+  const size = positionSize({ risk: amount, entry: from ?? s.close, stop: to ?? s.stop, goal: s.target, market: s.market });
+  const fields = [
+    ['risk', `這筆最多願意虧（${unit}）`, risk, (v) => dispatch(setRisk({ [s.market]: v })), AMOUNTS[s.market]],
+    ['entry', '進場價', entry, setEntry, `收盤 ${price(s.close)}`],
+    ['stop', '停損價', stop, setStop, `停損參考 ${price(s.stop)}`],
+  ];
+  let note = null;
+  if ([amount, from, to].includes(undefined)) note = '請填大於 0 的數字。';
+  else if (size.state === 'blank') note = '填入金額後，這裡會列出最多幾股、需要多少資金。';
+  else if (size.state === 'above') note = '停損價要低於進場價。';
+  else if (size.state === 'small') note = `金額不夠買 1 股：每股到停損就差 ${money(size.each)}。`;
+  let count = '';
+  if (size.state === 'ok') {
+    count = s.market === 'crypto' ? `${size.count.toLocaleString('zh-TW', { maximumFractionDigits: 8 })} ${s.symbol}` : `${num(size.count, 0)} 股`;
+    if (s.market === 'tw') count += size.count < 1000 ? '（零股）' : `（${num(Math.floor(size.count / 1000), 0)} 張${size.count % 1000 ? `又 ${size.count % 1000} 股` : ''}）`;
+  }
+  return (
+    <section className="stack">
+      <Typography.Title level={5}>部位試算</Typography.Title>
+      <div className="manual">
+        {fields.map(([id, label, value, change, hint]) => (
+          <div key={id}>
+            <label htmlFor={`size-${id}`}>{label}</label>
+            <Input id={`size-${id}`} value={value} inputMode="decimal" autoComplete="off" maxLength={14} placeholder={hint} onChange={(e) => change(e.target.value)} />
+          </div>
+        ))}
+      </div>
+      <div role="status">
+        {note ? <p className="muted small">{note}</p> : (
+          <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
+            { key: 'count', label: '最多', children: <b>{count}</b> },
+            { key: 'cost', label: '需要資金', children: money(size.cost) },
+            { key: 'loss', label: '碰到停損約虧', children: money(size.loss) },
+            ...(size.gain == null ? [] : [{ key: 'gain', label: '到目標參考約賺', children: `${money(size.gain)}（賺賠比 ${num(size.ratio, 1)} 比 1）` }]),
+          ]} />
+        )}
+      </div>
+      <p className="muted small">只是把數字相除，沒有計入手續費與稅，跳空時虧損可能更大，也不是買賣建議。</p>
+    </section>
+  );
+}
+
+const CHIP_ROWS = 10;
+function Chips({ stock: s }) {
+  const held = useSelector((x) => x.radar.chips[s.symbol]);
+  const bars = useSelector((x) => x.radar.closes[s.key]);
+  const lost = useSelector((x) => x.radar.lost.includes('macro'));
+  const rows = useMemo(() => chipsOf(held, bars), [held, bars]);
+  if (!rows.length) return <p className="muted small">{lost ? '籌碼的資料暫時無法讀取。' : '沒有這檔股票的籌碼資料。'}</p>;
+  const sum5 = chipSummary(rows);
+  const lots = (v) => <Move value={v} digits={0} unit=" 張" />;
+  const side = (key, label) => {
+    const { lots: net, share, streak } = sum5[key];
+    return { key, label, children: <>{lots(net)}<span className="muted small">{share != null && `　占成交量 ${num(Math.abs(share), 1)}%`}{Math.abs(streak) > 1 && `，連 ${Math.abs(streak)} 天${streak > 0 ? '買超' : '賣超'}`}</span></> };
+  };
+  const moved = (v) => (v == null ? '' : `　${sum5.span} 日 ${signed(v, 0, '')}`);
+  const cells = [['foreign', '外資'], ['trust', '投信'], ['dealer', '自營商'], ['total', '合計', 'wide']];
+  return (
+    <>
+      <p className="muted small">{sum5.days > 0 && `買賣超是近 ${sum5.days} 個交易日合計，到 ${day(sum5.date)}。`}{sum5.marginDate ? `融資融券到 ${day(sum5.marginDate)}。` : '這檔不能融資融券，或還沒有資料。'}單位是張。</p>
+      <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
+        ...(sum5.days ? [side('foreign', '外資'), side('trust', '投信'), side('dealer', '自營商'), side('total', '三大法人合計')] : []),
+        ...(sum5.long == null ? [] : [
+          { key: 'long', label: '融資餘額', children: <>{num(sum5.long, 0)}<span className="muted small">{moved(sum5.longChg)}</span></> },
+          { key: 'short', label: '融券餘額', children: <>{num(sum5.short, 0)}<span className="muted small">{moved(sum5.shortChg)}{sum5.ratio != null && `，券資比 ${num(sum5.ratio, 1)}%`}</span></> },
+        ]),
+      ]} />
+      <List size="small" dataSource={rows.slice(0, CHIP_ROWS)} rowKey="date"
+        header={<div className="row chip head" aria-hidden="true"><span>日期</span><span className="end wide">漲跌</span>{cells.map(([k, label, c = '']) => <span key={k} className={`end ${c}`}>{label}</span>)}<span className="end">融資</span><span className="end wide">融券</span></div>}
+        renderItem={(r) => (
+          <List.Item className="flat">
+            <div className="row chip">
+              <b>{day(r.date)}</b><span className="end wide"><Move label="漲跌" value={r.chg} /></span>
+              {cells.map(([k, label, c = '']) => <span key={k} className={`end ${c}`}><Move label={label} value={r[k]} digits={0} unit="" /></span>)}
+              <span className="end"><span className="sr">融資 </span>{num(r.long, 0)}</span><span className="end wide"><span className="sr">融券 </span>{num(r.short, 0)}</span>
+            </div>
+          </List.Item>
+        )} />
+    </>
+  );
+}
+
+// 這個市場整份沒有載入時，不能說成「沒有公布」
+function DateList({ stock: s }) {
+  const { dividends, results } = useSelector((x) => x.radar.dates);
+  const { next, result, past: [latest] } = useDates(s);
+  const text = (x) => `${fullDay(x.day)} ${dividendName(x)}${cashOf(x, s.market)}`;
+  let report = '—';
+  if (result) report = `${fullDay(result.day)}${result.estimate ? '（預估）' : ''}`;
+  else if (results.markets.includes(s.market)) report = '60 天內沒有公布';
+  let dividend = '—';
+  if (next) dividend = text(next);
+  else if (latest) dividend = `上次 ${text(latest)}`;
+  else if (dividends.markets.includes(s.market)) dividend = '近一年沒有';
+  return <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }} items={[{ key: 'report', label: '財報或法說會', children: report }, { key: 'dividend', label: '除權息日', children: dividend }]} />;
+}
+
 function Ratings({ stock }) {
   const r = useSelector((s) => s.radar.ratings[stock.key]);
   const lost = useSelector((s) => s.radar.lost.includes('ratings'));
@@ -1501,6 +2788,7 @@ function StockDrawer() {
           </Flex>
           {s.market === 'crypto' && <LiveBar stock={s} />}
           <BanNotice stock={s} />
+          <DateNotice stock={s} />
           <PriceChart key={s.key} series={s.series} />
           <Descriptions title="參考價位與指標" size="small" bordered column={{ xs: 1, sm: 2 }} items={[
             { key: 'stop', label: '停損（2 倍 ATR）', children: off(s.stop) },
@@ -1514,6 +2802,9 @@ function StockDrawer() {
             { key: 'rs20', label: '20 日相對基準', children: <Move value={s.rs20} digits={1} unit=" 個百分點" /> },
             { key: 'rs60', label: '60 日相對基準', children: <Move value={s.rs60} digits={1} unit=" 個百分點" /> },
           ]} />
+          {s.market !== 'crypto' && <DateList stock={s} />}
+          <PositionSize key={`size ${s.key}`} stock={s} />
+          {s.market === 'tw' && <section className="stack"><Typography.Title level={5}>個股籌碼</Typography.Title><Chips stock={s} /></section>}
           <List size="small" header={<Flex justify="space-between"><b>評分明細</b><b>{s.score} 分</b></Flex>} dataSource={RULES} rowKey={([, label]) => label}
             renderItem={([part, label, max], i) => (
               <List.Item extra={<span className={s.hits[i] ? '' : 'muted'}>{s.hits[i] ? signed(max, 0, '') : 0}{max > 0 && <span className="muted"> / {max}</span>}</span>}>
@@ -1528,11 +2819,16 @@ function StockDrawer() {
 }
 
 /* ========== 畫面：主程式 ========== */
+function WatchLabel() {
+  const count = useSelector(selectNews).length;
+  return <>自選股{count > 0 && <span className="count" title={`${count} 檔有變化`}>{count}<span className="sr"> 檔有變化</span></span>}</>;
+}
 const TABS = [
-  { key: 'radar', label: '波段選股', children: <><Regime /><Screener /></> },
-  { key: 'watch', label: '自選股', children: <Watch /> },
-  { key: 'groups', label: '族群強弱', children: <><Regime /><Groups /></> },
+  { key: 'radar', label: '波段選股', children: <><WatchNews /><Regime /><Changes /><Screener /></> },
+  { key: 'watch', label: <WatchLabel />, children: <Watch /> },
+  { key: 'groups', label: '族群權值', children: <><Regime /><WeightMap /><Groups /></> },
   { key: 'review', label: '每日覆盤', children: <Review /> },
+  { key: 'track', label: '候選成績', children: <Track /> },
 ];
 
 function App() {
@@ -1540,6 +2836,8 @@ function App() {
   const { status, error, lost, loadedAt } = useSelector((s) => s.radar);
   const { tab, open } = useSelector(selectUi);
   const coins = useSelector(selectCoins);
+  const settled = useSelector(selectSettled);
+  const bans = useSelector(selectBans);
   const ready = loadedAt > 0;
   const loading = status === 'loading' || status === 'idle';
   useEffect(() => {
@@ -1549,10 +2847,24 @@ function App() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [dispatch]);
   useEffect(() => (ready ? dispatch(followPrices(coins.split(','))) : undefined), [dispatch, ready, coins]);
+  // 第一次看到的自選股先記下現在的樣子，之後有變化才提示
+  useEffect(() => { if (ready) dispatch(keepSeen()); }, [dispatch, ready, settled, bans]);
+  // 上次有登入的話，一開始就載入登入元件。回到頁面或重新連上網路時，看看別的裝置有沒有改過
+  useEffect(() => {
+    const refresh = () => dispatch(refreshAccount());
+    refresh();
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [dispatch]);
   // 同一個瀏覽器開了兩個分頁時，跟著另一頁的修改
   useEffect(() => {
     const onStorage = (e) => {
-      if (e.key === WATCH_KEY || e.key === null) dispatch(setWatch({ list: readWatch(readStored(WATCH_KEY)) }));
+      if ([WATCH_KEY, MINE_KEY, null].includes(e.key)) dispatch(followStorage());
+      if (e.key === SEEN_KEY) dispatch(setSeen(readSeen(readStored(SEEN_KEY))));
       if (e.key === BRIEF_KEY || e.key === null) dispatch(setBrief(readManual(readStored(BRIEF_KEY), taipeiDay())));
     };
     window.addEventListener('storage', onStorage);
@@ -1595,6 +2907,8 @@ button{font:inherit;color:inherit}
 .sr,.lab{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .wrap{max-width:1200px;margin:0 auto;padding-inline:clamp(16px,3vw,32px)}
 .gap{margin-top:20px}
+[role=tabpanel]>.gap:first-child{margin-top:0}
+.watch-news+*{margin-top:20px}
 p{margin:0}
 .star{flex:none;align-self:stretch;width:40px;min-height:44px;padding:0;border:0;border-radius:8px;background:none;color:var(--muted);font-size:18px;cursor:pointer}
 .star:hover,.star[aria-pressed=true]{color:var(--star)}
@@ -1604,6 +2918,15 @@ p{margin:0}
 .toast{position:fixed;z-index:900;left:50%;bottom:20px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px)}
 .toast .note{padding:8px 8px 8px 16px;border-radius:12px;background:${t.colorBgElevated};box-shadow:${t.boxShadowSecondary}}
 .live-note{margin-block:12px}
+.warn{color:var(--star)}
+.count{display:inline-block;min-width:18px;margin-left:6px;padding:0 5px;border-radius:9px;background:var(--accent);color:${dark ? '#000' : '#fff'};font-size:12px;line-height:18px;text-align:center}
+.account .ant-card-body{display:grid;gap:8px}
+.mail{overflow-wrap:anywhere}
+.push{margin-left:auto}
+.stack{display:grid;gap:12px}
+.stack h5.ant-typography{margin:0}
+.keep{white-space:nowrap}
+.inline.ant-btn{height:auto;padding:0}
 .notes{margin:16px 0 0;padding-left:20px}
 .band{background:#0e2238;color:#fff;padding-block:16px;--up:#ff8d8f;--down:#5bd797;--accent:#ffb020}
 .band h1{margin:0 0 12px;font-size:22px;line-height:1.3}
@@ -1618,7 +2941,7 @@ p{margin:0}
 .regime,.regime .ant-card-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px 24px}
 .ant-card.regime{display:block}
 .regime .ant-statistic-content{font-size:20px;line-height:1.4}
-.filters{margin-block:16px 12px}
+.filters{margin-block:16px 12px;scroll-margin-top:12px}
 .field{width:190px}
 .ant-list .ant-list-item{flex-wrap:nowrap}
 .ant-list .ant-list-item.flat{padding:0}
@@ -1640,8 +2963,18 @@ button.row:hover{background:var(--hover)}
 .row.watch .who{overflow:visible;overflow-wrap:anywhere}
 .cost input,input.cost{text-align:right}
 .row.group{grid-template-columns:minmax(0,1fr) minmax(80px,1.4fr) 110px 90px 90px}
-.row.gauge{grid-template-columns:minmax(0,1.8fr) repeat(4,minmax(0,1fr))}
+.row.news{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 110px;min-height:48px}
+.what{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.changes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:0 16px}
+.row.change{grid-template-columns:minmax(0,1fr) auto;min-height:52px}
+.row.board{grid-template-columns:minmax(0,1fr) 92px 112px;padding-inline:0}
+.row.board+.row.board,.row.news+.row.news{border-top:1px solid var(--line);border-radius:0}
 .row.flow{grid-template-columns:64px repeat(5,minmax(0,1fr))}
+.row.track{grid-template-columns:64px 64px repeat(3,minmax(0,1fr))}
+.row.chip{grid-template-columns:52px repeat(7,minmax(0,1fr));gap:4px 8px;min-height:44px}
+.row.chip.head,.row.track.head{min-height:0}
+.tracks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin-top:16px}
+.tracks .regime{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:8px}
 .who{overflow:hidden;text-overflow:ellipsis}
 .spark{display:block;width:100%;height:32px}
 .spark path{fill:none;stroke:var(--line-close);stroke-width:1.5;vector-effect:non-scaling-stroke}
@@ -1652,9 +2985,52 @@ button.row:hover{background:var(--hover)}
 .diverge{position:relative;height:8px;background:linear-gradient(var(--line),var(--line)) center/1px 100% no-repeat}
 .diverge i{position:absolute;top:0;height:100%;border-radius:2px;background:currentColor}
 .diverge i.up{left:50%}.diverge i.down{right:50%}
+.map,.map-key{--u1:#7d2a2f;--u2:#a5292f;--u3:#d2272b;--d1:#24664d;--d2:#1d7750;--d3:#11884e;--z:#46515e;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.map{position:relative;height:clamp(460px,48vw,600px);border-radius:12px;background:#0e2238;color:#fff}
+.map button{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;padding:0;border:0;border-radius:4px;background:var(--z);line-height:1.3;white-space:nowrap;cursor:pointer}
+.map .name{font-weight:600;white-space:pre-line;text-align:center}
+.map button:not(.map-head):hover{filter:brightness(1.18);box-shadow:inset 0 0 0 2px #fff}
+.map .more{background:#ffffff14;color:#c3d0de}
+.map .map-head{flex-direction:row;justify-content:flex-start;gap:7px;padding:0 3px;background:none;color:#dbe4ee;font-size:13px;font-weight:600}
+.map-head span{overflow:hidden;text-overflow:ellipsis}
+.map-head small{color:#a9b8c8;font-weight:400}
+.map-head:hover span{text-decoration:underline}
+.map .map-head:focus-visible{outline-color:#ffb020;outline-offset:-2px}
+.map .u1,.map-key .u1{background:var(--u1)}.map .u2,.map-key .u2{background:var(--u2)}.map .u3,.map-key .u3{background:var(--u3)}
+.map .d1,.map-key .d1{background:var(--d1)}.map .d2,.map-key .d2{background:var(--d2)}.map .d3,.map-key .d3{background:var(--d3)}
+.map-tip{position:absolute;z-index:3;display:grid;width:240px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:${t.colorBgElevated};color:${t.colorText};box-shadow:${t.boxShadowSecondary};pointer-events:none;font-variant-numeric:tabular-nums}
+.map-line{display:flex;justify-content:space-between;gap:12px;white-space:nowrap}
+.map-line>.muted{overflow:hidden;text-overflow:ellipsis}
+.map-bar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-end;justify-content:space-between;margin-block:8px 4px}
+.map-key{display:flex;gap:2px;padding-bottom:20px;line-height:12px}
+.map-key i{position:relative;width:34px;height:12px;background:var(--z);font-style:normal}
+.map-key>span{margin-inline:4px}
+.map-key i span{position:absolute;top:15px;right:-1px;transform:translateX(50%);font-size:12px;white-space:nowrap}
+.map-key .z span{right:50%}
 .review{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .review .span{grid-column:1/-1}
-.brief{display:grid;gap:16px;justify-items:start}
+.review [id]{scroll-margin-top:56px}
+.ant-tabs,.ant-tabs-content-holder{overflow:visible}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.jump{position:sticky;z-index:5;top:0;display:flex;gap:8px;overflow-x:auto;margin-inline:-4px;padding:8px 4px;background:${t.colorBgLayout}}
+.glance{display:grid;margin:0}
+.glance>div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:4px 16px;padding-block:10px;border-top:1px solid var(--line)}
+.glance>div:first-child{padding-top:0;border-top:0}
+.glance dt{font-weight:600}
+.glance dd{margin:0;line-height:1.75;font-variant-numeric:tabular-nums}
+.agenda{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px 32px;margin-top:12px}
+.agenda ul{display:grid;gap:8px;margin:6px 0 0;padding:0;list-style:none}
+.agenda li{display:grid;grid-template-columns:42px auto minmax(0,1fr);gap:0 6px;align-items:baseline}
+.agenda li .ant-tag{margin:0}
+.agenda li small{display:block}
+.agenda .past{color:var(--muted)}
+.agenda .today>b{color:var(--accent)}
+.fear{max-width:520px;margin-top:16px}
+.fear>div{position:relative;height:8px;border-radius:4px;background:var(--fill)}
+.fear i{position:absolute;top:50%;width:14px;height:14px;border:2px solid ${t.colorBgContainer};border-radius:50%;background:var(--accent);transform:translate(-50%,-50%)}
+.fear .was{border-color:var(--accent);background:${t.colorBgContainer}}
+.fear p{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
+.brief{display:grid;gap:16px;justify-items:start;margin-top:16px}
 .brief>*{min-width:0;max-width:100%}
 .brief>.manual,.brief>textarea{width:100%}
 .manual{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px 24px}
@@ -1696,7 +3072,7 @@ footer p{margin:0 0 8px}
 .field{flex:1 1 calc(50% - 6px);width:auto;min-width:0}
 .ant-pagination{--ant-pagination-item-spacing-actual:4px;flex-wrap:wrap;row-gap:8px}
 .ant-pagination .ant-pagination-total-text{flex:0 0 100%;margin:0;text-align:center}
-.review{grid-template-columns:minmax(0,1fr)}
+.review,.pair{grid-template-columns:minmax(0,1fr)}
 .row.stock,.row.stock.crypto{grid-template-columns:minmax(0,1fr) 112px}
 .row.stock .spark,.ant-list-header:has(.row.stock){display:none}
 .row.stock .setup{grid-column:1}.row.stock .score{grid-column:2/-1}
@@ -1705,7 +3081,15 @@ footer p{margin:0 0 8px}
 .row.watch{grid-template-columns:repeat(2,minmax(0,1fr))}
 .row.group{grid-template-columns:minmax(0,1fr) 88px 72px}
 .row.group .diverge,.row.group.head span:nth-child(2){display:none}
-.row.gauge{grid-template-columns:minmax(0,1.36fr) minmax(0,1.2fr) minmax(0,.92fr) minmax(0,1fr);gap:4px 8px}
+.row.news{grid-template-columns:minmax(0,1fr) 96px}
+.row.news .what{grid-row:2;grid-column:1/-1}
+.row.board{grid-template-columns:minmax(0,1fr) 60px 92px;gap:4px 10px}
+.row.track{grid-template-columns:44px 36px repeat(3,minmax(0,1fr));gap:4px 8px}
+.row.track small{font-size:12px;white-space:nowrap}
+.ant-tabs .ant-tabs-nav .ant-tabs-tab+.ant-tabs-tab{margin-left:14px}
+.row.chip{grid-template-columns:44px repeat(3,minmax(0,1fr)) minmax(0,1.1fr)}
+.glance>div{grid-template-columns:minmax(0,1fr)}
+.map{height:700px}
 .row.flow{grid-template-columns:44px repeat(3,minmax(0,1fr)) minmax(0,1.15fr);gap:4px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

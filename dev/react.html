@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/react/public/icon.svg">
+<title>波段雷達（本機預覽）</title>
+</head>
+<body>
+<div id="root"><p id="wait" style="padding:24px;font-family:system-ui">載入套件中，第一次約需十幾秒…</p></div>
+<script>
+// 不安裝 Node.js 就能預覽 react/src/index.js：套件從 esm.sh 載入，版本和 react/yarn.lock 相同，在瀏覽器裡轉譯。
+// 行情讀 data/，帳號與資料庫是假的，見 dev/react-stub.js。只供本機預覽，發布用的是 google/assemble.sh 建置的檔案。
+(async () => {
+  const say = (e) => { document.body.innerHTML = '<pre style="padding:24px;white-space:pre-wrap"></pre>'; document.querySelector('pre').textContent = `預覽沒有成功：${e.stack || e}`; };
+  try {
+    const lock = await (await fetch('/react/yarn.lock')).text();
+    const at = (name) => {
+      const found = lock.split('\n\n').find((x) => x.trimStart().replace('"', '').startsWith(`${name}@`));
+      return `https://esm.sh/${name}@${found.match(/version "(.+?)"/)[1]}`;
+    };
+    const shared = '?external=react,react-dom';
+    const map = document.createElement('script');
+    map.type = 'importmap';
+    map.textContent = JSON.stringify({ imports: {
+      react: at('react'), 'react/jsx-runtime': `${at('react')}/jsx-runtime?external=react`,
+      'react-dom': `${at('react-dom')}?external=react`, 'react-dom/client': `${at('react-dom')}/client${shared}`,
+      antd: `${at('antd')}${shared}&bundle`, 'antd/locale/zh_TW': `${at('antd')}/locale/zh_TW${shared}&bundle`, // 不打包的話，esm.sh 會漏掉一個匯出
+      'react-redux': at('react-redux') + shared, '@reduxjs/toolkit': at('@reduxjs/toolkit') + shared,
+      'axios-real': at('axios'), axios: '/dev/react-stub.js',
+      ...Object.fromEntries(['app', 'auth'].map((x) => [`https://www.gstatic.com/firebasejs/13.5.1/firebase-${x}.js`, '/dev/react-stub.js'])),
+    } });
+    document.head.append(map);
+    const { transform } = (await import('https://esm.sh/@babel/standalone@7')).default;
+    const source = (await (await fetch('/react/src/index.js')).text()).replaceAll('process.env.REACT_APP_FIREBASE_PROJECT', "'demo'");
+    const { code } = transform(source, { filename: 'index.js', presets: [['react', { runtime: 'automatic' }]] });
+    await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  } catch (e) { say(e); }
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// Model｜處置股、自選股與加密貨幣現價。只做計算，不碰畫面，也不連線、不存檔。
+// Model｜處置股、自選股（含變化提示與帳號同步的合併規則）、加密貨幣現價。只做計算，不碰畫面，也不連線、不存檔。
 (() => {
   const {L} = App.i18n, E = App.model.engine;
   const arr = (v) => (typeof v === 'string' ? JSON.parse(v) : v || []), key = (r) => `${r.market}|${r.symbol}`;
@@ -52,6 +52,44 @@
     });
   }
 
+  // ---------- 上次看過之後的變化 ----------
+  // seen 是上次看過時每一檔的樣子。一律用收盤比，現價來回跳動不會一直提示
+  // bans 是 null 表示處置名單沒有載入，這時沿用上次記下的
+  const shot = (w, ban) => ({day: w.date, state: w.state, setup: w.row.setup, ban: !!ban}), banned = (w, bans) => (w.market === 'tw' && bans ? bans.find((q) => q.symbol === w.symbol && q.active) : null);
+  function news(rows, seen, bans) {
+    return rows.flatMap((w) => {
+      const was = seen[w.key], ban = banned(w, bans); if (!was || !w.row) return [];
+      const now = shot(w, ban), what = [...(now.state !== was.state && ['stop', 'goal'].includes(now.state) ? [{what: now.state}] : []), ...(now.setup !== was.setup ? [{what: 'setup', from: was.setup, to: now.setup}] : []), ...(now.ban && !was.ban ? [{what: 'ban', to: ban.to}] : [])];
+      return what.length ? [{...w, since: was.day, what}] : [];
+    });
+  }
+  // 沒有變化的（和第一次看到的）直接記成現在的樣子；有變化的留到使用者按「知道了」。讀不到資料的保留原樣，移除的不再記
+  function settle(rows, seen, bans, all) {
+    const open = new Set(all ? [] : news(rows, seen, bans).map((w) => w.key));
+    return Object.fromEntries(rows.flatMap((w) => { const now = w.row && !open.has(w.key) ? shot(w, bans ? banned(w, bans) : seen[w.key]?.ban) : seen[w.key]; return now ? [[w.key, now]] : []; }));
+  }
+  const parseSeen = (text) => { try { const o = JSON.parse(text || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => v && typeof v.state === 'string' && typeof v.setup === 'string')) : {}; } catch { return {}; } };
+
+  // ---------- 帳號同步 ----------
+  // 每個動作只描述改了什麼，套在帳號裡最新的清單上，兩台裝置同時開著也不會互相蓋掉
+  function apply(list, op) {
+    const at = list.findIndex((q) => key(q) === op.key);
+    if (op.type === 'drop') return at < 0 ? list : list.filter((q, i) => i !== at);
+    if (op.type === 'cost') return at < 0 ? list : list.map((q, i) => (i === at ? {...q, cost: op.cost} : q));
+    return at >= 0 || list.length >= MAX ? list : list.toSpliced(Math.min(op.at ?? list.length, list.length), 0, op.entry);
+  }
+  const parseOps = (v) => (Array.isArray(v) ? v : []).flatMap((o) => (o?.type === 'put' ? parse(JSON.stringify([o.entry])).map((entry) => ({type: 'put', id: o.id, key: key(entry), entry, at: Number.isInteger(o.at) && o.at >= 0 ? o.at : undefined})) : ['drop', 'cost'].includes(o?.type) && typeof o.key === 'string' ? [{type: o.type, id: o.id, key: o.key, ...(o.type === 'cost' ? {cost: num(o.cost)} : {})}] : []));
+  // 兩份清單之間差了哪些動作
+  function diff(from, to) {
+    const a = new Map(from.map((r) => [key(r), r])), b = new Map(to.map((r) => [key(r), r]));
+    return [...from.filter((r) => !b.has(key(r))).map((r) => ({type: 'drop', key: key(r)})), ...to.filter((r) => !a.has(key(r))).map((entry) => ({type: 'put', key: key(entry), entry})), ...to.filter((r) => a.has(key(r)) && a.get(key(r)).cost !== r.cost).map((r) => ({type: 'cost', key: key(r), cost: r.cost}))];
+  }
+  // 登入時把這台裝置的清單併進帳號：同一檔以帳號裡的為準，超過上限的留在裝置上
+  function merge(mine, local) {
+    const has = new Set(mine.map(key)), extra = local.filter((r) => !has.has(key(r))), room = Math.max(0, MAX - mine.length);
+    return {list: [...mine, ...extra.slice(0, room)], added: Math.min(extra.length, room), left: extra.slice(room)};
+  }
+
   // ---------- 報價 ----------
   // Binance 的 24 小時行情。漲跌是和 24 小時前比，不是和昨天收盤比
   const quotes = (list) => new Map(list.flatMap((q) => {
@@ -61,5 +99,5 @@
   // 台股與美股的盤中報價不能在這裡轉載，所以連到 Yahoo
   const quoteUrl = (r) => (r.market === 'tw' ? `https://tw.stock.yahoo.com/quote/${encodeURIComponent(r.symbol)}.${r.board === 'tpex' ? 'TWO' : 'TW'}` : r.market === 'us' ? `https://finance.yahoo.com/quote/${encodeURIComponent(r.symbol)}` : '');
 
-  App.model.watch = {key, today, disposals, listedOn, parse, entry, cost, follow, quotes, quoteUrl, MAX};
+  App.model.watch = {key, today, disposals, listedOn, parse, entry, cost, follow, news, settle, parseSeen, apply, parseOps, diff, merge, quotes, quoteUrl, MAX};
 })();

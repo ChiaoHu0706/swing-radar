@@ -166,6 +166,10 @@
       label(y(v), px(v)).style('font-weight', 600);
     }
 
+    // 除權息日：畫在價格區底部，那天的缺口不是下跌
+    const past = App.view.datesOf(me)?.past || [], ex = new Map();
+    for (const q of past) { const i = row.d.findIndex((d) => d >= q.day); if (i > from) { ex.set(i, q); svg.append('text').attr('x', X(i)).attr('y', PH + 9).attr('text-anchor', 'middle').style('font-weight', 600).text(L(q.type === '權' ? '權' : '息', 'D')); svg.append('line').attr('x1', X(i)).attr('x2', X(i)).attr('y1', PH - 8).attr('y2', PH - 2).style('stroke', 'var(--cds-text-secondary)'); } }
+
     // 副圖
     const subs = {
       kd: {title: L('KD（9, 3, 3）', 'Stochastic KD (9, 3, 3)'), dom: [0, 100], at: [20, 80], list: [['K', x.k, 0], ['D', x.dd, 1]]},
@@ -188,7 +192,7 @@
       at = Math.max(from, Math.min(N - 1, i));
       cross.style('visibility', 'visible').attr('transform', `translate(${X(at)},0)`);
       const chg = at ? 100 * (row.c[at] / row.c[at - 1] - 1) : null;
-      tip.replaceChildren(el('b', {textContent: DAY(day(row.d[at]))}), line(L('收盤', 'Close'), px(row.c[at])), line(L('漲跌', 'Change'), pct(chg, 2)), line(L('開盤', 'Open'), px(row.o[at])), line(L('最高', 'High'), px(row.h[at])), line(L('最低', 'Low'), px(row.l[at])), line(L('成交量', 'Volume'), d3.format(',d')(row.v[at])),
+      tip.replaceChildren(el('b', {textContent: DAY(day(row.d[at]))}), line(L('收盤', 'Close'), px(row.c[at])), line(L('漲跌', 'Change'), pct(chg, 2)), line(L('開盤', 'Open'), px(row.o[at])), line(L('最高', 'High'), px(row.h[at])), line(L('最低', 'Low'), px(row.l[at])), line(L('成交量', 'Volume'), d3.format(',d')(row.v[at])), ...(ex.has(at) ? [line(L({息: '除息', 權: '除權'}[ex.get(at).type] || '除權息', 'Ex-dividend'), ex.get(at).cash ? d3.format('.3~f')(ex.get(at).cash) : '')] : []),
         ...lines.map((q) => line(L(`${q.k} 日線`, `${q.k}-day`), px(q.a[at]), q.color)), ...subs.list.map(([t, a, c]) => line(t, num(a[at]), c == null ? null : dash.colors[c])));
       const tw = tip.offsetWidth, right = X(at) + 14 + tw < IW;
       tip.style.left = `${Math.max(0, right ? X(at) + 14 : X(at) - 14 - tw)}px`; tip.style.top = '8px'; tip.style.visibility = 'visible';

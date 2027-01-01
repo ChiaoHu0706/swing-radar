@@ -115,8 +115,8 @@ def fetch(only, first):
             bad[m] = s['reason'] if s else 'not reached'
         elif cloud.sha(body) != s['sha256']:
             bad[m] = 'the file is not the one that was checked'
-        # without it, lost sessions are not filled and an older day is not noticed
-        elif m in ('tw', 'us') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
+        # without it, lost sessions are not filled, an older day is not noticed and the record of the candidates (macro) would start over
+        elif m in ('tw', 'us', 'macro') and m not in first and not (cloud.DATA / 'last-good' / (m + '.json')).exists():
             bad[m] = 'the last good file could not be read back'
         else:
             good[m] = (s, body)

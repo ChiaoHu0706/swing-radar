@@ -29,7 +29,7 @@
         const r = i.set === 'macro' ? row(macro, i.key) : sets[i.set].find((q) => q.symbol === i.key);
         if (!r) return [];
         const b = i.set === 'macro' ? {d: arr(r.d), h: arr(r.h), l: arr(r.l), c: arr(r.c)} : r, now = i.set === 'crypto' ? row(macro, i.key) : null;
-        return [{key: i.key, market: i.market, name: i.name, en: i.en, unit: i.unit || '', ...stand(b, i.unit === '%'), live: now ? now.price : null, live24: now ? now.chg : null, at: now ? now.at : null}];
+        return [{key: i.key, market: i.market, name: i.name, en: i.en, unit: i.unit || '', ...stand(b, i.unit === '%'), trend: JSON.stringify(b.c.slice(-30)), live: now ? now.price : null, live24: now ? now.chg : null, at: now ? now.at : null}];
       });
     },
   });
@@ -143,7 +143,7 @@
     const names = new Map(all.map((r) => [`${r.market}|${r.symbol}`, r])), t = (s) => Date.parse(s), who = (r) => names.get(`${r.market}|${r.code}`);
     return [
       ...macro.filter((r) => r.kind === 'event').map((r) => ({key: r.symbol, ...(r.impact === 'Holiday' ? allDay(t(r.at), r.country === 'USD') : {at: t(r.at)}), type: r.impact === 'Holiday' ? 'holiday' : 'data', result: r.impact !== 'Holiday' && !!(r.forecast || r.previous), high: r.impact === 'High', zh: r.impact === 'Holiday' ? `${LAND[r.country]?.[0] || r.country}銀行假日（股市多半休市）` : `${LAND[r.country]?.[0] || r.country} ${EVENTS[r.title] || r.title}`, en: `${LAND[r.country]?.[1] || r.country} ${r.title}`, forecast: r.forecast, previous: r.previous})),
-      ...macro.filter((r) => r.kind === 'earnings').map((r) => ({key: r.symbol, ...allDay(t(r.at), r.market === 'us'), at: t(r.at), type: 'earnings', result: true, high: (who(r)?.weight ?? 0) >= 2, zh: `${who(r)?.name || r.code} ${r.code} ${r.market === 'tw' ? '法說會／財報' : '財報'}${r.estimate ? '（預估日期）' : ''}`, en: `${who(r)?.en || who(r)?.name || r.code} ${r.code} results${r.estimate ? ' (estimated date)' : ''}`})),
+      ...macro.filter((r) => r.kind === 'earnings').map((r) => ({key: r.symbol, ...allDay(t(r.at), r.market === 'us'), at: t(r.at), type: 'earnings', result: true, high: (who(r)?.weight ?? 0) >= 2, who: `${who(r)?.name || r.code} ${r.code}`, whoEn: who(r)?.en || who(r)?.name || r.code, estimate: !!r.estimate, zh: `${who(r)?.name || r.code} ${r.code} ${r.market === 'tw' ? '法說會／財報' : '財報'}${r.estimate ? '（預估日期）' : ''}`, en: `${who(r)?.en || who(r)?.name || r.code} ${r.code} results${r.estimate ? ' (estimated date)' : ''}`})),
       ...expiries(now).map((r) => ({...r, type: 'expiry', high: false})),
     ].filter((r) => r.at > now - 36 * HOUR && (r.at < now + 10 * DAY || r.key === 'fomc')).sort((a, b) => a.at - b.at)
       .map((r) => ({forecast: '', previous: '', ...r, when: r.at < now ? 'past' : r.at < now + 48 * HOUR ? 'soon' : 'later'}));

@@ -148,15 +148,63 @@ $script:sessions = @(20261230, 20261231); $r = Get-MacroFutures
 Test-That 'futures positions are read, one day earlier when today is not out' ($r.foreign[0] -eq -102910 -and $r.trust[0] -eq 100317 -and $r.dealer[0] -eq -3574 -and $asked[1] -match 'queryEndDate=2026/12/30') (ConvertTo-RowJson $r)
 Remove-Item function:Invoke-WebRequest
 
+# Institutions, margin, ex-dividend days and result dates per stock
+$pool = { $script:closes = [ordered]@{ tw = [ordered]@{ '2330' = 1.0; '5347' = 1.0; '9999' = 1.0 }; us = [ordered]@{ AAPL = 1.0 } }; $script:otcCodes = @{ '5347' = 1 } }; & $pool; $old = [ordered]@{}
+$cells = { param($n, $set) $a = @(0..($n - 1) | ForEach-Object { '0' }); foreach ($i in $set.Keys) { $a[$i] = $set[$i] }; '["' + ($a -join '","') + '"]' }
+$t86 = { param($day, $total) '{"stat":"OK","date":"' + $day + '","data":[' + (& $cells 19 @{ 0 = '2330'; 4 = '-1,500,400'; 7 = '400'; 10 = '2,000,000'; 11 = '-499,600'; 18 = $total }) + ',' + (& $cells 19 @{ 0 = '00878'; 4 = '9,000' }) + ']}' }
+$otcDay = { param($day) '{"tables":[{"date":"' + $day + '","data":[' + (& $cells 24 @{ 0 = '5347'; 10 = '3,000'; 13 = '-1,000'; 22 = '0'; 23 = '2,000' }) + ']}]}' }
+$script:sessions = @(20261230, 20261231); $answers = @{ 'T86`?date=20261230' = & $t86 '20261230' '400'; 'T86`?date=20261231' = & $t86 '20261231' '400'; 'dailyTrade*2026/12/30' = & $otcDay '115/12/30'; 'dailyTrade*2026/12/31' = & $otcDay '115/12/30' }
+$got = @{}; foreach ($r in (Get-MacroChips)) { $got[$r.code] = $r }
+Test-That 'net purchases are in lots, and a day counts once both exchanges have it' (($got['2330'].d -join ',') -eq '20261230' -and "$($got['2330'].foreign) $($got['2330'].trust) $($got['2330'].dealer)" -eq '-1500 2000 -500' -and "$($got['5347'].foreign) $($got['5347'].trust)" -eq '3 -1' -and "$($got['9999'].foreign)" -eq '0' -and $got.Count -eq 3) (ConvertTo-RowJson $got['2330'])
+$old = [ordered]@{ 'chip-2330' = [pscustomobject]@{ kind = 'chip'; code = '2330'; d = @(20261230); foreign = @(7); trust = @(8); dealer = @(9) } }; $answers = @{ 'T86`?date=20261231' = & $t86 '20261231' '400'; 'dailyTrade*2026/12/31' = & $otcDay '115/12/31' }
+$r = @(Get-MacroChips | Where-Object { $_.code -eq '2330' })[0]; Test-That 'only the sessions still missing are asked for' (($r.d -join ',') -eq '20261230,20261231' -and ($r.foreign -join ',') -eq '7,-1500') (ConvertTo-RowJson $r)
+$old = [ordered]@{}; $answers['T86`?date=20261231'] = & $t86 '20261231' '9,999'; $script:sessions = @(20261231); $why = Get-Why { Get-MacroChips }; Test-That 'institutions that do not add up are refused' ($why -match 'institutions of 2330 on 20261231 do not add up') $why
+$loan = { param($left) '{"stat":"OK","date":"20261231","tables":[{},{"data":[' + (& $cells 16 @{ 0 = '2330'; 2 = '100'; 3 = '40'; 4 = '10'; 5 = '1,000'; 6 = $left; 12 = '25' }) + ']}]}' }
+$answers = @{ MI_MARGN = & $loan '1,050'; 'margin/balance' = '{"date":"20261231","tables":[{"data":[' + (& $cells 20 @{ 0 = '5347'; 2 = '50'; 3 = '5'; 4 = '3'; 5 = '2'; 6 = '50'; 14 = '1' }) + ']}]}' }
+$r = @(Get-MacroMargin); Test-That 'margin balances are read, and a stock without margin trading gets no row' ((@($r | ForEach-Object { "$($_.code) $($_.long) $($_.short)" } | Sort-Object) -join ',') -eq '2330 1050 25,5347 50 1') (@($r | ForEach-Object { ConvertTo-RowJson $_ }) -join ' ')
+$answers.MI_MARGN = & $loan '1,060'; $why = Get-Why { Get-MacroMargin }; Test-That 'a margin balance that does not add up is refused' ($why -match 'margin balance of 2330') $why
+
+$fill = @(1..100 | ForEach-Object { & $cells 10 @{ 0 = '115/06/01'; 1 = '1101'; 4 = '1'; 6 = '1' } }) -join ','
+$answers = @{ 'TWT48U_ALL' = '[{"Code":"2330","Date":"1160315","Exdividend":"息","CashDividend":"6.0"},{"Code":"2330","Date":"1151216","Exdividend":"息","CashDividend":"5.0"}]'; 'exright_prepost' = '[]'
+  'TWT49U' = '{"stat":"OK","data":[' + (& $cells 10 @{ 0 = '115/12/16'; 1 = '2330'; 4 = '1,425.00'; 5 = '5.0'; 6 = '息' }) + ',' + $fill + ']}'
+  'exDailyQ' = '{"tables":[{"data":[' + (& $cells 10 @{ 0 = '115/07/20'; 1 = '5347'; 4 = '88.5'; 6 = '1.5'; 8 = '除權息' }) + ',' + $fill + ']}]}' }
+$r = Get-MacroDividends; Test-That 'ex-dividend days: the reference price replaces the announcement, coming days stay' ((ConvertTo-RowJson $r) -eq '{"symbol":"dividend-tw","kind":"dividend","market":"tw","code":["2330","2330","5347"],"day":[20261216,20270315,20260720],"type":["息","息","權息"],"cash":[5,6,1.5],"ref":[1425,null,88.5]}') (ConvertTo-RowJson $r)
+$script:divs = @{ AAPL = @(@{ day = '20261110'; cash = 0.26 }, @{ day = '20240101'; cash = 0.24 }) }; $script:exNext = @{ AAPL = '20270208' }
+$r = Get-MacroUsDividends; Test-That 'US dividends come from the bars, the next day from the ratings' (($r.day -join ',') -eq '20261110,20270208' -and $r.cash[0] -eq 0.26 -and $null -eq $r.cash[1]) (ConvertTo-RowJson $r)
+$sec = { param($y, $m, $d, $h) [DateTimeOffset]::new($y, $m, $d, $h, 0, 0, [TimeSpan]::Zero).ToUnixTimeSeconds() }
+$quotes = '{"quoteResponse":{"result":[{"symbol":"AAPL","earningsTimestamp":' + (& $sec 2026 10 29 21) + ',"earningsTimestampStart":' + (& $sec 2027 1 29 2) + ',"isEarningsDateEstimate":true},{"symbol":"2330.TW","earningsTimestamp":' + (& $sec 2027 1 7 18) + '},{"symbol":"5347.TWO","earningsTimestamp":' + (& $sec 2027 6 1 6) + '}]}}'
+$real.session = ${function:Get-YahooSession}
+function Get-YahooSession { $c = New-Object psobject; $c | Add-Member ScriptMethod GetStringAsync { @{ Result = $quotes } }; $c | Add-Member ScriptMethod Dispose { }; @{ client = $c; crumb = 'x' } }
+$got = @{}; foreach ($r in (Get-MacroEarnings)) { $got[$r.symbol] = $r }
+Test-That 'result dates are days of the local market, within 60 days' ("$($got['results-us'].code) $($got['results-us'].day) $($got['results-us'].estimate)" -eq 'AAPL 20270128 1' -and "$($got['results-tw'].code) $($got['results-tw'].day)" -eq '2330 20270108' -and $got.Contains('earnings-2330') -and -not $got.Contains('earnings-AAPL')) (@($got.Values | ForEach-Object { ConvertTo-RowJson $_ }) -join ' ')
+${function:Get-YahooSession} = $real.session
+
+# The record of the candidates, with the real bars of Taiwan. Lists of earlier days: one name still in the pool, one that has left it and cannot be found
+foreach ($m in 'tw', 'us', 'crypto') { foreach ($p in $work, (Join-Path $work 'last-good')) { Remove-Item (Join-Path $p "$m.json") -Force -ErrorAction Ignore } }
+Copy-Item (Join-Path $Data 'tw.json') (Join-Path $work 'tw.json'); $script:lastGood = @{}
+$b = $tw[0].bars.d; $n = $b.Count; $x = @($tw | Where-Object { $_.meta.symbol -eq '2330' })[0].bars; $list = { param($back) $day = $b[$n - 1 - $back]; [pscustomobject]@{ symbol = "picks-tw-$day"; kind = 'picks'; part = 'picks'; got = 20261230; market = 'tw'; day = [int]$day; code = @('2330', '0000'); name = @('a', 'b'); otc = @(0, 0); setup = @('x', 'x'); score = @(80, 70); close = @(1, 1) } }
+$old = [ordered]@{ 'track-tw' = [pscustomobject]@{ symbol = 'track-tw'; kind = 'track'; part = 'picks'; got = 20261230; market = 'tw'; d = @(20250102); n = @(3); a5 = @(1.5); b5 = @(1); w5 = @(2); k5 = @(3); a10 = @($null); b10 = @($null); w10 = @($null); k10 = @(0); a20 = @($null); b20 = @($null); w20 = @($null); k20 = @(0) }; 'track-us' = [pscustomobject]@{ symbol = 'track-us'; kind = 'track'; market = 'us'; d = @(20250102) } }
+foreach ($back in 4, 6, 8) { $r = & $list $back; $old[$r.symbol] = $r }
+$got = @{}; foreach ($r in (Get-MacroPicks)) { $got[$r.symbol] = $r }; $log = $got['track-tw']; $at = { param($back) [Array]::IndexOf([int[]]$log.d, [int]$b[$n - 1 - $back]) }
+$want = [Math]::Round(100 * ([double]$x.c[$n - 4] / [double]$x.c[$n - 9] - 1), 2); $new = $got["picks-tw-$($b[$n - 1])"]
+Test-That 'today''s candidates are noted with their closing prices' ($new.code.Count -gt 0 -and $new.code.Count -eq $new.close.Count -and @($new.score | Where-Object { $_ -lt 70 }).Count -eq 0 -and $log.n[(& $at 0)] -eq $new.code.Count) "$($new.code.Count) names"
+Test-That 'a list is judged after five sessions, a lost price is waited for three days' (-not $got["picks-tw-$($b[$n - 5])"].Contains('r5') -and -not $got["picks-tw-$($b[$n - 7])"].Contains('r5') -and $log.a5[(& $at 8)] -eq $want -and $log.k5[(& $at 8)] -eq 1 -and $log.n[(& $at 8)] -eq 2 -and $null -ne $log.b5[(& $at 8)] -and $null -eq $log.a5[(& $at 6)]) "want $want, got $($log.a5[(& $at 8)]) of $($log.k5[(& $at 8)])"
+Test-That 'earlier lines stay, also of a market without bars today' ($log.d[0] -eq 20250102 -and $log.a5[0] -eq 1.5 -and $got.Contains('track-us')) (ConvertTo-RowJson $got['track-us'])
+# The record scores the stocks by itself. After a change to the rules in the page: bring SwingScore in stocks.ps1 in line, then put the new value here
+$js = ([IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot) 'site/model-engine.js'), [Text.Encoding]::UTF8) -split '(?m)^.*const benchOf')[0] -replace '[ \t\r\n]', ''
+$hash = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($js))) -replace '-', '').ToLower().Substring(0, 12); Test-That 'the rules of the page have not changed since SwingScore was written' ($hash -eq '4151a6e11df1') $hash
+$old = [ordered]@{}
 # A source that fails keeps its rows for a week; too many failures refuse the file
-$names = 'Yahoo', 'Turnover', 'Flows', 'Futures', 'Otc', 'OtcFlows', 'Disposal', 'Coins', 'Cap', 'Fear', 'Funding', 'Sectors', 'Calendar', 'Fomc', 'Earnings', 'News'
+$names = 'Yahoo', 'Turnover', 'Flows', 'Futures', 'Otc', 'OtcFlows', 'Disposal', 'Chips', 'Margin', 'Dividends', 'UsDividends', 'Picks', 'Coins', 'Cap', 'Fear', 'Funding', 'Sectors', 'Calendar', 'Fomc', 'Earnings', 'News'
 foreach ($n in $names) { Set-Item "function:Get-Macro$n" ([scriptblock]::Create("New-Row 'r-$n' 'x' ([ordered]@{ v = 1 })")) }
 $file = Join-Path (Join-Path $work 'last-good') 'macro.json'; $write = { param($got) [IO.File]::WriteAllText($file, '{"rows":[{"symbol":"kept","kind":"x","part":"fear","got":' + $got + ',"d":[20261225],"c":[19]}]}'); $script:lastGood = @{}; Remove-Item (Join-Path $work 'macro.json') -Force -ErrorAction Ignore }
 ${function:Get-MacroFear} = { throw 'down' }
-& $write 20261226; $r = Update-Macro; $t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); Test-That 'a source that fails keeps its last rows' ($r.ok -and $r.rows -eq 16 -and $t -match '"symbol":"kept".*"got":20261226,"d":\[20261225\],"c":\[19\]' -and $r.warnings.Count -eq 1) "$($r.warnings)"
-& $write 20261220; $r = Update-Macro; Test-That 'but not for longer than a week' ($r.ok -and $r.rows -eq 15) "$($r.rows) $($r.warnings)"
+& $write 20261226; $r = Update-Macro; $t = [IO.File]::ReadAllText((Join-Path $work 'macro.json')); Test-That 'a source that fails keeps its last rows' ($r.ok -and $r.rows -eq 21 -and $t -match '"symbol":"kept".*"got":20261226,"d":\[20261225\],"c":\[19\]' -and $r.warnings.Count -eq 1) "$($r.warnings)"
+& $write 20261220; $r = Update-Macro; Test-That 'but not for longer than a week' ($r.ok -and $r.rows -eq 20) "$($r.rows) $($r.warnings)"
+${function:Get-MacroPicks} = { throw 'down' }; & $write 20260101; $t = [IO.File]::ReadAllText($file).Replace('"part":"fear"', '"part":"picks"'); [IO.File]::WriteAllText($file, $t)
+$r = Update-Macro; Test-That 'the record of the candidates is kept however long it fails' ($r.ok -and $r.rows -eq 20 -and [IO.File]::ReadAllText((Join-Path $work 'macro.json')) -match '"symbol":"kept"') "$($r.rows) $($r.warnings)"
 foreach ($n in $names[0..4]) { Set-Item "function:Get-Macro$n" { throw 'down' } }
-& $write 20261226; $why = Get-Why { Update-Macro }; Test-That 'six failing sources refuse the file' ($why -match 'only 10 of 16' -and -not (Test-Path (Join-Path $work 'macro.json'))) $why
+& $write 20261226; $why = Get-Why { Update-Macro }; Test-That 'seven failing sources refuse the file' ($why -match 'only 14 of 21' -and -not (Test-Path (Join-Path $work 'macro.json'))) $why
 ${function:Get-Text} = $real.text; $now = $real.now; $stamp = $real.stamp
 
 Remove-Item $work -Recurse -Force

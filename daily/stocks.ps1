@@ -1,0 +1,245 @@
+﻿# Per-stock figures for the page: institutions and margin (Taiwan), ex-dividend days, result dates, and the daily record of the candidates.
+# Loaded by market-update.ps1. The parts run inside Update-Macro (macro.ps1), end up in macro.json and use its helpers; $old is the last good macro.json.
+# These rows keep whole days or lists per stock, so they are only read by the page for the stock that is shown.
+
+# Names of one market as @{ code; otc }: from this run's lists, or the last good file when only this part runs
+function Get-Pool([string]$Market) {
+  if ($script:closes.Contains($Market)) { foreach ($s in $script:closes[$Market].get_Keys()) { @{ code = [string]$s; otc = $script:otcCodes.ContainsKey([string]$s) } } }
+  else { foreach ($r in (Get-LastGood $Market).Values) { if ($r.board -ne 'index') { @{ code = [string]$r.symbol; otc = $r.board -eq 'tpex' } } } }
+}
+function Get-YahooName([string]$Market, [string]$Code, [bool]$Otc) { if ($Market -ne 'tw') { $Code } elseif ($Otc) { "$Code.TWO" } else { "$Code.TW" } }
+function Format-Slash($Day) { $s = [string]$Day; $s.Substring(0, 4) + '/' + $s.Substring(4, 2) + '/' + $s.Substring(6) }
+
+# ---------- Institutions and margin, one request a day and exchange ----------
+$chipDays = 20; $chipBatch = 7   # days kept, and the most a single run catches up on
+# Reads the sessions that are still missing, newest first. A day counts only when both exchanges have it, so a day that is not out yet is asked for again next time.
+function Read-Sessions([string]$Kind, [string[]]$Keys, [scriptblock]$Read, [double]$Missing) {
+  if (-not $script:sessions) { throw 'the list of sessions is missing' }
+  $had = @{}; $have = @{}; foreach ($r in $old.Values) { if ($r.kind -eq $Kind) { $had[[string]$r.code] = $r; foreach ($d in $r.d) { $have[[int]$d] = 1 } } }
+  $todo = @($script:sessions | Select-Object -Last $chipDays | Where-Object { -not $have.ContainsKey([int]$_) } | Sort-Object -Descending | Select-Object -First $chipBatch); $days = [ordered]@{}
+  foreach ($d in $todo) { $x = & $Read ([string]$d); if ($x) { $days[[string]$d] = $x } }
+  if (-not $days.Count -and -not $had.Count) { throw 'no day could be read' }
+  foreach ($q in (Get-Pool 'tw')) {
+    $new = @{}
+    foreach ($d in $days.Keys) {
+      $v = $days[$d][$q.code]; if (-not $v) { if ([double]::IsNaN($Missing)) { continue }; $v = @($Keys | ForEach-Object { $Missing }) }
+      $x = [ordered]@{}; for ($i = 0; $i -lt $Keys.Count; $i++) { $x[$Keys[$i]] = $v[$i] }; $new[$d] = $x
+    }
+    if (-not $new.Count -and -not $had.ContainsKey($q.code)) { continue }
+    $f = Join-Days $had[$q.code] $Keys $new $chipDays; $f.Insert(0, 'code', $q.code); New-Row "$Kind-$($q.code)" $Kind $f
+  }
+}
+# Net purchases in lots of 1,000 shares. A stock no institution traded is not on the list, which is a zero.
+function Get-MacroChips {
+  $lots = { param($s) [Math]::Round((ConvertTo-Num $s) / 1000) }
+  Read-Sessions 'chip' @('foreign', 'trust', 'dealer') {
+    param($d) $map = @{}
+    $a = Get-Json "https://www.twse.com.tw/rwd/zh/fund/T86?date=$d&selectType=ALLBUT0999&response=json" 5000; Start-Sleep -Seconds 3
+    if ($a.stat -ne 'OK' -or [string]$a.date -ne $d) { return }
+    $b = (Get-Json "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=$(Format-Slash $d)&response=json" 5000).tables[0]; Start-Sleep -Milliseconds 600
+    if (-not @($b.data).Count -or (ConvertFrom-RocDate $b.date) -ne $d) { return }
+    # column of the code, the foreign ones, trusts, dealers, total
+    foreach ($q in @(@($a.data, @(4, 7), 10, 11, 18), @($b.data, @(10), 13, 22, 23))) {
+      foreach ($r in $q[0]) {
+        $code = ([string]$r[0]).Trim(); if ($code -notmatch '^\d{4}$') { continue }
+        $f = 0.0; foreach ($i in $q[1]) { $f += ConvertTo-Num $r[$i] }; $t = ConvertTo-Num $r[$q[2]]; $e = ConvertTo-Num $r[$q[3]]
+        if ([Math]::Abs($f + $t + $e - (ConvertTo-Num $r[$q[4]])) -gt 1) { throw "the institutions of $code on $d do not add up" }
+        $map[$code] = @((& $lots $f), (& $lots $t), (& $lots $e))
+      }
+    }
+    $map
+  } 0
+}
+# Balances of margin loans and short sales in lots. A stock that cannot be bought on margin is not on the list and gets no row.
+function Get-MacroMargin {
+  Read-Sessions 'margin' @('long', 'short') {
+    param($d) $map = @{}
+    $a = Get-Json "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?date=$d&selectType=STOCK&response=json" 5000; Start-Sleep -Seconds 3
+    if ($a.stat -ne 'OK' -or [string]$a.date -ne $d -or @($a.tables).Count -lt 2 -or -not @($a.tables[1].data).Count) { return }
+    $b = Get-Json "https://www.tpex.org.tw/www/zh-tw/margin/balance?date=$(Format-Slash $d)&response=json" 5000; Start-Sleep -Milliseconds 600
+    if ([string]$b.date -ne $d -or -not @($b.tables[0].data).Count) { return }
+    # code, balance before, bought, sold, repaid, balance today, short balance today
+    foreach ($q in @(@($a.tables[1].data, 5, 2, 3, 4, 6, 12), @($b.tables[0].data, 2, 3, 4, 5, 6, 14))) {
+      foreach ($r in $q[0]) {
+        $code = ([string]$r[0]).Trim(); if ($code -notmatch '^\d{4}$') { continue }; $v = @(foreach ($i in 1..6) { ConvertTo-Num $r[$q[$i]] })
+        if ($v[0] + $v[1] - $v[2] - $v[3] -ne $v[4]) { throw "the margin balance of $code on $d does not add up" }
+        $map[$code] = @($v[4], $v[5])
+      }
+    }
+    $map
+  } ([double]::NaN)
+}
+
+# ---------- Ex-dividend days ----------
+# Prices are adjusted for new shares but not for cash, so the page has to say where a gap comes from. "ref" is the exchange's reference price of that morning.
+function New-Dividends([string]$Market, $Map) {
+  $all = @($Map.Values | Sort-Object { $_.code }, { $_.day }); $o = [ordered]@{ market = $Market }
+  foreach ($k in 'code', 'day', 'type', 'cash', 'ref') { $o[$k] = @(foreach ($x in $all) { $x[$k] }) }; New-Row "dividend-$Market" 'dividend' $o
+}
+function Get-MacroDividends {
+  $pool = @{}; foreach ($q in (Get-Pool 'tw')) { $pool[$q.code] = 1 }; if (-not $pool.Count) { throw 'no stock list' }
+  $map = @{}; $tz = $now.ToOffset([TimeSpan]::FromHours(8)); $from = $tz.AddDays(-380).ToString('yyyyMMdd', $inv); $to = $tz.ToString('yyyyMMdd', $inv)
+  $put = { param($Code, $Day, $Type, $Cash, $Ref) $c = ([string]$Code).Trim(); if ($pool.ContainsKey($c)) { $map["$c $Day"] = @{ code = $c; day = [int]$Day; type = ([string]$Type).Trim() -replace '^除', ''; cash = $(if ($Cash -gt 0) { $Cash } else { $null }); ref = $(if ($Ref -gt 0) { $Ref } else { $null }) } } }
+  # Announced days first: once a day has come, the entry with its reference price takes the place of the announcement
+  foreach ($x in (Get-Items 'https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL' 3000)) { & $put $x.Code (ConvertFrom-RocDate $x.Date) $x.Exdividend (ConvertTo-Num $x.CashDividend) 0 }
+  foreach ($x in (Get-Items 'https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost' 3000)) { & $put $x.SecuritiesCompanyCode (ConvertFrom-RocDate $x.ExRrightsExDividendDate) $x.ExRrightsExDividend (ConvertTo-Num $x.CashDividend) 0 }
+  $a = Get-Json "https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate=$from&endDate=$to&response=json" 5000; if ($a.stat -ne 'OK' -or @($a.data).Count -lt 100) { throw 'no list of past ex-dividend days from TWSE' }
+  foreach ($x in $a.data) { & $put $x[1] (ConvertFrom-RocDate $x[0]) $x[6] $(if ($x[6] -eq '息') { ConvertTo-Num $x[5] } else { 0 }) (ConvertTo-Num $x[4]) }
+  $b = (Get-Json "https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate=$(Format-Slash $from)&endDate=$(Format-Slash $to)&response=json" 5000).tables[0]; if (@($b.data).Count -lt 100) { throw 'no list of past ex-dividend days from TPEx' }
+  foreach ($x in $b.data) { & $put $x[1] (ConvertFrom-RocDate $x[0]) $x[8] (ConvertTo-Num $x[6]) (ConvertTo-Num $x[4]) }
+  New-Dividends 'tw' $map
+}
+# US dividends come along with the daily bars (Update-Us) and the next day with the ratings (Update-Ratings), so nothing is fetched here
+function Get-MacroUsDividends {
+  if (-not $script:divs.Count) { throw 'neither the US bars nor the ratings were read in this run' }
+  $map = @{}; $from = $now.AddDays(-380).ToString('yyyyMMdd', $inv)
+  foreach ($q in (Get-Pool 'us')) {
+    $c = $q.code; if ($script:exNext[$c]) { $map["$c $($script:exNext[$c])"] = @{ code = $c; day = [int]$script:exNext[$c]; type = '息'; cash = $null; ref = $null } }
+    foreach ($x in $script:divs[$c]) { if ($x -and $x.day -ge $from) { $map["$c $($x.day)"] = @{ code = $c; day = [int]$x.day; type = '息'; cash = $x.cash; ref = $null } } }
+  }
+  New-Dividends 'us' $map
+}
+
+# ---------- Record of the candidates ----------
+# Score, setup and candidate of one stock, the same rules as rate() in site/model-engine.js: a change there has to be made here too (test-update.ps1 notices).
+# In C# because the loops run about 400 times for each of 430 stocks. Nothing newer than C# 5: Windows PowerShell compiles it as well.
+$setups = '無明確型態', '過熱', '空頭走勢', '帶量突破', '拉回月線', '多頭續強', '低檔轉強'
+if (-not ('SwingScore' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+public static class SwingScore {
+  static double[] Sma(double[] a, int n, int last) {
+    var o = new double[last + 1]; double s = 0;
+    for (int i = 0; i <= last; i++) { s += a[i]; if (i >= n) s -= a[i - n]; o[i] = i >= n - 1 ? s / n : double.NaN; }
+    return o;
+  }
+  static double At(int[] d, double[] c, int day) {
+    int lo = 0, hi = d.Length - 1, at = -1;
+    while (lo <= hi) { int m = (lo + hi) >> 1; if (d[m] <= day) { at = m; lo = m + 1; } else hi = m - 1; }
+    return at < 0 ? double.NaN : c[at];
+  }
+  static double Excess(int[] d, double[] c, int[] bd, double[] bc, int i, int n) {
+    if (i < n) return double.NaN;
+    double p = At(bd, bc, d[i]), q = At(bd, bc, d[i - n]);
+    return p > 0 && q > 0 ? 100 * (c[i] / c[i - n] - p / q) : double.NaN;
+  }
+  // score, number of the setup, 1 for a candidate; null when there are too few bars
+  public static double[] Rate(int[] d, double[] h, double[] l, double[] c, double[] v, int[] bd, double[] bc, int i) {
+    if (i < 70) return null;
+    double[] m5 = Sma(c, 5, i), m10 = Sma(c, 10, i), m20 = Sma(c, 20, i), m60 = Sma(c, 60, i), v5 = Sma(v, 5, i), v20 = Sma(v, 20, i);
+    double e12 = 0, e26 = 0, dif = 0, dea = 0, g = 0, b = 0, tr = 0, K = 50, D = 50;
+    for (int j = 0; j <= i; j++) {
+      e12 = j > 0 ? e12 + 2.0 / 13 * (c[j] - e12) : c[j]; e26 = j > 0 ? e26 + 2.0 / 27 * (c[j] - e26) : c[j];
+      dif = e12 - e26; dea = j > 0 ? dea + 2.0 / 10 * (dif - dea) : dif;
+      if (j > 0) {
+        double up1 = Math.Max(c[j] - c[j - 1], 0), dn1 = Math.Max(c[j - 1] - c[j], 0), t = Math.Max(h[j] - l[j], Math.Max(Math.Abs(h[j] - c[j - 1]), Math.Abs(l[j] - c[j - 1])));
+        if (j <= 14) { g += up1 / 14; b += dn1 / 14; tr += t / 14; } else { g = (g * 13 + up1) / 14; b = (b * 13 + dn1) / 14; tr = (tr * 13 + t) / 14; }
+      }
+      if (j >= 8) {
+        double hi = double.NegativeInfinity, lo = double.PositiveInfinity;
+        for (int k = j - 8; k <= j; k++) { if (h[k] > hi) hi = h[k]; if (l[k] < lo) lo = l[k]; }
+        K = (2 * K + (hi == lo ? 50 : 100 * (c[j] - lo) / (hi - lo))) / 3; D = (2 * D + K) / 3;
+      }
+    }
+    double px = c[i], atr = tr, rsi = g + b == 0 ? 50 : 100 * g / (g + b);
+    if (!(atr > 0)) return null;
+    double up = 0, dn = 0, prevHigh = double.NegativeInfinity;
+    for (int j = i - 19; j <= i; j++) { if (c[j] > c[j - 1]) up += v[j]; else if (c[j] < c[j - 1]) dn += v[j]; }
+    for (int j = i - 22; j <= i - 3; j++) if (h[j] > prevHigh) prevHigh = h[j];
+    double stretch = (px - m20[i]) / atr; bool hot = stretch > 3 || rsi > 80;
+    int s = 0;
+    if (px > m20[i]) s += 8;
+    if (m5[i] > m10[i] && m10[i] > m20[i]) s += 8;
+    if (m20[i] > m60[i]) s += 8;
+    if (m20[i] > m20[i - 5]) s += 8;
+    if (m60[i] > m60[i - 10]) s += 8;
+    if (rsi >= 50 && rsi <= 70) s += 10;
+    if (dif - dea > 0) s += 5;
+    if (dif > 0) s += 5;
+    if (K > D) s += 5;
+    if (v20[i] != 0 && v5[i] / v20[i] >= 1) s += 7;
+    if (up > dn) s += 8;
+    if (Excess(d, c, bd, bc, i, 20) > 0) s += 8;
+    if (Excess(d, c, bd, bc, i, 60) > 0) s += 12;
+    if (hot) s -= 15;
+    bool trend = px > m60[i] && m20[i] > m60[i] && m60[i] > m60[i - 10], crossed = m5[i] > m20[i] && m5[i - 5] <= m20[i - 5], burst = false;
+    for (int j = i - 2; j <= i; j++) if (c[j] > prevHigh && v[j] >= 1.3 * v20[j]) burst = true;
+    int setup = 0;
+    if (hot) setup = 1;
+    else if (px < m20[i] && m20[i] < m60[i]) setup = 2;
+    else if (burst && px > prevHigh && px > m20[i]) setup = 3;
+    else if (trend && px >= m20[i] && Math.Min(l[i], Math.Min(l[i - 1], l[i - 2])) <= m20[i] + 0.5 * atr) setup = 4;
+    else if (trend && m5[i] > m10[i] && m10[i] > m20[i]) setup = 5;
+    else if (crossed && px > m20[i]) setup = 6;
+    s = Math.Max(0, s);
+    return new double[] { s, setup, s >= 70 && setup >= 3 && setup <= 5 ? 1 : 0 };
+  }
+}
+'@
+}
+# The newest file of a market: this run's, or the last good one when the market failed today
+function Read-Bars([string]$Market) {
+  $p = Join-Path $OutDir "$Market.json"; if (-not (Test-Path $p)) { $p = Join-Path (Join-Path $OutDir 'last-good') "$Market.json" }; if (-not (Test-Path $p)) { return }
+  $map = [ordered]@{}; foreach ($r in ([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) | ConvertFrom-Json).rows) {
+    $x = @{ row = $r; d = [int[]]$r.d; c = [double[]]$r.c }; if ($r.bench) { $map['bench'] = $x }; if ($r.board -ne 'index') { $map[[string]$r.symbol] = $x }
+  }
+  $map
+}
+# Bars of names that have left the pool since they were a candidate. Leaving them out would only count the ones that kept trading well.
+function Read-Gone([string]$Market, $Names) {
+  $url = @{}; foreach ($c in $Names.Keys) { $url[$c] = if ($Market -eq 'crypto') { "https://data-api.binance.vision/api/v3/klines?symbol=$([Uri]::EscapeDataString($c))USDT&interval=1d&limit=60" } else { Get-YahooUrl (Get-YahooName $Market $c $Names[$c]) } }
+  $got = if ($url.Count) { Get-Batch @($url.Values) 4 } else { @{} }; $out = @{}
+  foreach ($c in $url.Keys) {
+    try {
+      if (-not $got.ContainsKey($url[$c])) { continue }; $j = $got[$url[$c]] | ConvertFrom-Json
+      if ($Market -eq 'crypto') { $out[$c] = @{ d = [int[]]@($j | ForEach-Object { [DateTimeOffset]::FromUnixTimeMilliseconds([long]$_[0]).ToString('yyyyMMdd', $inv) }); c = [double[]]@($j | ForEach-Object { [double]::Parse([string]$_[4], $inv) }) } }
+      else { $b = (ConvertFrom-Yahoo $j $now).bars; $out[$c] = @{ d = [int[]]$b.d.ToArray(); c = [double[]]@($b.c | ForEach-Object { [double]::Parse($_, $inv) }) } }
+    } catch {}
+  }
+  $out
+}
+# Change in percent from the close of one day to the last close up to another day; nothing when the first day is missing
+function Get-Move($Bars, [int]$From, [int]$To) {
+  if (-not $Bars) { return $null }; $i = [Array]::BinarySearch($Bars.d, $From); if ($i -lt 0) { return $null }
+  $j = [Array]::BinarySearch($Bars.d, $To); if ($j -lt 0) { $j = -bnot $j; $j-- }; if ($j -ge $i -and $Bars.c[$i] -gt 0) { [Math]::Round(100 * ($Bars.c[$j] / $Bars.c[$i] - 1), 2) } else { $null }
+}
+# A row of the last good file in the form New-Row makes
+function Copy-Row($Row) { $o = [ordered]@{}; foreach ($p in $Row.PSObject.Properties) { $o[$p.Name] = $p.Value }; $o }
+$holds = 5, 10, 20; $pickDays = 26   # sessions after which a list is judged, and for how many the names are kept
+# Notes today's candidates of every market and works out how earlier lists did. "picks" holds the names of one day, "track" one line a day for good.
+# The lists are never filled in backwards: a list made today for an earlier day would be drawn from today's pool.
+function Get-MacroPicks {
+  $any = $false
+  foreach ($m in 'tw', 'us', 'crypto') {
+    $all = Read-Bars $m; $was = @($old.Values | Where-Object { $_.kind -eq 'picks' -and $_.market -eq $m }); $log = $old["track-$m"]
+    if (-not $all -or -not $all['bench']) { foreach ($r in @($was) + @($log)) { if ($r) { Copy-Row $r } }; continue }
+    $any = $true; $b = $all['bench']; $n = $b.d.Count; $today = $b.d[$n - 1]; $list = @()
+    foreach ($s in $all.Keys) {
+      $x = $all[$s]; if ($s -eq 'bench' -or $x.row.board -eq 'index' -or $x.d.Count -lt 71 -or $x.d[$x.d.Count - 1] -ne $today) { continue }
+      $q = [SwingScore]::Rate($x.d, [double[]]$x.row.h, [double[]]$x.row.l, $x.c, [double[]]$x.row.v, $b.d, $b.c, $x.d.Count - 1)
+      if ($q -and $q[2]) { $list += @{ code = $s; name = [string]$x.row.name; otc = [int]($x.row.board -eq 'tpex'); setup = $setups[[int]$q[1]]; score = $q[0]; close = $x.c[$x.c.Count - 1] } }
+    }
+    $list = @($list | Sort-Object { -$_.score }, { $_.code }); $days = [ordered]@{}
+    foreach ($r in ($was | Sort-Object { [int]$_.day })) { if ([int]$r.day -ge $b.d[[Math]::Max(0, $n - $pickDays)]) { $o = Copy-Row $r; foreach ($k in 'symbol', 'kind', 'part', 'got') { $o.Remove($k) }; $days[[string]$r.day] = $o } }
+    $o = [ordered]@{ market = $m; day = $today }; foreach ($k in 'code', 'name', 'otc', 'setup', 'score', 'close') { $o[$k] = @(foreach ($x in $list) { $x[$k] }) }; $days[[string]$today] = $o
+    # What is due now and which names have to be looked up elsewhere
+    $due = @(foreach ($k in $days.Keys) { $i = [Array]::BinarySearch($b.d, [int]$k); if ($i -ge 0) { foreach ($h in $holds) { if ($i + $h -lt $n -and -not $days[$k].Contains("r$h")) { @{ key = $k; at = $i; hold = $h } } } } })
+    $gone = @{}; foreach ($q in $due) { $o = $days[$q.key]; for ($i = 0; $i -lt @($o.code).Count; $i++) { $c = [string]@($o.code)[$i]; if (-not $all.Contains($c)) { $gone[$c] = [bool]@($o.otc)[$i] } } }
+    $more = Read-Gone $m $gone
+    foreach ($q in $due) {
+      $o = $days[$q.key]; $from = $b.d[$q.at]; $to = $b.d[$q.at + $q.hold]; $r = @(foreach ($c in $o.code) { $v = Get-Move $(if ($all.Contains([string]$c)) { $all[[string]$c] } else { $more[[string]$c] }) $from $to; if ($null -eq $v) { [double]::NaN } else { $v } })
+      # A price that cannot be found is asked for again on the next sessions, then the list is judged without it
+      $lost = @($r | Where-Object { [double]::IsNaN($_) }).Count; if ($lost -and $n - 1 - ($q.at + $q.hold) -lt 3) { continue }
+      $o["r$($q.hold)"] = @(foreach ($v in $r) { if ([double]::IsNaN($v)) { $null } else { $v } }); $o["b$($q.hold)"] = Get-Move $b $from $to
+    }
+    $keys = @('n') + @(foreach ($h in $holds) { "a$h", "b$h", "w$h", "k$h" }); $new = @{}
+    foreach ($k in $days.Keys) {
+      $o = $days[$k]; $x = [ordered]@{ n = @($o.code).Count }
+      foreach ($h in $holds) { $v = @($o["r$h"] | Where-Object { $null -ne $_ }); $x["b$h"] = $o["b$h"]; $x["k$h"] = $v.Count; $x["a$h"] = $x["w$h"] = $null; if ($v.Count) { $x["a$h"] = [Math]::Round(($v | Measure-Object -Average).Average, 2); $x["w$h"] = @($v | Where-Object { $_ -gt 0 }).Count } }
+      $new[$k] = $x
+    }
+    foreach ($k in $days.Keys) { New-Row "picks-$m-$k" 'picks' $days[$k] }
+    $f = Join-Days $log $keys $new 750; $f.Insert(0, 'market', $m); New-Row "track-$m" 'track' $f
+  }
+  if (-not $any) { throw 'no bars of any market' }
+}

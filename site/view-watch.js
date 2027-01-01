@@ -4,14 +4,22 @@
   // 處置名單只有 Firebase 版有，讀不到時其他內容照常顯示
   const ok = (id) => { try { const s = dash.data(id); return s.status === 'ok' ? s.data : null; } catch { return null; } };
   // 由 Controller 更新：自選股清單與提示、現價
-  const W = V.watch = {list: [], note: null, undo: null, saved: true}, live = V.live = {prices: new Map(), at: 0, failed: false, blocked: false};
+  const W = V.watch = {list: [], note: null, undo: null, saved: true}, A = V.account = {can: false, ready: false, loading: false, signing: false, busy: false, joining: false, user: null, wait: 0, left: 0, error: '', note: '', sure: false, leaving: false}, live = V.live = {prices: new Map(), at: 0, failed: false, blocked: false};
   const FRESH = 90000; // 超過這個時間沒有更新就不當成現價
   const prices = () => (Date.now() - live.at < FRESH ? live.prices : new Map());
 
   // ---------- 處置股 ----------
   const ban = (r) => (r.market === 'tw' ? (ok('disposal') || []).find((q) => q.symbol === r.symbol) : null);
   const span = (q) => L(`${MD(day(q.from))} 到 ${MD(day(q.to))}`, `${MD(day(q.from))} to ${MD(day(q.to))}`);
-  const flag = (r) => { const q = ban(r); return q ? el('span', {className: 'sw-chip warn', title: span(q), textContent: q.active ? L('處置中', 'Disposition') : L('即將處置', 'Disposition soon')}) : ''; };
+  // 名稱旁的小標籤：處置，以及一週內的除權息與財報
+  const NEAR = 7;
+  const flag = (r) => {
+    const q = ban(r), d = V.datesOf(r), md = (n) => MD(day(n)), mark = (c, title, text) => el('span', {className: `sw-chip${c}`, title, textContent: text});
+    const list = [...(q ? [mark(' warn', span(q), q.active ? L('處置中', 'Disposition') : L('即將處置', 'Disposition soon'))] : []),
+      ...(d?.next && d.nextIn <= NEAR ? [mark(' date', L('除權息日', 'Ex-dividend day'), L(`${{息: '除息', 權: '除權'}[d.next.type] || '除權息'} ${md(d.next.day)}`, `Ex-div ${md(d.next.day)}`))] : []),
+      ...(d?.result && d.resultIn <= NEAR ? [mark(' date', d.result.estimate ? L('預估日期', 'Estimated date') : L('財報或法說會', 'Results or call'), L(`財報 ${md(d.result.day)}`, `Results ${md(d.result.day)}`))] : [])];
+    return list.length ? el('span', {className: 'sw-flags'}, ...list) : '';
+  };
   draw('pDisposal', (n) => {
     const r = ok('pick')?.[0], q = r && ban(r), listed = M.listedOn(ok('macro'));
     n.className = `sw-notice${q ? ' warn' : ''}`;
@@ -41,6 +49,50 @@
   draw('watchNote', (n) => {
     n.replaceChildren(W.note ? L(...W.note) : W.saved ? '' : L('這個瀏覽器不讓網頁存資料，關掉頁面後自選股會消失。', 'This browser does not let the page store data, so the watchlist is lost when you close it.'));
     if (W.undo) n.append(' ', el('button', {type: 'button', className: 'sw-link', textContent: L('復原', 'Undo'), onclick: () => C.undo()}));
+  });
+
+  // ---------- 跟著 Google 帳號 ----------
+  // LINE、Facebook 等 App 內建的瀏覽器，Google 不讓登入
+  const INAPP = /\bLine\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+  const WHY = {
+    'auth/popup-blocked': ['瀏覽器擋住了登入視窗。請允許這個網站開啟彈出視窗，再按一次。', 'The browser blocked the sign-in window. Allow pop-ups for this site and try again.'], 'auth/network-request-failed': ['連不上 Google，請檢查網路後再試一次。', 'Google could not be reached. Check your connection and try again.'],
+    'auth/unauthorized-domain': ['這個網址還不能用 Google 登入，請通知網站管理者。', 'Google sign-in is not set up for this address yet. Please tell the site’s owner.'], 'auth/operation-not-allowed': ['這個網站還沒有開啟 Google 登入，請通知網站管理者。', 'Google sign-in is not turned on yet. Please tell the site’s owner.'],
+    'permission-denied': ['這個網站還沒有開放帳號同步，清單先留在這台裝置。', 'This site does not accept synced lists yet, so your list stays on this device.'], unavailable: ['現在連不上資料庫，修改先留在這台裝置，連上後會自動送出。', 'The database cannot be reached. Changes stay on this device and are sent once it is back.'],
+    'resource-exhausted': ['今天的免費額度用完了，修改先留在這台裝置，之後會再送出。', 'Today’s free quota is used up. Changes stay on this device and are sent later.'],
+  };
+  const why = (code) => (WHY[code] ? L(...WHY[code]) : L(`沒有成功（${code}）。`, `That did not work (${code}).`));
+  draw('account', (box) => {
+    const b = (zh, en, onclick, c = 'sw-plain', disabled = false) => el('button', {type: 'button', className: c, textContent: L(zh, en), onclick, disabled}), p = (text, c = 'sw-small sw-muted') => el('p', {className: c, textContent: text}), row = (...kids) => el('div', {className: 'sw-tools'}, ...kids);
+    box.className = `sw-sync${A.can ? ' on' : ''}`;
+    if (!A.can) return box.replaceChildren(p(L('清單與成本只存在這個瀏覽器，不會上傳，換裝置也不會同步。', 'The list and your costs stay in this browser: they are not uploaded and do not sync to other devices.')));
+    const bad = A.error ? [p(why(A.error), 'sw-small bad')] : [], again = b('再試一次', 'Try again', () => C.retry(), 'sw-link');
+    if (!A.user || A.joining && !A.busy && A.error) {
+      const said = {out: ['已登出。帳號裡的清單還在，登入就會回來。', 'Signed out. The list in your account is still there when you sign in.'], left: ['已停止同步，清單移回這台裝置，帳號裡的資料已刪除。', 'Syncing stopped. The list is back on this device and your account’s copy is deleted.'],
+        kept: ['已停止同步，清單移回這台裝置，帳號裡的清單與成本已刪除。登入紀錄（你的信箱）還在，因為 Google 只允許剛登入時刪除；想一併刪除，請再登入一次，馬上按「停止同步」。', 'Syncing stopped. The list is back on this device, and the list and costs in your account are deleted. The sign-in record (your email address) is still there, because Google only lets you delete it right after signing in. To remove it too, sign in again and press Stop syncing straight away.'], old: ['登入已經失效，清單先留在這台裝置，再登入一次就會繼續同步。', 'Your sign-in ended. The list stays on this device; sign in again to keep syncing.']}[A.note];
+      return box.replaceChildren(...(said ? [p(L(...said), 'sw-small')] : []), p(L('想在手機和電腦看到同一份清單，可以用 Google 帳號登入。不登入也能用，清單就只存在這個瀏覽器。', 'Sign in with Google to see the same list on your phone and computer. Without it, the list simply stays in this browser.'), ''),
+        ...(INAPP ? [p(L('Google 不允許在 App 內建的瀏覽器登入，請改用 Chrome 或 Safari 開啟這個網址。', 'Google does not allow sign-in inside this app’s browser. Open this address in Chrome or Safari.'), 'sw-small bad')] : A.user ? [...bad, row(again, b('登出', 'Sign out', () => C.signOut()))]
+          : [row(b(...(A.signing ? ['等待 Google 登入…', 'Waiting for Google…'] : A.ready || A.error ? ['用 Google 登入同步', 'Sign in with Google to sync'] : ['準備登入…', 'Getting ready…']), () => C.signIn(), 'sw-go', A.signing || !A.ready && !A.error)), ...bad]),
+        p(L('登入後會存到這個網站的資料庫：清單、加入時的價格與你填的成本，另外 Google 會提供你的信箱。只有你的帳號讀得到，但網站管理者在後台看得到。隨時可以停止同步並刪除。', 'Signing in stores your list, the prices when you added each name and the costs you typed in this site’s database, and Google passes on your email address. Only your account can read them, though the site’s owner can see them in the console. You can stop and delete them at any time.')));
+    }
+    const wait = A.wait, state = A.busy || !A.ready && !A.error ? L('同步中…', 'Syncing…') : wait ? L(`有 ${wait} 項修改還沒送出。`, `${wait} ${wait > 1 ? 'changes' : 'change'} not sent yet.`) : A.error ? '' : L('已同步，其他裝置登入同一個帳號就會看到。', 'In sync. Sign in with the same account on another device to see it.');
+    box.replaceChildren(row(el('span', {}, L('自選股跟著 ', 'Watchlist of '), el('b', {textContent: A.user.mail || L('你的 Google 帳號', 'your Google account')})), el('span', {className: 'sw-small sw-muted', textContent: state}), ...(A.error ? [again] : []), el('span', {className: 'end'}, b('登出', 'Sign out', () => C.signOut(), 'sw-link'), b('停止同步', 'Stop syncing', () => C.leave(), 'sw-link'))), ...bad,
+      ...(A.left ? [p(L(`帳號最多存 ${M.MAX} 檔，有 ${A.left} 檔沒有放進去，留在這台裝置，登出後看得到。`, `An account holds ${M.MAX} names. ${A.left} did not fit and stay on this device; sign out to see them.`))] : []), ...(A.sure ? [p(L('有修改還沒存到帳號。請連上網路後再登出；現在再按一次「登出」會放棄這些修改。', 'Some changes have not reached your account. Go online first, or press Sign out again to discard them.'), 'sw-small bad')] : []),
+      ...(A.leaving ? [el('div', {className: 'ask'}, p(L('清單會移回這台裝置，帳號裡的清單與成本會刪除，其他裝置不再同步。', 'The list moves back to this device. The list and costs in your account are deleted and other devices stop syncing.'), ''), row(b('確定停止同步', 'Stop and delete', () => C.leave(true)), b('取消', 'Cancel', () => C.leave(), 'sw-link')))] : []));
+  });
+
+  // ---------- 上次看過之後的變化 ----------
+  // 由 Controller 更新：每一檔上次看過的樣子。沒有變化時整條不顯示
+  const S = V.seen = {map: {}, all: false}, FEW = 5;
+  const states = V.watchStates = () => { const all = ok('all'); return all ? M.follow(W.list, all, Object.fromEntries(['tw', 'us', 'crypto'].map((m) => [m, App.model.engine.open(ok(m) || [])])), new Map()) : null; };
+  const told = (q) => (q.what === 'stop' ? el('span', {className: 'sw-chip warn', textContent: L('跌破停損', 'Below stop')}) : q.what === 'goal' ? el('span', {className: 'sw-chip hit', textContent: L('到達目標', 'Target reached')}) : q.what === 'ban' ? el('span', {className: 'sw-chip warn', textContent: L(`處置到 ${MD(day(q.to))}`, `Disposition to ${MD(day(q.to))}`)}) : el('span', {textContent: `${T(q.from)} → ${T(q.to)}`}));
+  draw('watchNews', (box) => {
+    const rows = W.list.length ? states() : null, list = rows ? M.news(rows, S.map, ok('disposal')) : []; if (!list.length) return box.replaceChildren();
+    // 停損與處置排前面
+    const rank = (w) => Math.min(...w.what.map((q) => ['stop', 'ban', 'goal', 'setup'].indexOf(q.what))), sorted = list.sort((a, b) => rank(a) - rank(b)), some = S.all ? sorted : sorted.slice(0, FEW), from = Math.min(...list.map((w) => w.since));
+    box.replaceChildren(el('div', {className: 'sw-title'}, el('h2', {textContent: L(`自選股有 ${list.length} 檔有變化`, `${list.length} watchlist ${list.length > 1 ? 'names have' : 'name has'} changed`)}), el('button', {type: 'button', className: 'sw-plain', textContent: L('知道了', 'Got it'), onclick: () => C.seen()})),
+      el('p', {className: 'sw-small sw-muted', textContent: L(`和你上次看過時（最早是 ${MD(day(from))} 收盤）相比，只看收盤。`, `Compared with when you last looked (from the close of ${MD(day(from))}), on closing prices only.`)}),
+      el('ul', {}, ...some.map((w) => el('li', {}, el('button', {type: 'button', onclick: () => C.jump(w.market, w.symbol)}, el('b', {textContent: name(w)}), el('span', {className: 'sw-code', textContent: w.symbol})), el('span', {className: 'w'}, ...w.what.map(told)), el('span', {className: 'r', textContent: price(w.row.close, w.market)}), el('b', {className: tint(w.row.chg), textContent: pct(w.row.chg)})))),
+      ...(sorted.length > some.length ? [el('button', {type: 'button', className: 'sw-link', textContent: L(`看另外 ${sorted.length - some.length} 檔`, `Show ${sorted.length - some.length} more`), onclick: () => C.allNews()})] : []));
   });
 
   // ---------- 自選股分頁 ----------
@@ -106,7 +158,7 @@
     each('td[data-live24]', (n) => { const v = p.get(n.dataset.live24)?.chg; n.textContent = pct(v, 2); n.className = tint(v); });
   };
 
-  const showWatch = () => { each('[data-star]', paintStar); ['watch', 'watchNote', 'pWatch'].forEach((id) => dash.draw(id)); };
+  const showWatch = () => { each('[data-star]', paintStar); ['watch', 'watchNote', 'watchNews', 'pWatch'].forEach((id) => dash.draw(id)); };
   const showLive = () => { ['btcLive', 'pLive', 'liveAt', 'watch'].forEach((id) => dash.draw(id)); paintCells(); };
   Object.assign(V, {star, flag, liveCells, paintCells, showWatch, showLive});
 })();
