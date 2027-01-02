@@ -26,7 +26,7 @@ const source = read('src', 'index.js');
 const from = source.indexOf('/* ========== 設定');
 const to = source.indexOf('/* ========== 資料：axios');
 if (from < 0 || to < from) throw new Error('src/index.js 的分段註解改了，找不到計算的部分');
-const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, themesOf, sectorMoves, rankGroups, tagsOf, peersOf, findGroups, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText, buildWide, detailOf, basicsOf, THIN }; })()`, { process: { env: {} } });
+const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, themesOf, sectorMoves, rankGroups, tagsOf, peersOf, findGroups, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText, buildWide, detailOf, basicsOf, THIN, quotaText }; })()`, { process: { env: {} } });
 
 /* ---------- 模擬行情（固定亂數，每次都相同） ---------- */
 let seed = 20270101;
@@ -880,6 +880,13 @@ const pay = (code, day) => ({ kind: 'dividend', market: 'tw', code, day, type: c
 const both = app.buildDates([pay(['a', 'a'], [20260101, 20260201])], [pay(['a', 'b'], [20250101, 20260301])]);
 expect('除權息 合併', json([both.dividends.markets, both.dividends.stocks['tw:a'].map((x) => x.day), both.dividends.stocks['tw:b'].map((x) => x.day), both.results.markets]), json([['tw', 'wide'], [20260101, 20260201], [20260301], []]));
 expect('除權息 補上金額', json(app.buildDates([{ ...pay(['a', 'a'], [20260301, 20260302]), cash: [null, null] }], [pay(['a', 'a'], [20260301, 20260401])]).dividends.stocks['tw:a'].map((x) => [x.day, x.cash])), json([[20260301, 1], [20260302, null]]));
+
+// 免費額度用完的提示：恢復時間和手算的比。左邊是世界標準時間，台北加 8 小時；2027 年的美國夏令時間是 3/14 到 11/7
+for (const [at, back] of [
+  ['2027-01-02T07:09Z', '下午 4'], ['2027-01-02T07:59Z', '下午 4'], ['2027-01-02T08:00Z', '明天下午 4'], ['2027-01-02T15:59Z', '明天下午 4'], ['2027-01-02T16:00Z', '下午 4'],
+  ['2027-07-01T06:59Z', '下午 3'], ['2027-07-01T07:00Z', '明天下午 3'],
+  ['2027-03-14T07:30Z', '下午 4'], ['2027-03-14T08:30Z', '明天下午 3'], ['2027-11-07T06:30Z', '下午 3'], ['2027-11-07T07:30Z', '明天下午 4'],
+]) expect(`額度恢復 ${at}`, app.quotaText(Date.parse(at)), `今天的免費額度用完了，通常${back} 點左右恢復`);
 
 // 模擬行情要涵蓋每一種型態與規則，否則相同也證明不了什麼
 for (const name of Object.keys(app.SETUP_COLORS)) if (!want.some((r) => r.setup === name)) expect('模擬行情的型態', `沒有「${name}」`, '有');

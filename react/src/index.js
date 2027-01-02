@@ -10,7 +10,7 @@ import zhTW from 'antd/locale/zh_TW';
 
 /* ========== 設定 ========== */
 const TITLE = '波段雷達 Swing Radar';
-const VERSION = '2.15.2';
+const VERSION = '2.15.3';
 const PROJECT = process.env.REACT_APP_FIREBASE_PROJECT;
 const DOCUMENTS = `projects/${PROJECT}/databases/(default)/documents`;
 const DATABASE_URL = `https://firestore.googleapis.com/v1/${DOCUMENTS}`;
@@ -93,6 +93,14 @@ const dayTime = (d) => Date.UTC(Math.floor(d / 1e4), (Math.floor(d / 100) % 100)
 const stamp = (t) => (Number.isFinite(t) ? new Date(t + 8 * HOUR).toISOString().slice(0, 16).replace('T', ' ').replaceAll('-', '/') : '');
 const clock = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const timeOnly = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+// 每天的免費額度在美國太平洋時間午夜左右重新計算，換成台北時間是下午 4 點，美國夏令時間是 3 點
+const pacificHour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
+const quotaText = (now) => {
+  let back = (Math.floor(now / HOUR) + 1) * HOUR;
+  while (Number(pacificHour.format(back)) !== 0) back += HOUR;
+  const [today, then] = [now, back].map((t) => stamp(t).slice(0, 10));
+  return `今天的免費額度用完了，通常${today === then ? '' : '明天'}下午 ${new Date(back + 8 * HOUR).getUTCHours() - 12} 點左右恢復`;
+};
 const netSide = (v) => (v >= 0 ? '多' : '空');
 const netLots = (v) => `淨${netSide(v)}單 ${num(Math.abs(v), 0)} 口`;
 // 淨空單縮小和淨多單增加的正負號相同，寫成文字才不會看反
@@ -1661,7 +1669,7 @@ async function downloadStocks(names) {
 }
 
 const explain = (e) => {
-  if (e.response?.status === 429) return '免費額度用完了，最晚下個月初恢復';
+  if (e.response?.status === 429) return quotaText(Date.now()); // 也可能是每個月的傳輸量用完，資料庫的回答相同，分不出來
   if (e.response) return `資料庫回應 ${e.response.status}`;
   if (e.code === 'ECONNABORTED') return '連線逾時';
   return e.code === 'ERR_NETWORK' ? '無法連線到資料庫，請檢查網路' : e.message;
@@ -5394,6 +5402,7 @@ button{font:inherit;color:inherit}
 .wrap{max-width:1200px;margin:0 auto;padding-inline:clamp(16px,3vw,32px)}
 .roomy .wrap{max-width:1600px}
 .gap{margin-top:20px}
+.ant-result-subtitle{text-wrap:balance}
 [role=tabpanel]>.gap:first-child{margin-top:0}
 .watch-news+*{margin-top:20px}
 p{margin:0}

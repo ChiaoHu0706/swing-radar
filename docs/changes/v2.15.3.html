@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.15.3 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--on:#e2edfb;--blue:#1c64c4;--up:#c02b36;--down:#0b7a4b;--up-bar:#f6d3d6;--down-bar:#cfe8dc}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--on:#1d3450;--blue:#7fb2f5;--up:#ff8a92;--down:#5fd39b;--up-bar:#4b262b;--down-bar:#1c3f30}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+h3{margin:0 0 6px;font-size:16px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;margin:16px 0 4px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{color:var(--mute);font-weight:500}
+tbody th{min-width:7em;font-weight:500}
+td:last-child{background:var(--soft)}
+.scroll{overflow-x:auto}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px 28px;margin:16px 0 4px}
+.bar{display:grid;grid-template-columns:1fr 76px;align-items:center;margin:4px 0;font-variant-numeric:tabular-nums}
+.bar span{min-width:max-content;padding:4px 10px;border-radius:6px}
+.bar b{text-align:right}
+.up span{background:var(--up-bar)}.up b{color:var(--up)}
+.down span{background:var(--down-bar)}.down b{color:var(--down)}
+.tags{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 4px}
+.tags i{margin-left:8px;color:var(--mute);font-style:normal}
+.tags span{padding:2px 10px;border-radius:6px;background:var(--soft);border:1px solid var(--line)}
+.mute{color:var(--mute)}
+@media (max-width:640px){th,td{padding:8px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.15.3</h1>
+<p>2027 年 1 月 2 日。讓已經被誤刪的美股回到名單，額度用完時寫出實際的恢復時間。</p>
+</div></header>
+<main>
+<h2>美股少了 13 家</h2>
+<p>2.15.2 會保護還在名單上的公司，但 13 家（例如 Coca-Cola FEMSA、Ternium）在它上線前就掉出去了。更新時逐檔問了 Yahoo，還是沒有完整的市值與成交量，所以被當成新公司擋在外面，美股停在 2,387 檔。</p>
+
+<h2>修改前後</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>Yahoo 沒給市值或成交量的公司</th><th>修改前（2.15.2）</th><th>修改後（2.15.3）</th></tr></thead>
+<tbody>
+<tr><th>還在名單上</th><td>留著</td><td>一樣</td></tr>
+<tr><th>兩個月內掉出名單</th><td>回不來</td><td>日線還留著就放回名單</td></tr>
+<tr><th>從來沒有在名單上</th><td>不加入</td><td>一樣</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>免費額度用完的提示</h2>
+<p>資料庫的免費額度有兩種：每天的讀取次數，以及每個月的傳輸量。通常用完的是每天的，當天就會恢復，但網頁一律寫成下個月。</p>
+<div class="scroll">
+<table>
+<thead><tr><th>什麼時候看到</th><th>修改前</th><th>修改後</th></tr></thead>
+<tbody>
+<tr><th>下午 4 點以前</th><td>免費額度用完了，最晚下個月初恢復</td><td>今天的免費額度用完了，通常下午 4 點左右恢復</td></tr>
+<tr><th>下午 4 點以後</th><td>一樣</td><td>今天的免費額度用完了，通常明天下午 4 點左右恢復</td></tr>
+<tr><th>美國夏令時間</th><td>一樣</td><td>自動換成下午 3 點</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>怎麼確認修好了</h2>
+<ul>
+<li>用少了 13 家的名單，加上 Yahoo 不給市值的狀況重跑：2.15.2 是 2,387 檔，2.15.3 是 2,400 檔。</li>
+<li>更新程式的測試從 121 項增加到 123 項，全部通過。</li>
+<li>恢復時間用 11 個時間點和手算的答案比，包含跨日與夏令時間開始、結束的那一天，全部相同。</li>
+<li>在本機模擬額度用完，整頁失敗與保留舊資料的兩種畫面都看過。</li>
+</ul>
+
+<h2>其他</h2>
+<ul>
+<li>更新紀錄會寫出 Yahoo 漏了市值、漏了成交量，還是完全找不到。</li>
+<li>美股名單推送後的下一次更新就生效；額度提示要發布網頁後才會換。</li>
+</ul>
+</main>
+</body>
+</html>
