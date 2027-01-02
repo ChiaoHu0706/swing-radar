@@ -15,7 +15,7 @@ Add-Type -AssemblyName System.IO.Compression, System.Net.Http
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $now = [DateTimeOffset]::UtcNow
 $sep = [string][char]0x3001
-$classFile = Join-Path $PSScriptRoot 'classes.json'
+$classFile = Join-Path $PSScriptRoot 'classes.json'; $ownFile = Join-Path $PSScriptRoot 'themes.json'
 
 # ---------- Network ----------
 # In PowerShell 7 -TimeoutSec ends with the headers; a body that stalls needs a limit of its own
@@ -217,6 +217,24 @@ $usInd = @{}
 Semiconductors=半導體|Drug Manufacturers—General=大型製藥|Drug Manufacturers—Specialty & Generic=學名藥|Aerospace & Defense=航太國防|Software—Infrastructure=基礎軟體|Computer Hardware=電腦硬體|Banks—Diversified=大型銀行|Software—Application=應用軟體|Credit Services=信用卡與支付|Capital Markets=資本市場|Medical Devices=醫療器材|Semiconductor Equipment & Materials=半導體設備|Telecom Services=電信|Specialty Industrial Machinery=工業機械|Utilities—Regulated Electric=電力|Utilities—Independent Power Producers=獨立發電|Oil & Gas Refining & Marketing=煉油|Oil & Gas Integrated=綜合油氣|Oil & Gas E&P=油氣探勘|Oil & Gas Midstream=油氣運輸|Biotechnology=生技|Internet Content & Information=網路平台|Communication Equipment=通訊設備|Financial Data & Stock Exchanges=交易所與金融數據|Banks—Regional=區域銀行|Restaurants=餐飲|Insurance—Property & Casualty=產險|Insurance—Diversified=綜合保險|Insurance Brokers=保險經紀|Beverages—Non-Alcoholic=飲料|Home Improvement Retail=居家修繕零售|Discount Stores=量販|Auto Manufacturers=汽車|Information Technology Services=資訊服務|Diagnostics & Research=檢測與研究|Entertainment=娛樂|Farm & Heavy Construction Machinery=重型機械|Consumer Electronics=消費電子|Travel Services=旅遊|REIT—Industrial=工業不動產|REIT—Specialty=特殊不動產|REIT—Healthcare Facilities=醫療不動產|Medical Distribution=醫藥通路|Healthcare Plans=健康保險|Engineering & Construction=工程營建|Gold=黃金|Copper=銅|Conglomerates=綜合企業|Internet Retail=電商|Household & Personal Products=家用品|Railroads=鐵路|Asset Management=資產管理|Electronic Components=電子零組件|Specialty Chemicals=特用化學|Advertising Agencies=廣告科技|Tobacco=菸草|Apparel Retail=服飾零售|Medical Instruments & Supplies=醫療儀器與耗材|Electrical Equipment & Parts=電力設備|Footwear & Accessories=鞋類|Mortgage Finance=房貸|Auto Parts=汽車零件|Specialty Business Services=商務服務|Industrial Distribution=工業通路|Electronic Gaming & Multimedia=電玩|Lodging=飯店|Oil & Gas Equipment & Services=油田服務|Confectioners=零食|Scientific & Technical Instruments=科學儀器|Airlines=航空|Packaged Foods=包裝食品|Farm Products=農產品|Food Distribution=食品通路|Grocery Stores=超市|Department Stores=百貨公司|Specialty Retail=專業零售|Luxury Goods=精品|Apparel Manufacturing=服飾製造|Residential Construction=住宅營建|Resorts & Casinos=度假村與賭場|Gambling=博弈|Leisure=休閒|Personal Services=個人服務|Auto & Truck Dealerships=汽車經銷|Recreational Vehicles=休旅車|Furnishings, Fixtures & Appliances=家具家電|Packaging & Containers=包裝|Education & Training Services=教育|Beverages—Brewers=啤酒|Beverages—Wineries & Distilleries=酒類|Medical Care Facilities=醫療機構|Health Information Services=醫療資訊|Pharmaceutical Retailers=藥局|Insurance—Life=壽險|Insurance—Specialty=特殊保險|Insurance—Reinsurance=再保險|Real Estate Services=不動產服務|REIT—Retail=零售不動產|REIT—Residential=住宅不動產|REIT—Office=辦公不動產|REIT—Diversified=綜合不動產|REIT—Mortgage=抵押不動產|REIT—Hotel & Motel=飯店不動產|Utilities—Regulated Gas=天然氣|Utilities—Regulated Water=自來水|Utilities—Diversified=綜合公用事業|Utilities—Renewable=再生能源|Oil & Gas Drilling=油氣鑽探|Solar=太陽能|Uranium=鈾|Steel=鋼鐵|Aluminum=鋁|Silver=白銀|Chemicals=化學|Agricultural Inputs=肥料與農藥|Building Materials=建材|Building Products & Equipment=建材設備|Other Industrial Metals & Mining=工業金屬礦業|Other Precious Metals & Mining=貴金屬礦業|Integrated Freight & Logistics=物流|Trucking=貨運|Marine Shipping=海運|Waste Management=廢棄物處理|Rental & Leasing Services=租賃|Staffing & Employment Services=人力服務|Consulting Services=顧問服務|Security & Protection Services=保全服務|Tools & Accessories=工具|Metal Fabrication=金屬加工|Pollution & Treatment Controls=污染防治|Broadcasting=廣播電視|Publishing=出版|Electronics & Computer Distribution=電子通路|Financial Conglomerates=金融集團|Airports & Air Services=機場與航空服務|Thermal Coal=動力煤|Coking Coal=煉焦煤|Lumber & Wood Production=木材|Paper & Paper Products=造紙|Textile Manufacturing=紡織|Real Estate—Development=不動產開發|Real Estate—Diversified=不動產綜合經營|Business Equipment & Supplies=辦公設備|Shell Companies=
 "@.Trim() -split '\|' | ForEach-Object { $k, $v = $_ -split '=', 2; $usInd[$k] = $v }
 function Get-Index($Obj) { $ix = @{}; foreach ($p in $Obj.PSObject.Properties) { foreach ($c in $p.Value) { if (-not $ix.ContainsKey($c)) { $ix[$c] = @() }; if ($ix[$c] -notcontains $p.Name) { $ix[$c] += $p.Name } } }; $ix }
+# The themes kept by hand in themes.json, one index a market. Behind a Taiwanese code stands the name of the company, "names" keeps it for Test-Own
+$ixOwn = @{ tw = @{}; us = @{}; crypto = @{}; names = @{} }; $ownFault = ''
+function Read-Own([string]$Path) {
+  $own = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json; $out = @{ names = @{} }
+  foreach ($m in 'tw', 'us', 'crypto') {
+    $ix = @{}; foreach ($p in $own.$m.PSObject.Properties) { foreach ($x in $p.Value) { $code, $name = [string]$x -split ' ', 2; if (-not $ix.ContainsKey($code)) { $ix[$code] = @() }; $ix[$code] += $p.Name; if ($m -eq 'tw') { $out.names[$code] = [string]$name } } }
+    $out[$m] = $ix
+  }
+  $out
+}
+# What themes.json says about Taiwan that is no longer so: companies that left the exchanges and companies with another name
+function Test-Own($Lists) {
+  $now = @{}; foreach ($s in @($Lists.listed) + @($Lists.otc) + @($Lists.idle)) { $now[$s.code] = $s.name }; $gone = @(); $other = @()
+  foreach ($c in @($ixOwn.names.get_Keys() | Sort-Object)) { $was = $ixOwn.names[$c]; if (-not $now.ContainsKey($c)) { $gone += "$c $was" } elseif ($now[$c].TrimEnd('*') -ne $was.TrimEnd('*')) { $other += "$c $was -> $($now[$c])" } }
+  if ($gone.Count) { 'in themes.json but no longer listed: ' + ($gone -join ', ') }; if ($other.Count) { 'other name than in themes.json: ' + ($other -join ', ') }
+}
+# Names from several lists as one text, each name once
+function Join-Tags { @($args | ForEach-Object { $_ } | Where-Object { $_ } | Select-Object -Unique) -join $sep }
 
 $stamp = $now.ToString('yyyy-MM-ddTHH:mm:ssZ', $inv)
 
@@ -247,11 +265,12 @@ function Read-TwLists {
 # Industry, finer sector, themes and groups of one company
 function Get-TwClass([string]$Code, [string]$Number) {
   $base = if ($industry.ContainsKey($Number)) { $industry[$Number] } else { '其他' }
-  @{ sector = $(if ($ixFine.ContainsKey($Code)) { $ixFine[$Code][0] } else { $base }); sub = $base; themes = ($ixTheme[$Code] -join $sep); group = ($ixGroup[$Code] -join $sep) }
+  @{ sector = $(if ($ixFine.ContainsKey($Code)) { $ixFine[$Code][0] } else { $base }); sub = $base; themes = (Join-Tags $ixTheme[$Code] $ixOwn.tw[$Code]); group = ($ixGroup[$Code] -join $sep) }
 }
 function Update-Tw {
   $warn = New-Object Collections.ArrayList; $items = New-Object Collections.ArrayList
   $t = Read-TwLists; $twse = $t.date; $listed = $t.listed; $otc = $t.otc; $ind = $t.ind; $en = $t.en; $capSum = $t.capSum; $otcSum = $t.otcSum
+  if ($ownFault) { [void]$warn.Add($ownFault) }; foreach ($x in @(Test-Own $t)) { [void]$warn.Add($x) }
   $pick = @{}
   $listed | Sort-Object value -Descending | Select-Object -First 100 | ForEach-Object { $pick[$_.code] = $_ }
   $listed | Sort-Object cap -Descending | Select-Object -First 50 | ForEach-Object { $pick[$_.code] = $_ }
@@ -295,7 +314,7 @@ function Update-Tw {
   }
   if ($fail.Count) { [void]$warn.Add('no bars: ' + ($fail -join ' ')) }; if ($fixed.Count) { [void]$warn.Add("latest bar corrected from the exchange: $($fixed.Count)") }
   if ($kept.Count) { [void]$warn.Add('history already rescaled, exchange bar not used: ' + ($kept -join ' ')) }; if ($filled.Count) { [void]$warn.Add("missing session filled from the last good file: $($filled.Count)") }; if ($jump.Count) { [void]$warn.Add('moved more than the 10% limit: ' + ($jump -join ', ')) }
-  Save-Market 'tw' $items @(@('權值占比日期', $twse), @('權值占比算法', '發行股數 × 收盤價 ÷ 全體上市普通股合計；上櫃股則除以全體上櫃普通股合計'), @('股票池', '上市成交值前 100、上市市值前 50、上櫃成交值前 25，加上當日成交值 1 億元以上的集團股'), @('分類來源', '產業別：證交所、櫃買中心；電子細產業、題材、集團：Yahoo 奇摩股市'), @('日線', 'Yahoo Finance，已還原分割、未還原股利，成交量單位為張；最新一日以證交所、櫃買中心收盤價核對')) @{ minRows = 150; maxAgeDays = 13; want = $list.Count; top = $top; long = 0.9 } $warn
+  Save-Market 'tw' $items @(@('權值占比日期', $twse), @('權值占比算法', '發行股數 × 收盤價 ÷ 全體上市普通股合計；上櫃股則除以全體上櫃普通股合計'), @('股票池', '上市成交值前 100、上市市值前 50、上櫃成交值前 25，加上當日成交值 1 億元以上的集團股'), @('分類來源', '產業別：證交所、櫃買中心；電子細產業、集團與一部分題材：Yahoo 奇摩股市；其他題材由本站整理'), @('日線', 'Yahoo Finance，已還原分割、未還原股利，成交量單位為張；最新一日以證交所、櫃買中心收盤價核對')) @{ minRows = 150; maxAgeDays = 13; want = $list.Count; top = $top; long = 0.9 } $warn
 }
 
 # ---------- United States ----------
@@ -373,14 +392,14 @@ function Update-Us {
       # The short name is cut at about 30 letters, so the long one comes first
       $nm = Get-PlainName $(if ($b.long) { $b.long } else { $b.name })
       $u = $cls.us.$s; $sec = ''; $sub = ''; if ($u) { if ($usSector.ContainsKey([string]$u[0])) { $sec = $usSector[[string]$u[0]] }; $sub = [string]$u[1]; if ($usInd.ContainsKey($sub)) { $sub = $usInd[$sub] } elseif ($sub) { $odd += $sub } }; if (-not $sec) { $blank += $s }
-      [void]$items.Add(@{ meta = [ordered]@{ symbol = $s; name = $nm; board = $(if ($null -ne $w) { 'sp500' } else { 'other' }); bench = $false; weight = $w; dow = $ixw.dow.weights[$s]; ndx = $ixw.ndx.weights[$s]; sox = $ixw.sox.weights[$s]; sector = $sec; sub = $sub; themes = $sub; group = '' }; bars = $b.bars })
+      [void]$items.Add(@{ meta = [ordered]@{ symbol = $s; name = $nm; board = $(if ($null -ne $w) { 'sp500' } else { 'other' }); bench = $false; weight = $w; dow = $ixw.dow.weights[$s]; ndx = $ixw.ndx.weights[$s]; sox = $ixw.sox.weights[$s]; sector = $sec; sub = $sub; themes = (Join-Tags $sub $ixOwn.us[$s]); group = '' }; bars = $b.bars })
     } catch { $fail += $s }
   }
   if ($fail.Count) { [void]$warn.Add('no bars: ' + ($fail -join ' ')) }; if ($odd.Count) { [void]$warn.Add('industries without a Chinese name: ' + (($odd | Select-Object -Unique) -join '; ')) }
   # A quote that stopped well before most others is not a close: that bar is left out. Works on half days too; the indexes keep quoting after the close and are no measure.
   if ($quoted.Count) { $times = @($quoted.Values | ForEach-Object { $_.quoteTime } | Sort-Object); $mid = $times[[Math]::Floor($times.Count / 2)]; foreach ($s in @($quoted.get_Keys())) { if ($quoted[$s].quoteTime -lt $mid - 1800) { Remove-Bar $quoted[$s].bars ($quoted[$s].bars.d.Count - 1); $stuck += $s } } }
   if ($stuck.Count) { [void]$warn.Add('quote stopped before the close: ' + ($stuck -join ' ')) }; if ($blank.Count) { [void]$warn.Add('no sector: ' + ($blank -join ' ')) }; if ($blank.Count -gt 0.1 * $us.Count) { throw "$($blank.Count) of $($us.Count) names have no sector" }
-  $r = Save-Market 'us' $items @(@('權值占比', "以 ETF 持股代表指數權重：S&P 500 用 SPY（$asOf）、道瓊工業用 DIA（$($ixw.dow.asOf)）、那斯達克 100 用 QQQ（$($ixw.ndx.asOf)）、費城半導體用 SOXQ（$($ixw.sox.asOf)）"), @('股票池', 'S&P 500 權重前 110 檔，道瓊工業、那斯達克 100、費城半導體的全部成分股，加上市值 200 億美元以上、成交最熱的美國掛牌股最多 30 檔'), @('分類來源', 'Yahoo Finance 產業分類'), @('日線', 'Yahoo Finance，已還原分割、未還原股利；未收盤的當日日線不列入')) @{ minRows = 100; maxAgeDays = 6; want = $us.Count; top = @($us | Select-Object -First 10); long = 0.9 } $warn
+  $r = Save-Market 'us' $items @(@('權值占比', "以 ETF 持股代表指數權重：S&P 500 用 SPY（$asOf）、道瓊工業用 DIA（$($ixw.dow.asOf)）、那斯達克 100 用 QQQ（$($ixw.ndx.asOf)）、費城半導體用 SOXQ（$($ixw.sox.asOf)）"), @('股票池', 'S&P 500 權重前 110 檔，道瓊工業、那斯達克 100、費城半導體的全部成分股，加上市值 200 億美元以上、成交最熱的美國掛牌股最多 30 檔'), @('分類來源', 'Yahoo Finance 產業分類；題材由本站整理'), @('日線', 'Yahoo Finance，已還原分割、未還原股利；未收盤的當日日線不列入')) @{ minRows = 100; maxAgeDays = 6; want = $us.Count; top = @($us | Select-Object -First 10); long = 0.9 } $warn
   Save-Splits; $r
 }
 
@@ -418,7 +437,7 @@ function Read-Coins($Seen, [double]$Total, $Fail) {
       $lists = New-Bars
       foreach ($x in ($got[$link[$s]] | ConvertFrom-Json)) { if ([long]$x[0] -lt $today) { $lists.d.Add([DateTimeOffset]::FromUnixTimeMilliseconds([long]$x[0]).ToString('yyyyMMdd', $inv)); $lists.o.Add((Format-Coin $x[1])); $lists.h.Add((Format-Coin $x[2])); $lists.l.Add((Format-Coin $x[3])); $lists.c.Add((Format-Coin $x[4])); $lists.v.Add([Math]::Round([double]::Parse($x[7], $inv) / 1000).ToString('0', $inv)) } }
       if (-not $lists.d.Count) { throw 'no finished bars' }
-      $tags = @(); if ($ixCoin.ContainsKey($s)) { $tags = @($ixCoin[$s] | ForEach-Object { $coin[$_] }) }
+      $tags = @(@($ixCoin[$s] | Where-Object { $_ } | ForEach-Object { $coin[$_] }) + @($ixOwn.crypto[$s]) | Where-Object { $_ } | Select-Object -Unique)
       @{ meta = [ordered]@{ symbol = $s; name = [string]$Seen[$s].name; board = 'crypto'; bench = ($s -eq 'BTC'); weight = 100 * [double]$Seen[$s].market_cap / $Total; sector = $(if ($tags) { $tags[0] } else { '其他' }); sub = ''; themes = ($tags -join $sep); group = '' }; bars = $lists }
     } catch { [void]$Fail.Add($s) }
   }
@@ -427,7 +446,7 @@ function Update-Crypto {
   $warn = New-Object Collections.ArrayList; $fail = New-Object Collections.ArrayList
   $lists = Read-CoinLists; $seen = Select-HotCoins $lists; $items = @(Read-Coins $seen $lists.total $fail)
   if ($fail.Count) { [void]$warn.Add('no bars: ' + ($fail -join ' ')) }
-  Save-Market 'crypto' $items @(@('權值占比', '個別市值 ÷ 加密貨幣總市值，抓取當下的 CoinGecko 數字'), @('幣種池', '市值前 150 名中，在 Binance 有 USDT 交易對且 24 小時成交 300 萬美元以上的幣種，依市值取最多 40 種，排除穩定幣、包裝代幣、黃金代幣與股票代幣'), @('分類來源', 'CoinGecko 類別'), @('日線', 'Binance 現貨，以 UTC 換日，成交量單位為千 USDT；未收盤的當日日線不列入')) @{ minRows = 20; maxAgeDays = 2; want = $seen.Count; top = @($seen.Keys | Select-Object -First 3); long = 0.7 } $warn
+  Save-Market 'crypto' $items @(@('權值占比', '個別市值 ÷ 加密貨幣總市值，抓取當下的 CoinGecko 數字'), @('幣種池', '市值前 150 名中，在 Binance 有 USDT 交易對且 24 小時成交 300 萬美元以上的幣種，依市值取最多 40 種，排除穩定幣、包裝代幣、黃金代幣與股票代幣'), @('分類來源', 'CoinGecko 類別，較細的類別由本站整理'), @('日線', 'Binance 現貨，以 UTC 換日，成交量單位為千 USDT；未收盤的當日日線不列入')) @{ minRows = 20; maxAgeDays = 2; want = $seen.Count; top = @($seen.Keys | Select-Object -First 3); long = 0.7 } $warn
 }
 
 # ---------- Analyst ratings ----------
@@ -538,6 +557,7 @@ $OutDir = (Resolve-Path $OutDir).Path; $summary = Join-Path $OutDir 'summary.jso
 foreach ($m in $Only + @(if ($Only -contains 'wide') { 'bars' }) + @(if ($Only -contains 'uswide') { 'usbars' })) { $p = Join-Path $OutDir "$m.json"; if (Test-Path $p) { Move-Item $p (Join-Path $keep "$m.json") -Force } }
 $cls = [IO.File]::ReadAllText($classFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
 $ixFine = Get-Index $cls.fine; $ixTheme = Get-Index $cls.theme; $ixGroup = Get-Index $cls.group; $ixCoin = Get-Index $cls.crypto
+try { $ixOwn = Read-Own $ownFile } catch { $ownFault = "themes.json could not be read, its themes are left out: $($_.Exception.Message)" }
 $built = if ($cls.builtAt) { [DateTime]::ParseExact([string]$cls.builtAt, 'yyyy-MM-dd', $inv) } else { (Get-Item $classFile).LastWriteTimeUtc }
 $result = [ordered]@{ generatedAt = $stamp; classesAgeDays = [int]([DateTime]::UtcNow - $built).TotalDays; markets = [ordered]@{} }
 foreach ($m in @(@('tw', { Update-Tw }), @('us', { Update-Us }), @('crypto', { Update-Crypto }), @('coins', { Update-Coins }), @('ratings', { Update-Ratings }), @('macro', { Update-Macro }), @('wide', { Update-Wide }), @('uswide', { Update-UsWide }), @('history', { Update-History }))) {

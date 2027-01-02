@@ -211,6 +211,27 @@ $got = @{}; foreach ($r in (Get-MacroEarnings)) { $got[$r.symbol] = $r }
 Test-That 'result dates are days of the local market, within 60 days' ("$($got['results-us'].code) $($got['results-us'].day) $($got['results-us'].estimate)" -eq 'AAPL 20270128 1' -and "$($got['results-tw'].code) $($got['results-tw'].day)" -eq '2330 20270108' -and $got.Contains('earnings-2330') -and -not $got.Contains('earnings-AAPL')) (@($got.Values | ForEach-Object { ConvertTo-RowJson $_ }) -join ' ')
 ${function:Get-YahooSession} = $real.session
 
+# The themes kept by hand in themes.json. With wide.json and uswide.json in -Data, every code has to be a company of today
+$own = [IO.File]::ReadAllText($ownFile, [Text.Encoding]::UTF8) | ConvertFrom-Json; $odd = @(); $count = @{}
+foreach ($m in 'tw', 'us', 'crypto') {
+  foreach ($p in $own.$m.PSObject.Properties) {
+    $count[$m]++; $codes = @($p.Value | ForEach-Object { ($_ -split ' ')[0] }); if ($p.Name -match "[$sep|:,]") { $odd += "$($p.Name): a separator in the name" }
+    if (@($codes | Select-Object -Unique).Count -ne $codes.Count) { $odd += "$($p.Name): a code twice" }; if ($codes.Count -lt 3 -and $coin.Values -notcontains $p.Name) { $odd += "$($p.Name): only $($codes.Count)" }
+    if ($m -eq 'us' -and ($usInd.Values -contains $p.Name -or $usSector.Values -contains $p.Name)) { $odd += "$($p.Name): an industry has this name" }; if ($m -eq 'tw' -and @($p.Value | Where-Object { $_ -notmatch '^[1-9]\d{3} \S' }).Count) { $odd += "$($p.Name): a code without its name" }
+  }
+}
+Test-That 'the themes kept by hand are well formed' (-not $odd.Count -and $count.tw -ge 50 -and $count.us -ge 30 -and $count.crypto -ge 10) "$($count.tw) Taiwanese, $($count.us) American, $($count.crypto) crypto $($odd -join '; ')"
+$today = { param($file) $o = @{}; $p = Join-Path $Data "$file.json"; if (Test-Path $p) { $t = ([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) | ConvertFrom-Json).rows[0]; for ($i = 0; $i -lt $t.code.Count; $i++) { $o[[string]$t.code[$i]] = $t.name[$i] } }; $o }
+$ixOwn = Read-Own $ownFile; $names = & $today 'wide'; $listed = @(foreach ($c in $names.get_Keys()) { [pscustomobject]@{ code = $c; name = $names[$c] } }); $x = if ($listed.Count) { @(Test-Own @{ listed = $listed; otc = @(); idle = @() }) -join '; ' } else { '' }
+$names = & $today 'uswide'; $gone = if ($names.Count) { @($ixOwn.us.get_Keys() | Where-Object { -not $names.ContainsKey($_) }) } else { @() }; Test-That 'and name companies of today' (-not $x -and -not $gone.Count -and $ixOwn.us['NVDA'].Count -gt 2) "$($listed.Count) and $($names.Count) companies $x $gone"
+$ixOwn = @{ tw = @{ '2330' = @('甲', '乙') }; us = @{ 'AAAA' = @('題材'); 'ZZZZ' = @('題材') }; crypto = @{ 'BTC' = @('乙', 'AI'); 'DOT' = @('丙') }; names = @{ '2330' = '台積電'; '1101' = '舊名'; '9998' = '不在了' } }
+$x = @(Test-Own @{ listed = @([pscustomobject]@{ code = '2330'; name = '台積電*' }); otc = @([pscustomobject]@{ code = '1101'; name = '新名' }); idle = @() }); Test-That 'a company that left or has another name is reported' ($x.Count -eq 2 -and $x[0] -match ': 9998 不在了$' -and $x[1] -match ': 1101 舊名 -> 新名$') ($x -join ' | ')
+$ixTheme = @{ '2330' = @('丙', '甲') }; $ixFine = @{}; $ixGroup = @{}; $ixCoin = @{ 'BTC' = @('artificial-intelligence') }; $x = Get-TwClass '2330' '24'; $y = Get-TwClass '9999' '24'
+Test-That 'the themes of both lists, each once' ($x.themes -eq "丙${sep}甲${sep}乙" -and $x.sector -eq '半導體' -and $x.sub -eq '半導體' -and $x.group -eq '' -and $y.themes -eq '') "$($x.themes) | $($y.themes)"
+$real.batch = ${function:Get-Batch}; function Get-Batch($Urls) { $o = @{}; foreach ($u in $Urls) { $o[$u] = '[[1798588800000,"1","2","1","1.5","9",0,"5000"]]' }; $o }
+$x = New-Object Collections.ArrayList; $seen = [ordered]@{}; foreach ($c in 'BTC', 'DOT', 'NONE') { $seen[$c] = [pscustomobject]@{ name = $c; market_cap = 5 } }; $x = @(Read-Coins $seen 100 $x); ${function:Get-Batch} = $real.batch
+Test-That 'a coin takes its first category for its sector, and has one without a category of CoinGecko' ((@($x | ForEach-Object { "$($_.meta.sector):$($_.meta.themes)" }) -join ' ') -eq "AI:AI${sep}乙 丙:丙 其他:") (@($x | ForEach-Object { "$($_.meta.sector):$($_.meta.themes)" }) -join ' ')
+
 # Every stock of Taiwan (wide.ps1). One line of bars.json: read, written, corrected day by day
 $file = Join-Path $work 'bars.json'; $line = '{"symbol":"1101","got":20261231,"d":[20261229,20261230],"o":[10,10.5],"h":[11,11],"l":[9.5,10.25],"c":[10.5,11],"v":[300,0],"margin":{"d":[20261230],"long":[5],"short":[0]},"revenue":{"d":[202610,202611],"v":[7,8],"ytd":[null,-1.25]}}'
 [IO.File]::WriteAllText($file, "{`"rows`":[`n$line,`n{`"symbol`":`"9999`",`"got`":0}`n]}"); $all = [WideStock]::Load($file); $f = $all['1101']
@@ -309,6 +330,7 @@ Test-That 'American companies: no funds, shells, preferred shares, nor what is s
 $i = $at['AAAA']; $x = [WideStock]::Load($r.bars)['us-AAAA']; $b = $pool['AAPL']; $bench = (Read-Bars 'us')['bench']; $m = $x.Count; $want = [SwingScore]::Rate([int[]]$x.Days(''), [double[]]$x.List('h'), [double[]]$x.List('l'), [double[]]$x.List('c'), [double[]]$x.List('v'), $bench.d, $bench.c, $m - 1)
 $mean = 0; foreach ($z in 2..21) { $mean += $model.c[$n - $z] * $model.v[$n - $z] / 2e5 }
 Test-That 'their score is the one the pool gets, the turnover is in US$10,000' ($m -eq 299 -and $x.Last -eq $was -and $s.score[$i] -eq $want[0] -and $s.setup[$i] -eq $want[1] -and [Math]::Abs($s.value[$i] / $mean - 1) -lt 1e-4 -and $s.name[$i] -eq 'Alpha Industries' -and $s.sector[$i] -eq '工業' -and $s.sub[$i] -eq '航空' -and $s.spark[$i].Length -eq 60) "$($s.score[$i]) $($want[0]) $($s.value[$i]) $mean $($s.name[$i]) $($s.sub[$i])"
+Test-That 'the themes follow the industry' ($s.themes[$i] -eq "$($s.sub[$i])${sep}題材" -and $s.themes[$at['BBBB']] -eq $s.sub[$at['BBBB']] -and $r.warnings -match 'not among the American companies: ZZZZ') "$($s.themes[$i]) | $($s.themes[$at['BBBB']])"
 Test-That 'members of the S&P 500 have a weight' ($s.board[$at['MEMB']] -eq 'sp500' -and $s.weight[$at['MEMB']] -eq 0.01 -and $s.board[$i] -eq 'other' -and $null -eq $s.weight[$i] -and $s.weight[$at['AAPL']] -eq $model.weight)
 $paid = { param($rows) $d = @($rows | Where-Object { $_.symbol -eq 'dividend-us' })[0]; (0..($d.code.Count - 1) | Where-Object { $d.code[$_] -eq 'AAAA' } | ForEach-Object { "$($d.day[$_]):$($d.cash[$_])" }) -join ' ' }; $next = [DateTimeOffset]::FromUnixTimeSeconds((& $utc $end 240)).ToString('yyyyMMdd', $inv); $report = @($j.rows | Where-Object { $_.symbol -eq 'results-us' })[0]
 Test-That 'ex-dividend days come from the bars and the list, result dates from the list' ((& $paid $j.rows) -eq "$($model.d[$n - 40]):0.4 ${next}:0.42" -and ($report.code -join ' ') -eq 'AAAA' -and $report.estimate[0] -eq 1) "$(& $paid $j.rows) $($report.code)"

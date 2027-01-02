@@ -14,7 +14,7 @@ function Write-Bundle([string]$Name, [string[]]$Files, [string]$Note) {
   $doc = '{"version":' + (ConvertTo-Text $version) + ',"note":' + (ConvertTo-Text $Note) + ',"sha256":"' + $sha + '","bundle":' + (ConvertTo-Text $b) + '}'
   [IO.File]::WriteAllText((Join-Path $out "$Name.json"), $doc, $utf8); Write-Host ('{0,-8} {1,7} bytes  {2}' -f $Name, $utf8.GetByteCount($doc), $sha); $sha
 }
-$program = Write-Bundle 'program' @('cloud.py', 'market-update.ps1', 'macro.ps1', 'stocks.ps1', 'wide.ps1', 'fetch-classes.ps1') '每日更新的程式，由雲端排程讀取執行。頁面本身不使用這份文件。'
+$program = Write-Bundle 'program' @('cloud.py', 'market-update.ps1', 'macro.ps1', 'stocks.ps1', 'wide.ps1', 'fetch-classes.ps1', 'themes.json') '每日更新的程式，由雲端排程讀取執行。頁面本身不使用這份文件。'
 $tests = Write-Bundle 'tests' @('test-engine.ps1', 'test-update.ps1', 'fixtures.json') '每日更新程式的測試，改版時才會用到。頁面本身不使用這份文件。'
 $state = '{"classes":' + (ConvertTo-Text (Read-Raw (Join-Path $daily 'classes.json'))) + ',"weights":' + (ConvertTo-Text (Read-Raw (Join-Path $daily 'index-weights.json'))) + ',"splits":' + (ConvertTo-Text (Read-Raw (Join-Path $root 'data\splits.json'))) + '}'
 [IO.File]::WriteAllText((Join-Path $out 'state.json'), $state, $utf8); Write-Host ('{0,-8} {1,7} bytes' -f 'state', $utf8.GetByteCount($state))

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.15.0 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--on:#e2edfb;--blue:#1c64c4;--up:#c02b36;--down:#0b7a4b;--up-bar:#f6d3d6;--down-bar:#cfe8dc}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--on:#1d3450;--blue:#7fb2f5;--up:#ff8a92;--down:#5fd39b;--up-bar:#4b262b;--down-bar:#1c3f30}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+h3{margin:0 0 6px;font-size:16px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;margin:16px 0 4px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{color:var(--mute);font-weight:500}
+tbody th{min-width:7em;font-weight:500}
+td:last-child{background:var(--soft)}
+.scroll{overflow-x:auto}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px 28px;margin:16px 0 4px}
+.bar{display:grid;grid-template-columns:1fr 76px;align-items:center;margin:4px 0;font-variant-numeric:tabular-nums}
+.bar span{min-width:max-content;padding:4px 10px;border-radius:6px}
+.bar b{text-align:right}
+.up span{background:var(--up-bar)}.up b{color:var(--up)}
+.down span{background:var(--down-bar)}.down b{color:var(--down)}
+.tags{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 4px}
+.tags i{margin-left:8px;color:var(--mute);font-style:normal}
+.tags span{padding:2px 10px;border-radius:6px;background:var(--soft);border:1px solid var(--line)}
+.mute{color:var(--mute)}
+@media (max-width:640px){th,td{padding:8px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.15.0</h1>
+<p>2027 年 1 月 2 日。三個市場都多了類股，看類股的版面也重新整理。</p>
+</div></header>
+<main>
+<h2>修改前後</h2>
+<div class="scroll">
+<table>
+<thead><tr><th></th><th>修改前（2.14.0）</th><th>修改後（2.15.0）</th></tr></thead>
+<tbody>
+<tr><th>台股的題材</th><td>18 種，450 檔有題材</td><td>94 種，906 檔有題材</td></tr>
+<tr><th>美股的題材</th><td>沒有，只有 142 種行業</td><td>50 種，540 檔有題材；行業改放在「產業」</td></tr>
+<tr><th>加密貨幣的題材</th><td>11 種</td><td>25 種，每一種幣都至少有一種</td></tr>
+<tr><th>台股的產業別</th><td>看不到</td><td>34 種，和比較細的族群並列</td></tr>
+<tr><th>族群權值的排行</th><td>一類一列，台股要捲很長</td><td>最強與最弱各 8 類並排，其餘用色塊列出，頁面短了一半</td></tr>
+<tr><th>類股選單</th><td>族群、題材、集團擠在一長串</td><td>先選哪一種分法，直接打字則是一起找</td></tr>
+<tr><th>搜尋</th><td>只找得到個股</td><td>也找得到類股</td></tr>
+<tr><th>個股頁</th><td>分類只是文字</td><td>可以點的標籤，最下面多了「同類個股」</td></tr>
+<tr><th>每日覆盤</th><td>沒有題材</td><td>三個市場最強與最弱的題材各 3 種</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>強弱排行</h2>
+<p>長條越長漲跌越多，旁邊附候選檔數與領漲、領跌的個股。可以切換當日、20 日與 60 日強弱。下面是 2026/12/31 台股題材的 20 日漲跌，各取前 3 種：</p>
+<div class="two">
+<div class="up"><h3>最強</h3>
+<div class="bar"><span style="width:100%">資安</span><b>+124.1%</b></div>
+<div class="bar"><span style="width:40%">雲端與企業軟體</span><b>+38.6%</b></div>
+<div class="bar"><span style="width:31%">造船與遊艇</span><b>+29.8%</b></div></div>
+<div class="down"><h3>最弱</h3>
+<div class="bar"><span style="width:100%">IC 載板</span><b>−33.0%</b></div>
+<div class="bar"><span style="width:69%">測試介面與檢測</span><b>−22.6%</b></div>
+<div class="bar"><span style="width:66%">PCB 材料</span><b>−21.9%</b></div></div>
+</div>
+<p class="mute">數字是那一類個股漲跌幅的中位數，不是平均，所以不會被一兩檔帶著走。</p>
+
+<h2>個股的類股標籤</h2>
+<p>預覽與整頁上方都有，點一下就列出同一類的個股。以奇鋐（3017）為例：</p>
+<div class="tags"><i>族群</i><span>電腦週邊配件</span><i>產業</i><span>電腦及週邊</span><i>題材</i><span>雲伺服器</span><span>5G</span><span>低軌衛星</span><span>散熱</span></div>
+<p>整頁最下面的「同類個股」列出同一類裡成交值最大的 8 檔。按「和前 3 檔比走勢」，會從同一天的 0% 開始畫在同一張圖上。</p>
+
+<h2>新增了哪些題材</h2>
+<ul>
+<li><b>台股</b>：散熱、先進封裝、測試介面與檢測、ASIC 客製化晶片、矽光子與光通訊、伺服器滑軌與機殼、IC 載板、記憶體、重電與電網、人形機器人、CDMO 委託生產、新藥研發、貨櫃航運、散裝航運、金控、銀行、餐飲連鎖等 76 種。</li>
+<li><b>美股</b>：七巨頭、AI 晶片、AI 伺服器與網路、AI 算力租賃、資料中心電力與散熱、核能與鈾、量子運算、減重藥、國防與無人機、資安、台灣 ADR、中概股等 50 種。</li>
+<li><b>加密貨幣</b>：Solana 生態、比特幣生態、去中心化交易所、永續合約、借貸、質押與再質押、零知識證明、工作量證明等 14 種。</li>
+</ul>
+<p class="mute">這些題材由本站依公司的主要業務整理，不是官方分類，可能漏掉或過時。沒有題材的個股仍然有族群與產業。</p>
+
+<h2>修正與小地方</h2>
+<ul>
+<li>320 像素寬的手機上，權值占比圖的圖例不再超出框線，整頁的「上一檔」「下一檔」也不再超出畫面。</li>
+<li>每日覆盤的大盤卡片左右一樣高。</li>
+<li>「成績與回測」還沒有成績時，會寫第一份名單還差幾個交易日。</li>
+</ul>
+
+<h2>沒有改的</h2>
+<ul>
+<li>評分規則、候選名單、自選股與同步都和 2.14.0 相同。</li>
+<li>桌面程式沒有改。已經裝了 2.14.0 的，網頁發布後會自己換上。</li>
+<li>族群輪動仍然只用熱門股計算。</li>
+</ul>
+</main>
+</body>
+</html>

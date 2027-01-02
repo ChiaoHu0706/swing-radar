@@ -439,6 +439,7 @@ function Update-UsWide {
   $old = Get-LastGood 'uswide'; $list = $old['stocks']; $was = @{}; $weights = @{}; if ($list) { for ($i = 0; $i -lt $list.code.Count; $i++) { $was[[string]$list.code[$i]] = 1; if ($null -ne $list.weight[$i]) { $weights[[string]$list.code[$i]] = [double]$list.weight[$i] } } }
   try { $weights = (Read-Spy).weights } catch { [void]$warn.Add("weights of the last run: $($_.Exception.Message)") }
   $odd = New-Object Collections.Generic.SortedSet[string]; $stocks = Select-UsStocks (Read-UsLists) $hot $weights $was $odd; if ($odd.Count) { [void]$warn.Add('industries without a Chinese name: ' + ($odd -join '; ')) }
+  $gone = @($ixOwn.us.get_Keys() | Where-Object { -not $stocks.Contains($_) } | Sort-Object); if ($gone.Count) { [void]$warn.Add('in themes.json but not among the American companies: ' + ($gone -join ' ')) }
   $path = Find-Newest 'usbars'; $all = if ($path) { [WideStock]::Load($path) } else { New-Object 'Collections.Generic.Dictionary[string,WideStock]' }
   $had = @($all.Values | Where-Object { $_.Count -gt 70 }).Count; foreach ($s in $stocks.get_Values()) { if (-not $all.ContainsKey($s.key)) { $all[$s.key] = New-Object WideStock $s.key } }
   # The pool has its bars already
@@ -454,7 +455,7 @@ function Update-UsWide {
     $f = $all[$s.key]; if ($f.Last -lt $asOf) { continue }; $d = $f.Days(''); $h = $f.List('h'); $l = $f.List('l'); $c = $f.List('c'); $v = $f.List('v'); $i = $d.Length - 1
     $r = [SwingScore]::Rate($d, $h, $l, $c, $v, $bd, $bc, $i); if (-not $r) { continue }
     $w = [SwingScore]::Rate($d, $h, $l, $c, $v, $bd, $bc, $i - 1); $turned = $w -and ($r[2] -ne $w[2] -or ($r[2] -and $r[1] -ne $w[1]))
-    $member = $weights.ContainsKey($s.code); $q = @($s.code, $s.name, $(if ($member) { 'sp500' } else { 'other' }), $s.sector, $s.sub, $s.sub, $f.Spark(60)); $n = 0; foreach ($k in $words.Keys) { $words[$k].Add($q[$n++]) }
+    $member = $weights.ContainsKey($s.code); $q = @($s.code, $s.name, $(if ($member) { 'sp500' } else { 'other' }), $s.sector, $s.sub, (Join-Tags $s.sub $ixOwn.us[$s.code]), $f.Spark(60)); $n = 0; foreach ($k in $words.Keys) { $words[$k].Add($q[$n++]) }
     $cols.date.Add($asOf); $cols.close.Add($c[$i]); $cols.weight.Add($(if ($member) { $weights[$s.code] } else { [double]::NaN })); $cols.value.Add($f.Turnover(1e4))
     $cols.was.Add($(if ($turned) { $w[0] } else { [double]::NaN })); $cols.wasSetup.Add($(if ($turned) { $w[1] } else { [double]::NaN })); foreach ($k in $wideRate.Keys) { $cols[$k].Add($r[$wideRate[$k][0]]) }
   }

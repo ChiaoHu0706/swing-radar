@@ -26,7 +26,7 @@ const source = read('src', 'index.js');
 const from = source.indexOf('/* ========== 設定');
 const to = source.indexOf('/* ========== 資料：axios');
 if (from < 0 || to < from) throw new Error('src/index.js 的分段註解改了，找不到計算的部分');
-const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText, buildWide, detailOf, basicsOf, THIN }; })()`, { process: { env: {} } });
+const app = vm.runInNewContext(`(() => {${source.slice(from, to)}; return { openBars, analyse, buildRegimes, poolOf, buildDisposal, taipeiDay, readWatch, entryOf, costOf, closesOf, follow, quotesOf, quoteUrl, buildReview, composeBrief, slotAt, readManual, buildChanges, buildDates, datesOf, dividendGap, buildChips, buildPast, pastChips, weekNets, chipsOf, chipSummary, positionSize, buildTracks, trackSummary, watchNews, settleSeen, readSeen, applyOp, readOps, diffWatch, mergeWatch, mapRows, buildMap, heatOf, SLOTS, EVENTS, RULES, INDEXES, SETUP_COLORS, WATCH_MAX, HOLDS, rate, candlesOf, weeklyOf, chartOf, signOf, SIGNS, findStocks, dateTicks, historyOf, backtest, exitOf, exitsOf, exitTest, rotationOf, groupsIn, WEEKS, themesOf, sectorMoves, rankGroups, tagsOf, peersOf, findGroups, holdingsOf, readExtras, applyExtra, readExtraOps, diffExtras, mergeExtras, sharesOf, SHARES_MAX, CONDITIONS, EXAMPLES, readRules, readScreens, newRule, putScreen, rulesFor, ruleText, meets, moreOf, buildBasics, quarterText, monthText, buildWide, detailOf, basicsOf, THIN }; })()`, { process: { env: {} } });
 
 /* ---------- 模擬行情（固定亂數，每次都相同） ---------- */
 let seed = 20270101;
@@ -317,6 +317,42 @@ expect('出場 跳空跌破用開盤價', ends(1, 2), 'stop 2 -20.000000');
 expect('出場 同一天都碰到算停損', ends(3), 'stop 1 -10.000000');
 expect('出場 跳空漲過用開盤價', ends(4), 'goal 1 30.000000');
 expect('出場 都沒碰到用最後一天收盤', ends(1, 1), 'none 2 0.000000');
+
+/* ---------- 類股：強弱、同一類的個股與搜尋 ---------- */
+expect('題材 不重複列產業', [['晶片、AI、量子', '晶片'], ['晶片', '晶片'], ['', ''], [null, null], ['散熱、5G', '']].map(([themes, sub]) => app.themesOf(themes, sub)).join('｜'), 'AI、量子｜｜｜｜散熱、5G');
+for (const place of ['tw', 'us', 'crypto']) {
+  const pool = got.filter((s) => s.market === place);
+  const date = Math.max(...pool.map((s) => s.date));
+  for (const dim of ['sector', 'themes']) {
+    const groups = app.groupsIn(pool, dim).map(([name, list]) => ({ name, list, n: list.length }));
+    for (const period of ['chg', 'ret20', 'rs60']) {
+      const known = (list) => list.filter((s) => s[period] != null && (period !== 'chg' || s.date === date));
+      const ranked = app.rankGroups(groups, period, date);
+      const label = `${place} ${dim} ${period}`;
+      expect(`排行 每一類都有 ${label}`, ranked.map((r) => r.name).sort().join(), groups.filter((g) => known(g.list).length).map((g) => g.name).sort().join());
+      expect(`排行 由強到弱 ${label}`, ranked.every((r, i) => !i || ranked[i - 1].value >= r.value), true);
+      for (const r of ranked) {
+        const list = known(pool.filter((s) => s[dim].split('、').includes(r.name)));
+        expect(`排行 數字 ${label} ${r.name}`, [r.value, r.best[period], r.worst[period], r.n].join(), [median(list, (s) => s[period]), Math.max(...list.map((s) => s[period])), Math.min(...list.map((s) => s[period])), r.list.length].join());
+      }
+    }
+  }
+  // 每日覆盤的最強與最弱題材，和排行的「當日」是同一個數字
+  const moves = app.sectorMoves(pool, 'themes');
+  const day1 = app.rankGroups(app.groupsIn(pool, 'themes').map(([name, list]) => ({ name, list, n: list.length })), 'chg', date);
+  expect(`題材 當日 ${place}`, moves.list.map((g) => `${g.name} ${g.chg}`).sort().join(), day1.filter((g) => g.list.filter((s) => s.date === date && s.chg != null).length >= 3).map((g) => `${g.name} ${g.value}`).sort().join());
+}
+const kin = (symbol, value, more) => ({ key: `tw:${symbol}`, market: 'tw', symbol, value, sector: '電子', sub: '半導體', themes: '', group: '', ...more });
+const clan = [kin('a', 5, { themes: '散熱、5G', group: '甲' }), kin('b', 9, { themes: '5G' }), kin('c', 7, { themes: '散熱、5G', group: '甲' }), kin('d', 8, { themes: '散熱、5G' }), kin('e', 1, { themes: '散熱', group: '甲' }), kin('f', 3, { themes: '5G', group: '甲' }), { ...kin('g', 99, { themes: '散熱' }), key: 'us:g', market: 'us' }];
+const family = app.peersOf(clan[0], clan);
+expect('同類 分組', family.groups.map((g) => `${g.tag} ${g.list.map((x) => x.symbol).join('')}`).join('｜'), 'sector:電子 bdcfe｜sub:半導體 bdcfe｜themes:散熱 dce｜themes:5G bdcf｜group:甲 cfe');
+expect('同類 預設', [family.nearest.tag, app.peersOf(clan[1], clan).nearest.tag, app.peersOf(clan[6], clan).nearest].join(), 'themes:散熱,themes:5G,');
+expect('同類 同集團與同一國的不當預設', [clan[5], { ...clan[0], themes: '七巨頭、5G' }].map((s) => app.peersOf(s, [...clan, ...['h', 'i', 'j'].map((x) => kin(x, 1, { themes: '七巨頭' }))]).nearest.tag).join(), 'themes:5G,themes:5G');
+expect('同類 都不到 3 檔', app.peersOf(clan[4], clan.slice(3, 5)).nearest.tag, 'sector:電子');
+expect('同類 說不出是哪一類的不算', app.peersOf(kin('x', 1, { sector: '其他', sub: '其他' }), [kin('y', 1, { sector: '其他', sub: '其他' })]).groups.length, 0);
+expect('標籤 同名的只列一次', json(app.tagsOf({ sector: '航運', sub: '航運', themes: '散裝航運、航運', group: '長榮' })), json([['sector', ['航運']], ['themes', ['散裝航運']], ['group', ['長榮']]]));
+const named = [['tw', '散熱', 18], ['us', '資料中心電力與散熱', 27], ['tw', '散熱模組', 2], ['crypto', 'AI', 13], ['tw', 'AI 伺服器組裝', 14], ['us', 'AI 晶片', 13]].map(([place, name, n]) => ({ market: place, dim: 'themes', name, n }));
+expect('搜尋類股', ['散熱', ' ai ', '晶片', '', '沒有'].map((word) => app.findGroups(named, word, 'us').map((g) => g.name).join('/')).join('｜'), '散熱/散熱模組/資料中心電力與散熱｜AI/AI 晶片/AI 伺服器組裝｜AI 晶片｜｜');
 
 /* ---------- 族群輪動 ---------- */
 for (const place of ['tw', 'us', 'crypto']) {
