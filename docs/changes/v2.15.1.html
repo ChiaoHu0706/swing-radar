@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>波段雷達 2.15.1 變更介紹</title>
+<style>
+:root{--bg:#fff;--ink:#14202e;--mute:#5b6b7c;--line:#dfe5ec;--band:#0d2137;--soft:#f3f6fa;--on:#e2edfb;--blue:#1c64c4;--up:#c02b36;--down:#0b7a4b;--up-bar:#f6d3d6;--down-bar:#cfe8dc}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--ink:#e8edf3;--mute:#9aa8b7;--line:#27313c;--soft:#171e26;--on:#1d3450;--blue:#7fb2f5;--up:#ff8a92;--down:#5fd39b;--up-bar:#4b262b;--down-bar:#1c3f30}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+header{background:var(--band);color:#fff;padding:40px 20px}
+main,header>div{max-width:860px;margin:0 auto}
+main{padding:12px 20px 64px}
+h1{margin:0;font-size:30px;line-height:1.3}
+header p{margin:8px 0 0;color:#c3d0de}
+h2{margin:40px 0 8px;font-size:22px}
+h3{margin:0 0 6px;font-size:16px}
+ul{margin:8px 0;padding-left:1.3em}
+li{margin:6px 0}
+table{width:100%;margin:16px 0 4px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{color:var(--mute);font-weight:500}
+tbody th{min-width:7em;font-weight:500}
+td:last-child{background:var(--soft)}
+.scroll{overflow-x:auto}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px 28px;margin:16px 0 4px}
+.bar{display:grid;grid-template-columns:1fr 76px;align-items:center;margin:4px 0;font-variant-numeric:tabular-nums}
+.bar span{min-width:max-content;padding:4px 10px;border-radius:6px}
+.bar b{text-align:right}
+.up span{background:var(--up-bar)}.up b{color:var(--up)}
+.down span{background:var(--down-bar)}.down b{color:var(--down)}
+.tags{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 4px}
+.tags i{margin-left:8px;color:var(--mute);font-style:normal}
+.tags span{padding:2px 10px;border-radius:6px;background:var(--soft);border:1px solid var(--line)}
+.mute{color:var(--mute)}
+@media (max-width:640px){th,td{padding:8px}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>波段雷達 2.15.1</h1>
+<p>2027 年 1 月 2 日。修正美股偶爾會少幾家公司的問題。</p>
+</div></header>
+<main>
+<h2>發生了什麼</h2>
+<p>美股名單要向 Yahoo 分十幾頁下載。2.15.0 發布當天，有一次更新少給了 15 家（例如 Cameco），另外 3 家沒有類股，程式沒有發現，到下一次更新才回來。</p>
+
+<h2>修改前後</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>狀況</th><th>修改前（2.15.0）</th><th>修改後（2.15.1）</th></tr></thead>
+<tbody>
+<tr><th>Yahoo 少給幾家</th><td>從網站上消失，到下次更新才回來</td><td>核對家數，不夠就重抓，最多三次</td></tr>
+<tr><th>重抓後還是缺</th><td>同上</td><td>逐檔去問，還在交易的照常更新</td></tr>
+<tr><th>連問都問不到</th><td>同上</td><td>沿用上次的名稱與類股，照常算分數</td></tr>
+<tr><th>只缺類股</th><td>類股空白</td><td>沿用上次的類股</td></tr>
+<tr><th>真的下市或市值太小</th><td>移除</td><td>一樣會移除</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>怎麼確認修好了</h2>
+<ul>
+<li>更新程式的測試從 109 項增加到 115 項，全部通過。故意把修正拿掉，新的測試抓得到。</li>
+<li>用真實資料試跑三次：正常、故意拿掉 15 家、拿掉後也問不到。三次都是 2,400 檔，價格、分數與類股完全相同。</li>
+</ul>
+
+<h2>沒有改的</h2>
+<ul>
+<li>網頁的畫面與功能沒有變，只有頁尾的版號不同。</li>
+<li>評分規則，以及哪些公司可以進入名單的條件都沒有變。</li>
+</ul>
+</main>
+</body>
+</html>

@@ -341,32 +341,50 @@ $usUntil = 720                      # second of the run after which it fetches n
 $usFund = '\bFunds?\b|\bFd\b|\bTrust(,? Inc\.?)?(\||$)|\bTerm Trust\b|\bPhysical\b'   # asset managers with such a name are funds, or trusts that hold metal
 
 function Read-Spy { if (-not $script:spy) { $script:spy = Read-Ssga 'spy' }; $script:spy }
-# Every share on the American exchanges above the lower limit: its quote, and its sector and industry, both by symbol. Largest first, 250 a page
-function Read-UsLists {
-  $quotes = @{}; $kinds = @{}; $y = Get-YahooSession; $url = "https://query1.finance.yahoo.com/v1/finance/screener?crumb=$([Uri]::EscapeDataString($y.crumb))&lang=en-US&region=US&formatted=false"
+# Every share on the American exchanges above the lower limit: its quote, and its sector and industry, both by symbol. Largest first, 250 a page.
+# Now and then the pages leave some out. So they are read again until there are as many as Yahoo says, and who of $Known is still missing is asked for by name.
+# unsure: the ones of those that got no answer. The others have left the exchanges, or are too small by now
+function Read-UsLists([string[]]$Known, $Warn) {
+  $lists = @{ quotes = @{}; kinds = @{}; unsure = @{} }; $y = Get-YahooSession; $key = "crumb=$([Uri]::EscapeDataString($y.crumb))&lang=en-US&region=US&formatted=false"; $url = "https://query1.finance.yahoo.com/v1/finance/screener?$key"
+  $places = 'NMS', 'NGM', 'NCM', 'NYQ', 'ASE', 'BTS'
   $fields = 'longName,shortName,marketCap,regularMarketOpen,regularMarketDayHigh,regularMarketDayLow,regularMarketPrice,regularMarketPreviousClose,regularMarketVolume,regularMarketTime,averageDailyVolume3Month,earningsTimestamp,earningsTimestampStart,isEarningsDateEstimate,corporateActions'
-  $query = '{"operator":"AND","operands":[{"operator":"EQ","operands":["region","us"]},{"operator":"GT","operands":["intradaymarketcap",' + [long]$usStay + ']},{"operator":"OR","operands":[' + (@('NMS', 'NGM', 'NCM', 'NYQ', 'ASE', 'BTS' | ForEach-Object { '{"operator":"EQ","operands":["exchange","' + $_ + '"]}' }) -join ',') + ']}]}'
+  $query = '{"operator":"AND","operands":[{"operator":"EQ","operands":["region","us"]},{"operator":"GT","operands":["intradaymarketcap",' + [long]$usStay + ']},{"operator":"OR","operands":[' + (@($places | ForEach-Object { '{"operator":"EQ","operands":["exchange","' + $_ + '"]}' }) -join ',') + ']}]}'
   try {
-    foreach ($q in @(@("&fields=$fields", ''), @('&useRecordsResponse=true', ',"includeFields":["ticker","sector","industry"]'))) {
-      for ($from = 0; $from -eq 0 -or ($from -lt $total -and $from -lt 9000); $from += 250) {
-        $body = '{"size":250,"offset":' + $from + ',"sortField":"intradaymarketcap","sortType":"DESC","quoteType":"EQUITY","query":' + $query + ',"userId":"","userIdType":"guid"' + $q[1] + '}'
-        for ($try = 1; ; $try++) {
-          try { $a = $y.client.PostAsync($url + $q[0], (New-Object Net.Http.StringContent($body, [Text.Encoding]::UTF8, 'application/json'))).Result; $r = ([Text.Encoding]::UTF8.GetString($a.EnsureSuccessStatusCode().Content.ReadAsByteArrayAsync().Result) | ConvertFrom-Json).finance.result[0]; break }
-          catch { if ($try -eq 3) { throw "Yahoo's list of companies: $($_.Exception.Message)" }; Start-Sleep -Seconds (3 * $try) }
+    foreach ($q in @(@('quotes', "&fields=$fields", ''), @('kinds', '&useRecordsResponse=true', ',"includeFields":["ticker","sector","industry"]'))) {
+      $found = $lists[$q[0]]; $total = 0
+      for ($pass = 1; $pass -le 3; $pass++) {
+        if ($pass -gt 1) { [void]$Warn.Add("Yahoo's list of companies had the $($q[0]) of $($found.Count) of $total, read again"); Start-Sleep -Seconds 5 }
+        for ($from = 0; $from -eq 0 -or ($from -lt $total -and $from -lt 9000); $from += 250) {
+          $body = '{"size":250,"offset":' + $from + ',"sortField":"intradaymarketcap","sortType":"DESC","quoteType":"EQUITY","query":' + $query + ',"userId":"","userIdType":"guid"' + $q[2] + '}'
+          for ($try = 1; ; $try++) {
+            try { $a = $y.client.PostAsync($url + $q[1], (New-Object Net.Http.StringContent($body, [Text.Encoding]::UTF8, 'application/json'))).Result; $r = ([Text.Encoding]::UTF8.GetString($a.EnsureSuccessStatusCode().Content.ReadAsByteArrayAsync().Result) | ConvertFrom-Json).finance.result[0]; break }
+            catch { if ($try -eq 3) { throw "Yahoo's list of companies: $($_.Exception.Message)" }; Start-Sleep -Seconds (3 * $try) }
+          }
+          $total = [Math]::Max($total, [int]$r.total); foreach ($x in $r.quotes) { $found[[string]$x.symbol] = $x }; foreach ($x in $r.records) { $found[[string]$x.ticker] = @([string]$x.sector, [string]$x.industry) }
         }
-        $total = [int]$r.total; foreach ($x in $r.quotes) { $quotes[[string]$x.symbol] = $x }; foreach ($x in $r.records) { $kinds[[string]$x.ticker] = @([string]$x.sector, [string]$x.industry) }
+        if ($found.Count -ge $total) { break }
       }
     }
+    $ask = @($Known | Where-Object { $_ -and -not $lists.quotes.ContainsKey($_) } | Sort-Object -Unique); $back = 0
+    for ($i = 0; $i -lt $ask.Count; $i += 100) {
+      $part = @($ask[$i..([Math]::Min($i + 100, $ask.Count) - 1)])
+      try {
+        $r = ($y.client.GetStringAsync("https://query1.finance.yahoo.com/v7/finance/quote?symbols=$([Uri]::EscapeDataString($part -join ','))&fields=$fields&$key").Result | ConvertFrom-Json).quoteResponse.result
+        foreach ($x in $r) { if ($places -contains $x.exchange -and $part -ccontains $x.symbol) { $lists.quotes[[string]$x.symbol] = $x; $back++ } }
+      } catch { foreach ($s in $part) { $lists.unsure[$s] = 1 } }
+    }
+    if ($ask.Count) { [void]$Warn.Add("$($ask.Count) known companies were not on Yahoo's list: asked for by name, $back are still traded, $($lists.unsure.Count) got no answer") }
   } finally { $y.client.Dispose() }
-  @{ quotes = $quotes; kinds = $kinds }
+  $lists
 }
 # The ones the page gets: ordinary shares and depositary receipts that somebody trades. The pool and the members of the S&P 500 always belong to them.
+# What Yahoo left out today is as it was in $Was, the last list: the sector of a company, or a whole company
 # get_Keys() and not .Keys all along: in a table by symbols that would be the entry of Keysight, KEYS
 function Select-UsStocks($Lists, $Hot, $Weights, $Was, $Odd) {
   $out = @{}; $away = [MidpointRounding]::AwayFromZero
-  foreach ($s in @($Hot.get_Keys()) + @($Lists.quotes.get_Keys())) {
+  foreach ($s in @($Hot.get_Keys()) + @($Lists.quotes.get_Keys()) + @($Lists.unsure.get_Keys() | Where-Object { $Was.ContainsKey($_) })) {
     if ($out.ContainsKey($s)) { continue }; $q = $Lists.quotes[$s]; $k = $Lists.kinds[$s]; $mine = $Hot[$s].row; $cap = [double]$q.marketCap; $price = [double]$q.regularMarketPrice
-    if (-not $mine -and -not $Weights.ContainsKey($s)) {
+    if (-not $mine -and $q -and -not $Weights.ContainsKey($s)) {
       if ($s -cnotmatch '^[A-Z]{1,5}(-[A-Z])?$') { continue }   # longer ones are preferred shares, warrants and units
       $stays = $Was.ContainsKey($s); if ($cap -lt $(if ($stays) { $usStay } else { $usJoin }) -or $price * [double]$q.averageDailyVolume3Month -lt $(if ($stays) { 0.5 * $usTrade } else { $usTrade })) { continue }
       if ($k -and ($k[1] -eq 'Shell Companies' -or ($k[1] -eq 'Asset Management' -and "$($q.longName)|$($q.shortName)" -match $usFund -and $q.longName -notmatch 'Lending'))) { continue }
@@ -374,8 +392,9 @@ function Select-UsStocks($Lists, $Hot, $Weights, $Was, $Odd) {
     $x = @{ code = $s; key = "us-$s"; hot = [bool]$mine; cap = $cap; q = $q; day = 0; time = 0; was = [double]$q.regularMarketPreviousClose; bar = $null }
     if ($mine) { $x.name = [string]$mine.name; $x.sector = [string]$mine.sector; $x.sub = [string]$mine.sub }
     else {
-      $long = [string]$(if ($q.longName) { $q.longName } elseif ($q.shortName) { $q.shortName } else { $s }); $x.name = Get-PlainName $long; if (-not $x.name) { $x.name = $long }
+      $long = [string]$(if ($q.longName) { $q.longName } elseif ($q.shortName) { $q.shortName } elseif ($Was[$s].name) { $Was[$s].name } else { $s }); $x.name = Get-PlainName $long; if (-not $x.name) { $x.name = $long }
       $x.sector = ''; $x.sub = ''; if ($k) { if ($usSector.ContainsKey($k[0])) { $x.sector = $usSector[$k[0]] }; $x.sub = $k[1]; if ($usInd.ContainsKey($k[1])) { $x.sub = $usInd[$k[1]] } elseif ($k[1]) { [void]$Odd.Add($k[1]) } }
+      if (-not $x.sector -and -not $x.sub -and $Was[$s]) { $x.sector = [string]$Was[$s].sector; $x.sub = [string]$Was[$s].sub }
     }
     # The last session, with the decimals the bars have
     if ($q.regularMarketTime) { $t = [long]$q.regularMarketTime + [long]$q.gmtOffSetMilliseconds / 1000; $x.day = [int][DateTimeOffset]::FromUnixTimeSeconds($t).ToString('yyyyMMdd', $inv); $x.time = $t % 86400 }
@@ -436,9 +455,10 @@ function Get-UsResults($Stocks) {
 function Update-UsWide {
   $warn = New-Object Collections.ArrayList; $today = [int]$now.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyyMMdd', $inv)
   $hot = Read-Bars 'us'; if (-not $hot -or -not $hot['bench']) { throw 'the S&P 500 is missing' }; $bd = $hot['bench'].d; $bc = $hot['bench'].c; $hot.Remove('bench')
-  $old = Get-LastGood 'uswide'; $list = $old['stocks']; $was = @{}; $weights = @{}; if ($list) { for ($i = 0; $i -lt $list.code.Count; $i++) { $was[[string]$list.code[$i]] = 1; if ($null -ne $list.weight[$i]) { $weights[[string]$list.code[$i]] = [double]$list.weight[$i] } } }
+  $old = Get-LastGood 'uswide'; $list = $old['stocks']; $was = @{}; $weights = @{}; if ($list) { for ($i = 0; $i -lt $list.code.Count; $i++) { $was[[string]$list.code[$i]] = @{ name = $list.name[$i]; sector = $list.sector[$i]; sub = $list.sub[$i] }; if ($null -ne $list.weight[$i]) { $weights[[string]$list.code[$i]] = [double]$list.weight[$i] } } }
   try { $weights = (Read-Spy).weights } catch { [void]$warn.Add("weights of the last run: $($_.Exception.Message)") }
-  $odd = New-Object Collections.Generic.SortedSet[string]; $stocks = Select-UsStocks (Read-UsLists) $hot $weights $was $odd; if ($odd.Count) { [void]$warn.Add('industries without a Chinese name: ' + ($odd -join '; ')) }
+  $known = @(@($was.get_Keys()) + @($weights.get_Keys()) | Where-Object { -not $hot.Contains($_) })
+  $odd = New-Object Collections.Generic.SortedSet[string]; $stocks = Select-UsStocks (Read-UsLists $known $warn) $hot $weights $was $odd; if ($odd.Count) { [void]$warn.Add('industries without a Chinese name: ' + ($odd -join '; ')) }
   $gone = @($ixOwn.us.get_Keys() | Where-Object { -not $stocks.Contains($_) } | Sort-Object); if ($gone.Count) { [void]$warn.Add('in themes.json but not among the American companies: ' + ($gone -join ' ')) }
   $path = Find-Newest 'usbars'; $all = if ($path) { [WideStock]::Load($path) } else { New-Object 'Collections.Generic.Dictionary[string,WideStock]' }
   $had = @($all.Values | Where-Object { $_.Count -gt 70 }).Count; foreach ($s in $stocks.get_Values()) { if (-not $all.ContainsKey($s.key)) { $all[$s.key] = New-Object WideStock $s.key } }

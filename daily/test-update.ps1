@@ -316,7 +316,7 @@ $chart = { param($count, $k = 1, $paid = 0) $i = $n - $count; $secs = @($model.d
 $charts = @{ 'AAAA' = & $chart 300 1 0.4; 'BBBB' = & $chart 300; 'CCCC-A' = & $chart 300; 'MEMB' = & $chart 120; 'YONG' = & $chart 30 }; $calls = New-Object Collections.ArrayList
 function Get-Batch($Urls) { $o = @{}; foreach ($u in $Urls) { $s = [regex]::Match($u, 'chart/([^?]+)').Groups[1].Value; [void]$calls.Add($s); if ($charts[$s]) { $o[$u] = $charts[$s] } }; $o }
 function Read-Spy { $w = @{ MEMB = 0.01 }; foreach ($r in ($text | ConvertFrom-Json).rows) { if ($null -ne $r.weight) { $w[[string]$r.symbol] = [double]$r.weight } }; @{ weights = $w } }
-$lists = @{ quotes = @{}; kinds = @{} }; function Read-UsLists { $lists }
+$lists = @{ quotes = @{}; kinds = @{}; unsure = @{} }; function Read-UsLists { $lists }
 $put = { param($s, $name, $cap, $traded, $day, $industry = 'Airlines', $hour = 21, $k = 1, $volume = 0)
   $i = if ($day -eq $was) { $n - 2 } else { $n - 1 }; $q = [pscustomobject]@{ symbol = $s; longName = $name; marketCap = $cap; averageDailyVolume3Month = $traded / $model.c[$i]; regularMarketOpen = $k * $model.o[$i]; regularMarketDayHigh = $k * $model.h[$i]; regularMarketDayLow = $k * $model.l[$i]; regularMarketPrice = $k * $model.c[$i]; regularMarketPreviousClose = $k * $model.c[$i - 1]; regularMarketVolume = $(if ($volume) { $volume } else { $model.v[$i] }); regularMarketTime = & $utc $day $hour; gmtOffSetMilliseconds = -18000000; corporateActions = @() }
   $lists.quotes[$s] = $q; $lists.kinds[$s] = @('Industrials', $industry); $q }
@@ -347,10 +347,32 @@ Test-That 'earlier dividends stay without the bars being fetched' ((& $paid $j.r
 $first = [IO.File]::ReadAllLines($r.file, [Text.Encoding]::UTF8)[1]; & $turn; $late = $now.AddHours(16); foreach ($q in $lists.quotes.Values) { $q.regularMarketTime = $late.ToUnixTimeSeconds(); $q.regularMarketPrice *= 1.05 }; $lists.quotes['SMALL'].marketCap = 8e8; $r = Update-UsWide
 Test-That 'a running session changes nothing' ([IO.File]::ReadAllLines($r.file, [Text.Encoding]::UTF8)[1] -eq $first -and $calls.Count -eq 0 -and $first -match '"SMALL"') "$calls"
 & $turn; $lists.quotes['SMALL'].marketCap = 6e8; $r = Update-UsWide; Test-That 'and then it leaves, while its bars are kept for a while' ([IO.File]::ReadAllLines($r.file, [Text.Encoding]::UTF8)[1] -notmatch '"SMALL"' -and [WideStock]::Load($r.bars).ContainsKey('us-SMALL'))
+# What Yahoo leaves out of its list is as it was the time before. ZZZZ has never been on the list
+& $turn; $kept = @($lists.quotes['AAAA'], $lists.kinds['AAAA'], $lists.kinds['CCCC-A']); foreach ($q in 'AAAA', 'CCCC-A') { $lists.kinds.Remove($q) }; $lists.quotes.Remove('AAAA'); $lists.unsure = @{ AAAA = 1; ZZZZ = 1 }; $r = Update-UsWide; $s = ([IO.File]::ReadAllText($r.file, [Text.Encoding]::UTF8) | ConvertFrom-Json).rows[0]
+$at = @{}; for ($i = 0; $i -lt $s.code.Count; $i++) { $at[[string]$s.code[$i]] = "$($s.name[$i])|$($s.sector[$i])|$($s.sub[$i])|$($s.themes[$i])" }
+Test-That 'a company that got no answer keeps its name and sector, and so does one without its sector' ($at['AAAA'] -eq "Alpha Industries|工業|航空|航空${sep}題材" -and $at['CCCC-A'] -eq 'Class|工業|航空|航空' -and -not $at.ContainsKey('ZZZZ')) "$($at['AAAA']) / $($at['CCCC-A'])"
+& $turn; $lists.unsure = @{}; $r = Update-UsWide; $s = ([IO.File]::ReadAllText($r.file, [Text.Encoding]::UTF8) | ConvertFrom-Json).rows[0]; Test-That 'one that Yahoo no longer knows leaves the list' ($s.code -notcontains 'AAAA' -and $s.code -contains 'CCCC-A')
+$lists.quotes['AAAA'] = $kept[0]; $lists.kinds['AAAA'] = $kept[1]; $lists.kinds['CCCC-A'] = $kept[2]
 function Get-Batch($Urls) { throw 'Yahoo answered only 0 of 300 requests' }; & $turn; $usAgain = 100; $r = Update-UsWide; Test-That 'without the bars the list still goes on' ($r.ok -and $r.warnings -match 'answered only 0 of 300')
 & $turn; $few = @($text -split "`n")[0..159]; $few[159] = $few[159].TrimEnd(','); [IO.File]::WriteAllText((Join-Path $work 'us.json'), ($few -join "`n") + "`n" + '],"meta":[]}'); $why = Get-Why { Update-UsWide }
 Test-That 'a list that has lost a tenth of its companies is refused' ($why -match 'stocks have a score' -and -not (Test-Path (Join-Path $work 'uswide.json')) -and (Test-Path (Join-Path (Join-Path $work 'last-good') 'usbars.json'))) $why
 foreach ($q in 'Read-Spy', 'Read-UsLists', 'Get-Batch') { Set-Item "function:$q" $real.parts[$q] }; $now = $clock; $usAgain = $again; $script:lastGood = @{}; $script:divs = @{}
+
+# The pages of Yahoo's list: 600 companies, of which $holes are left out of the first $times readings while others come twice. $shown is how many Yahoo says there are
+$real.session = ${function:Get-YahooSession}; $many = @(1..600 | ForEach-Object { "S$_" }); $posts = New-Object Collections.ArrayList; $asked = New-Object Collections.ArrayList
+$reply = { param($o) $m = New-Object Net.Http.HttpResponseMessage; $m.Content = New-Object Net.Http.StringContent(($o | ConvertTo-Json -Depth 9 -Compress)); @{ Result = $m } }
+$page = { param($url, $body)
+  $kind = if ($url -match 'useRecordsResponse') { 'records' } else { 'quotes' }; $from = [int][regex]::Match($body.ReadAsStringAsync().Result, '"offset":(\d+)').Groups[1].Value; if (-not $from) { [void]$posts.Add($kind) }
+  $part = @($many | Select-Object -Skip $from -First 250); if (@($posts | Where-Object { $_ -eq $kind }).Count -le $times) { $part = @(foreach ($s in $part) { if ($holes -notcontains $s) { $s } elseif ($shown -eq 600) { $part[0] } }) }
+  $rows = @(foreach ($s in $part) { if ($kind -eq 'quotes') { @{ symbol = $s; longName = $s } } else { @{ ticker = $s; sector = 'Energy'; industry = 'Uranium' } } }); & $reply @{ finance = @{ result = @(@{ total = $shown; $kind = $rows }) } } }
+$single = { param($url) [void]$asked.Add([regex]::Match([Uri]::UnescapeDataString($url), 'symbols=([^&]*)').Groups[1].Value); if ($mute) { throw 'refused' }; @{ Result = '{"quoteResponse":{"result":[{"symbol":"S7","exchange":"NYQ","longName":"Seven"},{"symbol":"OTCX","exchange":"OQB","longName":"Over the counter"}]}}' } }
+function Get-YahooSession { $c = New-Object psobject; $c | Add-Member ScriptMethod PostAsync $page; $c | Add-Member ScriptMethod GetStringAsync $single; $c | Add-Member ScriptMethod Dispose { }; @{ client = $c; crumb = 'x' } }
+$read = { param($Holes, $Times, $Shown, $Mute, $Known) $posts.Clear(); $asked.Clear(); $w = New-Object Collections.ArrayList; $r = Read-UsLists $Known $w; "$($r.quotes.Count) $($r.kinds.Count) | $($posts -join ' ') | $($asked -join ' ') | $(@($r.unsure.get_Keys()) -join ' ') | $($r.quotes['S7'].longName) | $($w.Count)" }
+$got = & $read @() 0 600 $false @('S1', 'S7'); Test-That 'a complete list of companies is read once, and nobody is asked for' ($got -eq '600 600 | quotes records |  |  | S7 | 0') $got
+$got = & $read @('S7', 'S300') 1 600 $false @('S1', 'S7', 'OTCX', 'GONE'); Test-That 'a list with holes is read again, and who has left the exchanges stays away' ($got -eq '600 600 | quotes quotes records records | GONE,OTCX |  | S7 | 3') $got
+$got = & $read @('S7') 9 599 $false @('S7'); Test-That 'when Yahoo counts too few itself, the missing one is asked for by name' ($got -eq '600 599 | quotes records | S7 |  | Seven | 1') $got
+$got = & $read @('S7') 9 600 $true @('S1', 'S7'); Test-That 'after three readings without it and no answer it is unsure, not gone' ($got -eq '599 599 | quotes quotes quotes records records records | S7 | S7 |  | 5') $got
+${function:Get-YahooSession} = $real.session
 
 # The record of the candidates, with the real bars of Taiwan. Lists of earlier days: one name still in the pool, one that has left it and cannot be found
 foreach ($m in 'tw', 'us', 'crypto') { foreach ($p in $work, (Join-Path $work 'last-good')) { Remove-Item (Join-Path $p "$m.json") -Force -ErrorAction Ignore } }
